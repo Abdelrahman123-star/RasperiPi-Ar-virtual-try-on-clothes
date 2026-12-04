@@ -63,6 +63,19 @@ def to_gl_matrix(mat4: np.ndarray) -> bytes:
     return np.ascontiguousarray(arr.T, dtype=np.float32).tobytes()
 
 
+def to_gl_matrix_array(mats: np.ndarray, pad_to: int = 16) -> bytes:
+    """Convert (N, 4, 4) row-major float32 matrices to padded column-major bytes for GLSL mat4[]."""
+    arr = np.asarray(mats, dtype=np.float32)
+    if arr.ndim != 3 or arr.shape[1:] != (4, 4):
+        raise ValueError(f"Expected (N, 4, 4) matrix array, got {arr.shape}")
+    n = arr.shape[0]
+    if n > pad_to:
+        raise ValueError(f"Too many matrices ({n} > {pad_to})")
+    out = np.broadcast_to(np.eye(4, dtype=np.float32), (pad_to, 4, 4)).copy()
+    out[:n] = arr
+    return np.ascontiguousarray(out.transpose(0, 2, 1), dtype=np.float32).tobytes()
+
+
 def body_root_world_pos(
     root_screen_px: tuple[float, float],
     frame_w: int,

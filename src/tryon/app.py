@@ -31,10 +31,18 @@ from tryon.body import (
 )
 from tryon.camera import FrameSource
 from tryon.config import PROJECT_ROOT, load_config
+from tryon.garments import default_body_profile, load_or_generate_garment
 from tryon.pose import PoseTracker, create_pose_tracker
 from tryon.render import ModernGLRenderer, create_renderer
 
 log = logging.getLogger(__name__)
+
+# Demo plain-color outfits for Phase 3 ([G] cycles through them).
+_OUTFIT_PRESETS: tuple[tuple[str, tuple[float, float, float], tuple[float, float, float]], ...] = (
+    ("Navy/Charcoal", (0.16, 0.36, 0.62), (0.18, 0.20, 0.24)),
+    ("Olive/Denim", (0.28, 0.42, 0.25), (0.20, 0.32, 0.48)),
+    ("Crimson/Black", (0.64, 0.16, 0.20), (0.13, 0.13, 0.15)),
+)
 
 
 def _parse_source(value: str | int) -> int | str:
@@ -209,14 +217,15 @@ def _handle_calibration(
     state: BodyState | None,
     profile_path: Path,
     worker: InferenceWorker,
-) -> None:
+) -> BodyProfile | None:
     if state is None or not calibrator.active:
-        return
+        return None
     new_profile = calibrator.update(state)
     if new_profile is not None:
         new_profile.save(profile_path)
         worker.set_profile(new_profile)
         log.info("Saved calibrated body profile to %s: %s", profile_path, new_profile)
+    return new_profile
 
 
 def _display_frame(
@@ -261,6 +270,14 @@ def _setup_pipeline(
     return frame_source, tracker, worker, calibrator, profile_path
 
 
+def _load_outfit(renderer: ModernGLRenderer, profile: BodyProfile, preset_idx: int) -> str:
+    label, top_color, bottom_color = _OUTFIT_PRESETS[preset_idx % len(_OUTFIT_PRESETS)]
+    _, pants = load_or_generate_garment("pants", profile)
+    _, tshirt = load_or_generate_garment("tshirt", profile)
+    renderer.set_garments([(pants, bottom_color), (tshirt, top_color)], profile)
+    return label
+
+
 def _format_gl_title(
     r_fps: float,
     pose_fps: float,
@@ -268,17 +285,20 @@ def _format_gl_title(
     renderer: ModernGLRenderer,
     calibrator: BodyCalibrator,
     now_s: float,
+    outfit_label: str,
 ) -> str:
-    mode = "OccTest" if renderer.occlusion_test_mode else "Limbs"
+    mode = renderer.view_mode.capitalize()
     occ = "ON" if renderer.occluders_enabled else "OFF"
-    if state is not None:
-        pose_txt = f"Yaw {math.degrees(state.yaw):+5.1f}d | Z {state.depth_m:.2f}m"
-    else:
-        pose_txt = "No pose"
+    pose_txt = f"Yaw {math.degrees(state.yaw):+5.1f}d | Z {state.depth_m:.2f}m" if state else "No pose"
     cal_txt = (
-        f"Cal {int(calibrator.progress(now_s) * 100)}%" if calibrator.active else "[M]ode [O]cc [C]al [Q]uit"
+        f"Cal {int(calibrator.progress(now_s) * 100)}%"
+        if calibrator.active
+        else "[G]outfit [M]ode [O]cc [C]al [Q]uit"
     )
-    return f"AR Mirror | R:{r_fps:4.1f} P:{pose_fps:4.1f} | {pose_txt} | {mode} Occ:{occ} | {cal_txt}"
+    return (
+        f"AR Mirror | R:{r_fps:4.1f} P:{pose_fps:4.1f} | {pose_txt} | "
+        f"{mode}({outfit_label}) Occ:{occ} | {cal_txt}"
+    )
 
 
 def _run_gl_loop(
@@ -290,6 +310,9 @@ def _run_gl_loop(
     duration_s: float,
 ) -> collections.deque[float]:
     renderer = create_renderer(cfg)
+    active_profile = BodyProfile.load(profile_path) or default_body_profile()
+    preset_idx = 0
+    outfit_label = _load_outfit(renderer, active_profile, preset_idx)
     render_times: collections.deque[float] = collections.deque(maxlen=60)
     last_item: tuple[int, np.ndarray] | None = None
     t0 = time.perf_counter()
@@ -306,13 +329,18 @@ def _run_gl_loop(
                 last_item = item
                 worker.submit(item[0], item[1], now_s)
             state, pose_fps, p50_ms, p95_ms = worker.latest()
-            _handle_calibration(calibrator, state, profile_path, worker)
+            new_prof = _handle_calibration(calibrator, state, profile_path, worker)
+            if new_prof is not None:
+                active_profile = new_prof
+                outfit_label = _load_outfit(renderer, active_profile, preset_idx)
             if last_item is not None:
                 renderer.render_frame(last_item[0], last_item[1], state)
                 render_times.append(loop_start)
                 if loop_start - last_title_t >= 0.5:
                     r_fps = _compute_fps(render_times)
-                    renderer.set_title(_format_gl_title(r_fps, pose_fps, state, renderer, calibrator, now_s))
+                    renderer.set_title(
+                        _format_gl_title(r_fps, pose_fps, state, renderer, calibrator, now_s, outfit_label)
+                    )
                     log.debug("perf render=%.1f pose=%.1f p50=%.1f p95=%.1f", r_fps, pose_fps, p50_ms, p95_ms)
                     last_title_t = loop_start
             renderer.poll_events()
@@ -321,6 +349,9 @@ def _run_gl_loop(
                     calibrator.start(now_s)
                 elif action == "reset":
                     worker.request_reset()
+                elif action == "next_outfit":
+                    preset_idx = (preset_idx + 1) % len(_OUTFIT_PRESETS)
+                    outfit_label = _load_outfit(renderer, active_profile, preset_idx)
             if not renderer.config.vsync:
                 sleep_s = target_period - (time.perf_counter() - loop_start)
                 if sleep_s > 0.001:

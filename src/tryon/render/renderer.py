@@ -26,8 +26,10 @@ from tryon.body import (
     RIGHT_KNEE,
     RIGHT_SHOULDER,
     RIGHT_WRIST,
+    BodyProfile,
     BodyState,
 )
+from tryon.garments.mesh import GarmentMesh
 from tryon.render.camera_math import (
     compute_frame_luminance,
     perspective_matrix,
@@ -36,6 +38,7 @@ from tryon.render.camera_math import (
     sphere_transform_matrix,
     to_gl_matrix,
 )
+from tryon.render.garment_pass import GarmentRenderPass
 from tryon.render.primitives import MeshData, build_capsule_mesh, build_fullscreen_quad, build_sphere_mesh
 
 log = logging.getLogger(__name__)
@@ -122,13 +125,16 @@ def _load_shader(name: str) -> str:
     return (SHADER_DIR / name).read_text(encoding="utf-8")
 
 
+_VIEW_MODES: tuple[str, ...] = ("garments", "limbs", "occtest")
+
+
 class ModernGLRenderer:
-    """Three-pass OpenGL renderer (video background -> depth-only occluders -> 3D meshes)."""
+    """Three-pass OpenGL renderer (video background -> depth-only occluders -> 3D garments/meshes)."""
 
     def __init__(self, config: RenderConfig) -> None:
         self.config = config
         self.occluders_enabled = True
-        self.occlusion_test_mode = False
+        self.view_mode = "garments"
         self._actions: list[str] = []
         self._last_frame_id = -1
         self._last_luminance = 0.65
@@ -144,6 +150,7 @@ class ModernGLRenderer:
         self._video_prog = self._compile_program("video.vert", "video.frag")
         self._occ_prog = self._compile_program("occluder.vert", "occluder.frag")
         self._mesh_prog = self._compile_program("debug_mesh.vert", "debug_mesh.frag")
+        self._garment_pass = GarmentRenderPass(self._ctx)
 
         quad_vbo = self._ctx.buffer(build_fullscreen_quad().tobytes())
         self._video_vao = self._ctx.vertex_array(self._video_prog, [(quad_vbo, "2f 2f", "in_pos", "in_uv")])
@@ -158,6 +165,22 @@ class ModernGLRenderer:
             config.vsync,
             self._ctx.info.get("GL_VERSION"),
         )
+
+    @property
+    def occlusion_test_mode(self) -> bool:
+        return self.view_mode == "occtest"
+
+    @occlusion_test_mode.setter
+    def occlusion_test_mode(self, enabled: bool) -> None:
+        self.view_mode = "occtest" if enabled else "limbs"
+
+    def set_garments(
+        self,
+        garments: list[tuple[GarmentMesh, tuple[float, float, float]]],
+        profile: BodyProfile,
+    ) -> None:
+        """Upload one VAO per garment (never called per frame)."""
+        self._garment_pass.set_outfit(garments, profile)
 
     def _create_window(self, cfg: RenderConfig) -> Any:
         if not glfw.init():
@@ -206,9 +229,11 @@ class ModernGLRenderer:
             self.occluders_enabled = not self.occluders_enabled
             log.info("Depth-only occluders: %s", "ON" if self.occluders_enabled else "OFF")
         elif key == glfw.KEY_M:
-            self.occlusion_test_mode = not self.occlusion_test_mode
-            mode = "Torso + Arm Occlusion Test" if self.occlusion_test_mode else "All Debug Limbs"
-            log.info("Render view mode: %s", mode)
+            idx = (_VIEW_MODES.index(self.view_mode) + 1) % len(_VIEW_MODES)
+            self.view_mode = _VIEW_MODES[idx]
+            log.info("Render view mode: %s", self.view_mode)
+        elif key == glfw.KEY_G:
+            self._actions.append("next_outfit")
 
     def _upload_video_if_new(self, frame_id: int, frame_bgr: np.ndarray) -> None:
         h, w = frame_bgr.shape[:2]
@@ -269,21 +294,37 @@ class ModernGLRenderer:
         joints_cam: np.ndarray,
         vis: np.ndarray,
     ) -> None:
-        # In occlusion-test mode, use 1.15x radius + hand extension so real arms cleanly cut the torso.
-        scale = 1.15 if self.occlusion_test_mode else self.config.occluder_scale
         self._ctx.enable(moderngl.DEPTH_TEST)
         self._ctx.disable(moderngl.BLEND)
         self._set_write_masks(color=False, depth=True)
         self._occ_prog["u_proj"].write(proj_bytes)
 
-        for mat, _ in self._build_limb_transforms(
-            joints_cam, vis, radius_scale=scale, extend_hands=self.occlusion_test_mode
-        ):
-            self._occ_prog["u_model"].write(to_gl_matrix(mat))
-            self._capsule_occ_vao.render()
+        if self.view_mode == "garments" and self._garment_pass.garment_count > 0:
+            # Keep forearms/hands prominent so raised arms occlude the shirt; tuck clothed limbs inside ease.
+            for a, b, radius_key, _ in _LIMB_SPECS:
+                if vis[a] < _MIN_JOINT_VIS or vis[b] < _MIN_JOINT_VIS:
+                    continue
+                is_forearm = radius_key == "forearm"
+                scale = 1.05 if is_forearm else 0.78
+                p_a, p_b = joints_cam[a], joints_cam[b]
+                if is_forearm:
+                    p_b = p_b + 0.30 * (p_b - p_a)
+                mat = segment_transform_matrix(p_a, p_b, getattr(self.config.radii, radius_key) * scale)
+                if mat is not None:
+                    self._occ_prog["u_model"].write(to_gl_matrix(mat))
+                    self._capsule_occ_vao.render()
+            head_scale = 1.0
+        else:
+            scale = 1.15 if self.occlusion_test_mode else self.config.occluder_scale
+            for mat, _ in self._build_limb_transforms(
+                joints_cam, vis, radius_scale=scale, extend_hands=self.occlusion_test_mode
+            ):
+                self._occ_prog["u_model"].write(to_gl_matrix(mat))
+                self._capsule_occ_vao.render()
+            head_scale = scale
 
         if vis[NOSE] >= _MIN_JOINT_VIS:
-            head_mat = sphere_transform_matrix(joints_cam[NOSE], self.config.radii.head * scale)
+            head_mat = sphere_transform_matrix(joints_cam[NOSE], self.config.radii.head * head_scale)
             self._occ_prog["u_model"].write(to_gl_matrix(head_mat))
             self._sphere_occ_vao.render()
 
@@ -359,7 +400,15 @@ class ModernGLRenderer:
             joints_cam = place_body_joints_in_camera_space(state, w, h, self.config.fov_horizontal_deg)
             if self.occluders_enabled:
                 self._render_occluders(proj_bytes, joints_cam, state.visibility)
-            self._render_debug_meshes(proj_bytes, joints_cam, state.visibility, state.tracking_confidence)
+            if self.view_mode == "garments" and self._garment_pass.garment_count > 0:
+                self._ctx.enable(moderngl.DEPTH_TEST | moderngl.BLEND)
+                self._ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
+                self._set_write_masks(color=True, depth=True)
+                self._garment_pass.render(
+                    proj_bytes, joints_cam, state.visibility, self._last_luminance, state.tracking_confidence
+                )
+            else:
+                self._render_debug_meshes(proj_bytes, joints_cam, state.visibility, state.tracking_confidence)
 
         if swap_buffers:
             glfw.swap_buffers(self._window)
@@ -389,6 +438,7 @@ class ModernGLRenderer:
         if self._closed:
             return
         self._closed = True
+        self._garment_pass.close()
         if self._video_tex is not None:
             self._video_tex.release()
             self._video_tex = None

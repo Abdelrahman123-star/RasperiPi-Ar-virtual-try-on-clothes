@@ -38,6 +38,7 @@ from tryon.body import (  # noqa: E402
     BodyState,
 )
 from tryon.config import load_config  # noqa: E402
+from tryon.garments import default_body_profile, load_or_generate_garment  # noqa: E402
 from tryon.platform import machine_name  # noqa: E402
 from tryon.pose import NUM_LANDMARKS  # noqa: E402
 from tryon.render import create_renderer  # noqa: E402
@@ -95,6 +96,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--vsync", dest="vsync", action="store_true", default=False)
     ap.add_argument("--no-vsync", dest="vsync", action="store_false")
     ap.add_argument("--hidden", action="store_true", help="Run with an invisible offscreen window")
+    ap.add_argument(
+        "--debug-limbs", action="store_true", help="Benchmark Phase 2 capsules instead of garments"
+    )
     args = ap.parse_args(argv)
 
     cfg = load_config(args.profile)
@@ -106,6 +110,14 @@ def main(argv: list[str] | None = None) -> int:
 
     frame = np.full((h, w, 3), 90, dtype=np.uint8)
     renderer = create_renderer(cfg, visible=not args.hidden, vsync_override=args.vsync)
+    if args.debug_limbs:
+        renderer.view_mode = "limbs"
+    else:
+        profile = default_body_profile()
+        t_spec, tshirt = load_or_generate_garment("tshirt", profile)
+        p_spec, pants = load_or_generate_garment("pants", profile)
+        renderer.set_garments([(pants, p_spec.default_color), (tshirt, t_spec.default_color)], profile)
+        renderer.view_mode = "garments"
     times_ms: list[float] = []
     t_start = time.perf_counter()
     frame_id = 0
