@@ -94,4 +94,3 @@ def build_fullscreen_quad() -> np.ndarray:
         ],
         dtype=np.float32,
     )
-
