@@ -1,1 +1,336 @@
-"""Application entry point (wired up in later phases): python -m tryon.app --profile laptop"""
+"""Phase 1 live tracking debug application: `python -m tryon.app --profile laptop`.
+
+Architecture:
+- Capture thread (FrameSource): keeps latest mirrored BGR frame.
+- Inference thread (InferenceWorker): runs PoseTracker -> BodyModel on the latest frame.
+- Main thread: displays the latest frame + smoothed skeleton overlay + HUD + keyboard controls.
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import logging
+import math
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+
+from tryon.body import (
+    SKELETON_EDGES,
+    BodyCalibrator,
+    BodyModel,
+    BodyProfile,
+    BodyState,
+    create_body_model,
+    create_calibrator,
+)
+from tryon.camera import FrameSource
+from tryon.config import PROJECT_ROOT, load_config
+from tryon.pose import PoseTracker, create_pose_tracker
+
+log = logging.getLogger(__name__)
+
+
+def _parse_source(value: str | int) -> int | str:
+    if isinstance(value, int):
+        return value
+    return int(value) if value.isdigit() else value
+
+
+class InferenceWorker:
+    """Dedicated background thread that runs pose tracking on the newest available frame."""
+
+    def __init__(self, tracker: PoseTracker, body_model: BodyModel) -> None:
+        self._tracker = tracker
+        self._body = body_model
+        self._lock = threading.Lock()
+        self._new_frame = threading.Event()
+        self._stop = threading.Event()
+        self._pending: tuple[int, np.ndarray, float] | None = None
+        self._state: BodyState | None = None
+        self._infer_ms: collections.deque[float] = collections.deque(maxlen=120)
+        self._pose_times: collections.deque[float] = collections.deque(maxlen=60)
+        self._reset_requested = False
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="pose-inference", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._new_frame.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+            self._thread = None
+
+    def submit(self, frame_id: int, frame_bgr: np.ndarray, t_s: float) -> None:
+        """Overwrite the pending slot with the latest BGR frame (non-blocking)."""
+        with self._lock:
+            self._pending = (frame_id, frame_bgr, t_s)
+        self._new_frame.set()
+
+    def request_reset(self) -> None:
+        """Ask the inference thread to reset smoothing filters on the next cycle."""
+        with self._lock:
+            self._reset_requested = True
+
+    def set_profile(self, profile: BodyProfile) -> None:
+        """Update the calibrated body profile used for depth scaling."""
+        with self._lock:
+            self._body.profile = profile
+
+    def latest(self) -> tuple[BodyState | None, float, float, float]:
+        """Return (latest BodyState, pose_fps, p50_ms, p95_ms)."""
+        with self._lock:
+            state = self._state
+            ms = list(self._infer_ms)
+            ts = list(self._pose_times)
+        fps = (len(ts) - 1) / (ts[-1] - ts[0]) if len(ts) >= 2 and ts[-1] > ts[0] else 0.0
+        if not ms:
+            return state, fps, 0.0, 0.0
+        ms_sorted = sorted(ms)
+        p50 = ms_sorted[len(ms_sorted) // 2]
+        p95 = ms_sorted[int(0.95 * (len(ms_sorted) - 1))]
+        return state, fps, p50, p95
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            if not self._new_frame.wait(timeout=0.05):
+                continue
+            self._new_frame.clear()
+            with self._lock:
+                item = self._pending
+                self._pending = None
+                do_reset = self._reset_requested
+                self._reset_requested = False
+            if do_reset:
+                self._body.reset()
+            if item is None:
+                continue
+            _, frame_bgr, t_s = item
+            try:
+                self._process_one(frame_bgr, t_s)
+            except Exception as exc:  # noqa: BLE001 - never crash inference thread on one bad frame
+                log.warning("Pose inference failed on frame: %s", exc)
+
+    def _process_one(self, frame_bgr: np.ndarray, t_s: float) -> None:
+        h, w = frame_bgr.shape[:2]
+        frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+        t0 = time.perf_counter()
+        pose = self._tracker.process(frame_rgb, int(t_s * 1000.0))
+        dt_ms = (time.perf_counter() - t0) * 1000.0
+        state = self._body.update(pose, w, h, t_s)
+        now = time.perf_counter()
+        with self._lock:
+            self._state = state
+            self._infer_ms.append(dt_ms)
+            self._pose_times.append(now)
+
+
+def draw_skeleton(frame: np.ndarray, state: BodyState, min_vis: float = 0.35) -> None:
+    """Draw the smoothed 2D skeleton and derived hip/shoulder markers onto `frame` in place."""
+    pts = state.image_joints_px
+    vis = state.visibility
+    alpha = state.tracking_confidence
+    bone_color = (0, int(220 * alpha), int(255 * (1.0 - alpha)))
+    joint_color = (50, int(255 * alpha), 50)
+
+    for a, b in SKELETON_EDGES:
+        if vis[a] >= min_vis and vis[b] >= min_vis:
+            p1 = (int(pts[a, 0]), int(pts[a, 1]))
+            p2 = (int(pts[b, 0]), int(pts[b, 1]))
+            cv2.line(frame, p1, p2, bone_color, 2, cv2.LINE_AA)
+
+    for idx in range(pts.shape[0]):
+        if vis[idx] >= min_vis:
+            cv2.circle(frame, (int(pts[idx, 0]), int(pts[idx, 1])), 4, joint_color, -1, cv2.LINE_AA)
+
+    rx, ry = int(state.root_screen_px[0]), int(state.root_screen_px[1])
+    cv2.drawMarker(frame, (rx, ry), (255, 200, 0), cv2.MARKER_CROSS, 14, 2)
+
+
+def draw_hud(
+    frame: np.ndarray,
+    render_fps: float,
+    pose_fps: float,
+    p50_ms: float,
+    p95_ms: float,
+    state: BodyState | None,
+    calibrator: BodyCalibrator,
+    now_s: float,
+) -> None:
+    """Draw compact performance and tracking telemetry in the top-left corner."""
+    lines = [
+        f"Render: {render_fps:5.1f} FPS | Pose: {pose_fps:5.1f} FPS (p50 {p50_ms:.1f} / p95 {p95_ms:.1f} ms)",
+    ]
+    if state is not None:
+        facing = "FRONT" if state.facing_front else "BACK"
+        lines.append(
+            f"Yaw: {math.degrees(state.yaw):+6.1f} deg | Facing: {facing} | "
+            f"Depth: {state.depth_m:.2f} m | Conf: {state.tracking_confidence:.2f}"
+        )
+    else:
+        lines.append("Pose: not detected")
+
+    if calibrator.active:
+        pct = int(calibrator.progress(now_s) * 100)
+        lines.append(f"Calibrating: {pct:3d}% - {calibrator.status_message}")
+    else:
+        lines.append(f"{calibrator.status_message} | [C]alibrate [R]eset [Q]uit")
+
+    cv2.rectangle(frame, (8, 8), (670, 18 + 24 * len(lines)), (20, 20, 20), -1)
+    for i, text in enumerate(lines):
+        cv2.putText(frame, text, (16, 30 + i * 24), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (240, 240, 240), 1)
+
+
+def _resolve_profile_path(cfg: dict[str, Any]) -> Path:
+    raw = Path(cfg["calibration"]["profile_path"])
+    return raw if raw.is_absolute() else PROJECT_ROOT / raw
+
+
+def _compute_fps(timestamps: collections.deque[float]) -> float:
+    if len(timestamps) < 2 or timestamps[-1] <= timestamps[0]:
+        return 0.0
+    return (len(timestamps) - 1) / (timestamps[-1] - timestamps[0])
+
+
+def _handle_calibration(
+    calibrator: BodyCalibrator,
+    state: BodyState | None,
+    profile_path: Path,
+    worker: InferenceWorker,
+) -> None:
+    if state is None or not calibrator.active:
+        return
+    new_profile = calibrator.update(state)
+    if new_profile is not None:
+        new_profile.save(profile_path)
+        worker.set_profile(new_profile)
+        log.info("Saved calibrated body profile to %s: %s", profile_path, new_profile)
+
+
+def _display_frame(
+    frame_bgr: np.ndarray,
+    state: BodyState | None,
+    render_times: collections.deque[float],
+    pose_stats: tuple[float, float, float],
+    calibrator: BodyCalibrator,
+    now_s: float,
+    loop_start: float,
+) -> float:
+    canvas = frame_bgr.copy()
+    if state is not None:
+        draw_skeleton(canvas, state)
+    render_times.append(loop_start)
+    r_fps = _compute_fps(render_times)
+    pose_fps, p50_ms, p95_ms = pose_stats
+    draw_hud(canvas, r_fps, pose_fps, p50_ms, p95_ms, state, calibrator, now_s)
+    cv2.imshow("AR Mirror - Phase 1 Debug", canvas)
+    return r_fps
+
+
+def _setup_pipeline(
+    cfg: dict[str, Any], source_override: str | None
+) -> tuple[FrameSource, PoseTracker, InferenceWorker, BodyCalibrator, Path]:
+    cam = cfg["camera"]
+    source = _parse_source(source_override if source_override is not None else cam["source"])
+    profile_path = _resolve_profile_path(cfg)
+    profile = BodyProfile.load(profile_path)
+    frame_source = FrameSource(
+        source=source,
+        width=int(cam["width"]),
+        height=int(cam["height"]),
+        fps=int(cam["fps"]),
+        mirror=bool(cam["mirror"]),
+    )
+    tracker = create_pose_tracker(cfg)
+    worker = InferenceWorker(tracker, create_body_model(cfg, profile=profile))
+    calibrator = create_calibrator(cfg)
+    if profile is not None:
+        calibrator.status_message = f"Loaded profile (shoulder {profile.shoulder_width_m:.2f} m)"
+    return frame_source, tracker, worker, calibrator, profile_path
+
+
+def run_app(cfg: dict[str, Any], source_override: str | None = None, duration_s: float = 0.0) -> int:
+    """Start capture + inference threads and run the Phase 1 OpenCV debug loop."""
+    frame_source, tracker, worker, calibrator, profile_path = _setup_pipeline(cfg, source_override)
+    frame_source.start()
+    worker.start()
+
+    render_times: collections.deque[float] = collections.deque(maxlen=60)
+    last_frame: np.ndarray | None = None
+    t0 = time.perf_counter()
+    last_log_t = t0
+    target_period = 1.0 / max(int(cfg["render"]["target_fps"]), 1)
+
+    try:
+        while True:
+            loop_start = time.perf_counter()
+            now_s = loop_start - t0
+            if duration_s > 0.0 and now_s >= duration_s:
+                break
+            item = frame_source.read()
+            if item is not None:
+                last_frame = item[1]
+                worker.submit(item[0], item[1], now_s)
+            state, pose_fps, p50_ms, p95_ms = worker.latest()
+            _handle_calibration(calibrator, state, profile_path, worker)
+            if last_frame is not None:
+                r_fps = _display_frame(
+                    last_frame, state, render_times, (pose_fps, p50_ms, p95_ms), calibrator, now_s, loop_start
+                )
+                if loop_start - last_log_t >= 1.0:
+                    log.debug("perf render=%.1f pose=%.1f p50=%.1f p95=%.1f", r_fps, pose_fps, p50_ms, p95_ms)
+                    last_log_t = loop_start
+            key = cv2.waitKey(1) & 0xFF
+            if key in (ord("q"), 27):
+                break
+            if key == ord("c"):
+                calibrator.start(now_s)
+            elif key == ord("r"):
+                worker.request_reset()
+            sleep_s = target_period - (time.perf_counter() - loop_start)
+            if sleep_s > 0.001:
+                time.sleep(sleep_s)
+    finally:
+        _, pose_fps, p50_ms, p95_ms = worker.latest()
+        log.info(
+            "Session summary: render_fps=%.1f pose_fps=%.1f infer_p50=%.1fms infer_p95=%.1fms",
+            _compute_fps(render_times),
+            pose_fps,
+            p50_ms,
+            p95_ms,
+        )
+        worker.stop()
+        frame_source.stop()
+        tracker.close()
+        cv2.destroyAllWindows()
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="AR Virtual Try-On Mirror (Phase 1 live tracking debug)")
+    ap.add_argument("--profile", default="laptop", help="Config profile name under config/<profile>.yaml")
+    ap.add_argument("--source", default=None, help="Override camera.source (webcam index, URL, or video)")
+    ap.add_argument("--duration", type=float, default=0.0, help="Auto-exit after N seconds (0 = manual)")
+    args = ap.parse_args(argv)
+
+    cfg = load_config(args.profile)
+    logging.basicConfig(
+        level=getattr(logging, str(cfg["logging"]["level"]).upper(), logging.INFO),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    return run_app(cfg, source_override=args.source, duration_s=args.duration)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
