@@ -32,3 +32,8 @@ Alternatives: T-pose bind (stretches armpits when arms hang down); world-axis li
 Decision: Support optional static `.glb` garment meshes via `mesh_file` in `config/garments/*.yaml`, parsed in pure Python + numpy (`src/tryon/garments/glb_loader.py`) with automatic inner-shell stripping, spatial-grid decimation (`<= 20,000` verts), `BodyProfile` fitting, and 11-bone auto-skinning, cached to `.npz`.
 Why: Procedural swept tubes looked too blocky for the t-shirt; sculpted CC-BY `.glb` assets give natural shoulders, collar ribbing, and fabric folds without requiring Blender, manual rigging, or any new Python dependency.
 Alternatives: Procedural tubes only (too blocky); adding `trimesh`/`pygltflib` (extra dependencies to verify on aarch64); hand-rigging in Blender (out of scope for a junior Python developer).
+
+## D-008 Image-matched placement, measured fit, and baked cloth AO in Phase 3 (2026-12-05)
+Decision: Match 3D garment scale/position directly to in-frame 2D shoulder/torso pixels (`_image_matched_depth`), align `tshirt.glb` by its measured shoulder seam and 17.5° sleeve angle (with off-screen elbow fallback and ear-based neck occluder), add 45 ms velocity prediction, and pull forward baked per-vertex cloth AO + soft silhouette edge feathering (per user's `approved B`).
+Why: Live screenshot showed oversized wing-like sleeves (from uncalibrated 70° FOV + oversized torso fit), bare shoulders above the shirt (aligning collar tip instead of shoulder seam), dark back-collar bars, and flat washed-out shading. Baked AO + feathering cost ~0 ms per frame and remain Pi-safe.
+Alternatives: Waiting until Phase 5 for any cloth shading (left Phase 3 visually flat); calibrating FOV manually per laptop (fragile compared to direct 2D-to-3D pixel scale matching).

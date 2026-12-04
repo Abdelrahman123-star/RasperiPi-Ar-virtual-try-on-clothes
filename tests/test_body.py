@@ -28,6 +28,7 @@ from tryon.body import (
     compute_raw_yaw,
     estimate_depth_m,
     mp_world_to_project,
+    predict_body_state,
     unwrap_angle,
 )
 from tryon.pose import NUM_LANDMARKS, PoseResult
@@ -222,3 +223,17 @@ def test_depth_stays_stable_during_full_90_degree_turn():
         depths.append(state.depth_m)
     assert min(depths) > 1.7, f"Depth collapsed to {min(depths):.2f} m during 90 deg turn"
     assert max(depths) < 2.3, f"Depth spiked to {max(depths):.2f} m during 90 deg turn (body shrinks!)"
+
+
+def test_predict_body_state_extrapolates_and_clamps():
+    model = BodyModel(min_cutoff=5.0, beta=1.0)
+    s0 = model.update(_synthetic_pose(yaw_rad=0.0, timestamp_ms=0), 1280, 720, 0.0)
+    s1 = model.update(_synthetic_pose(yaw_rad=math.radians(10.0), timestamp_ms=33), 1280, 720, 0.033)
+    assert s0 is not None and s1 is not None
+    pred = predict_body_state(s0, s1, target_t_s=0.066, max_lead_s=0.045)
+    assert pred is not None
+    assert pred.yaw > s1.yaw
+    # Far future target must clamp lead to max_lead_s (0.045 s).
+    pred_far = predict_body_state(s0, s1, target_t_s=1.0, max_lead_s=0.045)
+    assert pred_far is not None
+    assert math.isclose(pred_far.t, s1.t + 0.045, abs_tol=1e-5)

@@ -97,6 +97,24 @@ def test_glb_tshirt_loads_within_budget_and_skins():
     assert np.all(np.isfinite(mesh.positions))
     assert np.all(np.isfinite(mesh.normals))
     assert np.allclose(mesh.bone_weights.sum(axis=1), 1.0, atol=1e-5)
+    assert mesh.ao is not None
+    assert mesh.ao.shape == (mesh.vertex_count,)
+    assert float(mesh.ao.min()) >= 0.50 and float(mesh.ao.max()) <= 1.0
+    assert float(np.std(mesh.ao)) > 0.01  # real fold contrast baked in
+
+
+def test_low_vis_elbows_fall_back_to_natural_hang():
+    profile = default_body_profile()
+    rig = GarmentRig(profile)
+    wild = rig.bind_joints.copy()
+    # Wildly misplaced off-screen elbow with low visibility should be sanitized.
+    wild[LEFT_ELBOW] = wild[LEFT_SHOULDER] + np.array([0.30, 0.30, 0.0], dtype=np.float32)
+    vis = np.full((NUM_LANDMARKS,), 0.95, dtype=np.float32)
+    vis[LEFT_ELBOW] = 0.10
+    skin = rig.compute_skin_matrices(wild, visibility=vis)
+    assert np.all(np.isfinite(skin))
+    # Upper arm rotation should stay close to identity (relaxed hanging), not flipped upward.
+    assert float(skin[3, 1, 1]) > 0.95
 
 
 def test_garment_scales_with_body_measurements():
