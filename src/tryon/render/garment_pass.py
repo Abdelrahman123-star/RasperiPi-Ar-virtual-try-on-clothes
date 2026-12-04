@@ -82,6 +82,7 @@ class GarmentRenderPass:
         joints_cam: np.ndarray,
         vis: np.ndarray,
         brightness: float,
+        ambient_tint: tuple[float, float, float],
         confidence: float,
     ) -> None:
         """Compute LBS bone matrices and draw all active garments in layer order."""
@@ -93,6 +94,7 @@ class GarmentRenderPass:
         self._prog["u_proj"].write(proj_bytes)
         self._prog["u_bones"].write(bones_bytes)
         self._prog["u_brightness"].value = float(brightness)
+        self._prog["u_ambient_tint"].value = ambient_tint
         self._prog["u_light_dir"].value = _LIGHT_DIR
         self._prog["u_alpha"].value = float(np.clip(confidence, 0.0, 1.0))
 

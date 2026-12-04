@@ -91,8 +91,8 @@ def build_bind_joints(profile: BodyProfile) -> np.ndarray:
     j[RIGHT_SHOULDER] = [-half_sh, torso, 0.0]
     j[NOSE] = [0.0, torso + 0.18, 0.05]
 
-    # Relaxed A-pose (~30 deg out from vertical) minimizes armpit distortion in standing posture.
-    sin_a, cos_a = math.sin(math.radians(30.0)), math.cos(math.radians(30.0))
+    # Relaxed A-pose (~24 deg out from vertical) matches natural standing posture and .glb sleeves.
+    sin_a, cos_a = math.sin(math.radians(24.0)), math.cos(math.radians(24.0))
     dir_l = np.array([sin_a, -cos_a, 0.0], dtype=np.float32)
     dir_r = np.array([-sin_a, -cos_a, 0.0], dtype=np.float32)
     j[LEFT_ELBOW] = j[LEFT_SHOULDER] + u_arm * dir_l

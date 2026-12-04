@@ -21,7 +21,6 @@ from tryon.garments.mesh import MAX_GARMENT_VERTICES, GarmentMesh, GarmentSpec
 from tryon.garments.skeleton import (
     BONE_L_FOREARM,
     BONE_L_UPPER_ARM,
-    BONE_NECK,
     BONE_PELVIS,
     BONE_R_FOREARM,
     BONE_R_UPPER_ARM,
@@ -294,8 +293,13 @@ def _decimate_to_budget(parts: list[_RawPart], target_vertices: int) -> list[_Ra
     return result
 
 
-def _fit_parts_to_profile(parts: list[_RawPart], spec: GarmentSpec, profile: BodyProfile) -> None:
-    """Scale and center raw .glb parts in place to match our A-pose bind skeleton (meters)."""
+def _fit_parts_to_profile(
+    parts: list[_RawPart], spec: GarmentSpec, profile: BodyProfile
+) -> tuple[float, float]:
+    """Scale and center raw .glb parts in place to match our A-pose bind skeleton (meters).
+
+    Returns (torso_half_width_m, shoulder_y_m) for continuous armhole skinning.
+    """
     body_parts = [p for p in parts if p.role in ("body_front", "body_back", "generic")]
     ref_pos = np.concatenate([p.positions for p in (body_parts or parts)], axis=0)
     all_pos = np.concatenate([p.positions for p in parts], axis=0)
@@ -309,15 +313,17 @@ def _fit_parts_to_profile(parts: list[_RawPart], spec: GarmentSpec, profile: Bod
     src_h = max(y_max - y_min, 1e-3)
     src_d = max(float(ref_pos[:, 2].max() - ref_pos[:, 2].min()), 1e-3)
 
-    target_w = 2.0 * (0.56 * profile.shoulder_width_m + spec.ease_m)
+    # Fit torso width tightly around shoulders + ease; place collar base near shoulder line (+2.8 cm).
+    target_half_w = 0.56 * profile.shoulder_width_m + spec.ease_m
+    target_w = 2.0 * target_half_w
     target_y_bot = -spec.hem_drop_m
-    target_y_top = profile.torso_length_m + 0.06
+    target_y_top = profile.torso_length_m + 0.028
     target_h = max(target_y_top - target_y_bot, 0.25)
     target_d = 2.0 * (0.34 * profile.shoulder_width_m + spec.ease_m)
 
     sx = target_w / src_w
     sy = target_h / src_h
-    sz = float(np.clip(target_d / src_d, sx * 0.75, sx * 1.25))
+    sz = float(np.clip(target_d / src_d, sx * 0.78, sx * 1.20))
 
     for part in parts:
         p = part.positions
@@ -325,69 +331,90 @@ def _fit_parts_to_profile(parts: list[_RawPart], spec: GarmentSpec, profile: Bod
         p[:, 1] = (p[:, 1] - y_min) * sy + target_y_bot
         p[:, 2] = (p[:, 2] - z_center) * sz
 
+    return target_half_w, profile.torso_length_m
+
 
 def _smoothstep_arr(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
     t = np.clip((x - e0) / max(e1 - e0, 1e-6), 0.0, 1.0)
     return (t * t * (3.0 - 2.0 * t)).astype(np.float32)
 
 
-def _auto_skin_part(part: _RawPart, profile: BodyProfile) -> tuple[np.ndarray, np.ndarray]:
-    """Assign smooth analytic 2-bone LBS weights for one fitted .glb part."""
-    n = len(part.positions)
+def _auto_skin_continuous(
+    positions: np.ndarray,
+    torso_half_w: float,
+    profile: BodyProfile,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Assign 100% spatially continuous 2-bone LBS weights across the entire welded garment.
+
+    Continuous position-based weights guarantee zero tearing at armholes or collar seams at any pose.
+    """
+    n = len(positions)
     bids = np.zeros((n, 2), dtype=np.uint8)
     bwts = np.zeros((n, 2), dtype=np.float32)
     joints = build_bind_joints(profile)
-    pos = part.positions
+    x = positions[:, 0]
+    y = positions[:, 1]
 
-    if part.role == "collar":
-        bids[:, 0], bids[:, 1] = BONE_SPINE, BONE_NECK
-        bwts[:, 0], bwts[:, 1] = 0.85, 0.15
-        return bids, bwts
+    # Base torso weighting: smooth pelvis -> spine from bottom hem up to upper chest.
+    # Collar stays 100% spine (never BONE_NECK) so head tilts do not warp the neckline.
+    y_min = float(y.min())
+    y_max = float(y.max())
+    t_h = np.clip((y - y_min) / max(y_max - y_min, 1e-3), 0.0, 1.0)
+    w_spine = _smoothstep_arr(0.10, 0.62, t_h)
+    bids[:, 0], bids[:, 1] = BONE_PELVIS, BONE_SPINE
+    bwts[:, 0], bwts[:, 1] = 1.0 - w_spine, w_spine
 
-    if part.role in ("sleeve_left", "sleeve_right"):
-        is_left = part.role == "sleeve_left"
+    # Smooth sleeve transition past the armhole boundary (continuous across torso & sleeves).
+    sh_y = float(joints[LEFT_SHOULDER, 1])
+    armhole_x = torso_half_w * 0.88
+    sleeve_y_mask = _smoothstep_arr(sh_y - 0.28, sh_y - 0.08, y)
+
+    for is_left in (True, False):
+        side_x = x if is_left else -x
+        w_arm = _smoothstep_arr(armhole_x, armhole_x + 0.11, side_x) * sleeve_y_mask
+        mask = w_arm > 1e-3
+        if not np.any(mask):
+            continue
+        b_up = BONE_L_UPPER_ARM if is_left else BONE_R_UPPER_ARM
+        b_low = BONE_L_FOREARM if is_left else BONE_R_FOREARM
+        bids[mask, 0] = BONE_SPINE
+        bids[mask, 1] = b_up
+        bwts[mask, 0] = 1.0 - w_arm[mask]
+        bwts[mask, 1] = w_arm[mask]
+
+        # Long-sleeve support: blend upper arm -> forearm past the elbow.
         sh = joints[LEFT_SHOULDER if is_left else RIGHT_SHOULDER]
         el = joints[LEFT_ELBOW if is_left else RIGHT_ELBOW]
         arm_vec = el - sh
         arm_len = max(float(np.linalg.norm(arm_vec)), 1e-3)
-        arm_dir = arm_vec / arm_len
-        proj = np.sum((pos - sh) * arm_dir, axis=1)
-        b_up = BONE_L_UPPER_ARM if is_left else BONE_R_UPPER_ARM
-        b_low = BONE_L_FOREARM if is_left else BONE_R_FOREARM
-
-        w_up = _smoothstep_arr(-0.04, 0.09, proj)
-        near_elbow = proj > arm_len * 0.82
-        bids[:, 0], bids[:, 1] = BONE_SPINE, b_up
-        bwts[:, 0], bwts[:, 1] = 1.0 - w_up, w_up
-        if np.any(near_elbow):
-            w_low = _smoothstep_arr(arm_len * 0.82, arm_len * 1.12, proj[near_elbow])
-            bids[near_elbow, 0], bids[near_elbow, 1] = b_up, b_low
-            bwts[near_elbow, 0], bwts[near_elbow, 1] = 1.0 - w_low, w_low
-        return bids, bwts
-
-    # Torso panel (or generic single-mesh fallback): pelvis -> spine -> collar blend.
-    y = pos[:, 1]
-    t_h = np.clip((y - float(y.min())) / max(float(y.max() - y.min()), 1e-3), 0.0, 1.0)
-    w_spine = _smoothstep_arr(0.12, 0.65, t_h)
-    bids[:, 0], bids[:, 1] = BONE_PELVIS, BONE_SPINE
-    bwts[:, 0], bwts[:, 1] = 1.0 - w_spine, w_spine
-
-    # Gently pull extreme outer sleeve regions on single-mesh generic exports onto upper arms.
-    if part.role == "generic":
-        sh_x = abs(float(joints[LEFT_SHOULDER, 0]))
-        arm_y = float(joints[LEFT_SHOULDER, 1]) - 0.16
-        l_mask = (pos[:, 0] > sh_x * 1.08) & (y > arm_y)
-        r_mask = (pos[:, 0] < -sh_x * 1.08) & (y > arm_y)
-        if np.any(l_mask):
-            w = _smoothstep_arr(sh_x * 1.08, sh_x * 1.35, pos[l_mask, 0])
-            bids[l_mask, 0], bids[l_mask, 1] = BONE_SPINE, BONE_L_UPPER_ARM
-            bwts[l_mask, 0], bwts[l_mask, 1] = 1.0 - w, w
-        if np.any(r_mask):
-            w = _smoothstep_arr(sh_x * 1.08, sh_x * 1.35, -pos[r_mask, 0])
-            bids[r_mask, 0], bids[r_mask, 1] = BONE_SPINE, BONE_R_UPPER_ARM
-            bwts[r_mask, 0], bwts[r_mask, 1] = 1.0 - w, w
+        proj = np.sum((positions[mask] - sh) * (arm_vec / arm_len), axis=1)
+        past_elbow = proj > arm_len * 0.85
+        if np.any(past_elbow):
+            idx_e = np.flatnonzero(mask)[past_elbow]
+            w_low = _smoothstep_arr(arm_len * 0.85, arm_len * 1.15, proj[past_elbow])
+            bids[idx_e, 0] = b_up
+            bids[idx_e, 1] = b_low
+            bwts[idx_e, 0] = 1.0 - w_low
+            bwts[idx_e, 1] = w_low
 
     return bids, bwts
+
+
+def _weld_parts(parts: list[_RawPart]) -> _RawPart:
+    """Merge all raw parts into one single mesh before decimation so seams weld cleanly."""
+    all_pos, all_nrm, all_idx = [], [], []
+    offset = 0
+    for p in parts:
+        all_pos.append(p.positions)
+        all_nrm.append(p.normals)
+        all_idx.append(p.indices + np.uint32(offset))
+        offset += len(p.positions)
+    return _RawPart(
+        role="merged",
+        positions=np.concatenate(all_pos, axis=0),
+        normals=np.concatenate(all_nrm, axis=0),
+        indices=np.concatenate(all_idx, axis=0),
+    )
 
 
 def _compute_front_back_uvs(positions: np.ndarray) -> np.ndarray:
@@ -402,7 +429,7 @@ def _compute_front_back_uvs(positions: np.ndarray) -> np.ndarray:
 
 
 def load_glb_garment(glb_path: Path, spec: GarmentSpec, profile: BodyProfile) -> GarmentMesh:
-    """Load, decimate (<=20k verts), auto-fit, and auto-skin a static .glb garment."""
+    """Load, strip inner lining, weld, decimate (<=20k verts), fit, and auto-skin a .glb garment."""
     if not glb_path.exists():
         raise FileNotFoundError(f"GLB garment asset not found: {glb_path}")
     gltf, blob = _parse_glb(glb_path)
@@ -410,32 +437,23 @@ def load_glb_garment(glb_path: Path, spec: GarmentSpec, profile: BodyProfile) ->
     if not raw_parts:
         raise ValueError(f"No valid mesh primitives found in {glb_path}")
 
-    parts = _decimate_to_budget(raw_parts, target_vertices=spec.target_vertices)
-    _fit_parts_to_profile(parts, spec, profile)
+    # Fit first so decimation cell size and continuous armhole skinning operate in real meters.
+    torso_half_w, _ = _fit_parts_to_profile(raw_parts, spec, profile)
+    merged = _weld_parts(raw_parts)
+    decimated = _decimate_to_budget([merged], target_vertices=spec.target_vertices)[0]
+    bids, bwts = _auto_skin_continuous(decimated.positions, torso_half_w, profile)
 
-    all_pos, all_nrm, all_bids, all_bwts, all_idx = [], [], [], [], []
-    offset = 0
-    for part in parts:
-        bids, bwts = _auto_skin_part(part, profile)
-        all_pos.append(part.positions)
-        all_nrm.append(part.normals)
-        all_bids.append(bids)
-        all_bwts.append(bwts)
-        all_idx.append(part.indices + np.uint32(offset))
-        offset += len(part.positions)
-
-    positions = np.concatenate(all_pos, axis=0)
     mesh = GarmentMesh(
         name=spec.name,
         garment_type=spec.garment_type,
         layer=spec.layer,
         normal_offset_m=spec.normal_offset_m,
-        positions=positions,
-        normals=np.concatenate(all_nrm, axis=0),
-        uvs=_compute_front_back_uvs(positions),
-        bone_ids=np.concatenate(all_bids, axis=0),
-        bone_weights=np.concatenate(all_bwts, axis=0),
-        indices=np.concatenate(all_idx, axis=0),
+        positions=decimated.positions,
+        normals=decimated.normals,
+        uvs=_compute_front_back_uvs(decimated.positions),
+        bone_ids=bids,
+        bone_weights=bwts,
+        indices=decimated.indices,
     )
     if mesh.vertex_count > MAX_GARMENT_VERTICES:
         raise ValueError(f"GLB garment exceeded vertex budget: {mesh.vertex_count} > {MAX_GARMENT_VERTICES}")

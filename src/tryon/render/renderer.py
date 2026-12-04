@@ -31,6 +31,7 @@ from tryon.body import (
 )
 from tryon.garments.mesh import GarmentMesh
 from tryon.render.camera_math import (
+    compute_frame_ambient_rgb,
     compute_frame_luminance,
     perspective_matrix,
     place_body_joints_in_camera_space,
@@ -138,6 +139,7 @@ class ModernGLRenderer:
         self._actions: list[str] = []
         self._last_frame_id = -1
         self._last_luminance = 0.65
+        self._last_ambient_tint = (1.0, 1.0, 1.0)
         self._video_tex: moderngl.Texture | None = None
         self._video_size: tuple[int, int] = (0, 0)
         self._closed = False
@@ -248,6 +250,7 @@ class ModernGLRenderer:
             rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
             self._video_tex.write(rgb.tobytes())
             self._last_luminance = compute_frame_luminance(frame_bgr)
+            self._last_ambient_tint = compute_frame_ambient_rgb(frame_bgr)
             self._last_frame_id = frame_id
 
     def _build_limb_transforms(
@@ -300,31 +303,46 @@ class ModernGLRenderer:
         self._occ_prog["u_proj"].write(proj_bytes)
 
         if self.view_mode == "garments" and self._garment_pass.garment_count > 0:
-            # Keep forearms/hands prominent so raised arms occlude the shirt; tuck clothed limbs inside ease.
+            # Occlude ONLY bare body parts (forearms + hands, neck, head) so clothes never get poked
+            # through by upper-arm/leg proxies while real arms and neck appear cleanly in front.
             for a, b, radius_key, _ in _LIMB_SPECS:
+                if radius_key != "forearm":
+                    continue
                 if vis[a] < _MIN_JOINT_VIS or vis[b] < _MIN_JOINT_VIS:
                     continue
-                is_forearm = radius_key == "forearm"
-                scale = 1.05 if is_forearm else 0.78
                 p_a, p_b = joints_cam[a], joints_cam[b]
-                if is_forearm:
-                    p_b = p_b + 0.30 * (p_b - p_a)
-                mat = segment_transform_matrix(p_a, p_b, getattr(self.config.radii, radius_key) * scale)
+                p_b_ext = p_b + 0.30 * (p_b - p_a)
+                mat = segment_transform_matrix(p_a, p_b_ext, self.config.radii.forearm * 1.08)
                 if mat is not None:
                     self._occ_prog["u_model"].write(to_gl_matrix(mat))
                     self._capsule_occ_vao.render()
-            head_scale = 1.0
-        else:
-            scale = 1.15 if self.occlusion_test_mode else self.config.occluder_scale
-            for mat, _ in self._build_limb_transforms(
-                joints_cam, vis, radius_scale=scale, extend_hands=self.occlusion_test_mode
-            ):
-                self._occ_prog["u_model"].write(to_gl_matrix(mat))
-                self._capsule_occ_vao.render()
-            head_scale = scale
+
+            # Neck cylinder hides the back collar behind the real neck while keeping the front collar visible.
+            if min(vis[LEFT_SHOULDER], vis[RIGHT_SHOULDER], vis[NOSE]) >= _MIN_JOINT_VIS:
+                sh_c = 0.5 * (joints_cam[LEFT_SHOULDER] + joints_cam[RIGHT_SHOULDER])
+                neck_bot = sh_c + np.array([0.0, -0.02, 0.0], dtype=np.float32)
+                neck_top = joints_cam[NOSE] + np.array([0.0, -0.02, -0.03], dtype=np.float32)
+                neck_mat = segment_transform_matrix(neck_bot, neck_top, 0.056)
+                if neck_mat is not None:
+                    self._occ_prog["u_model"].write(to_gl_matrix(neck_mat))
+                    self._capsule_occ_vao.render()
+
+            if vis[NOSE] >= _MIN_JOINT_VIS:
+                head_center = joints_cam[NOSE] + np.array([0.0, 0.04, -0.03], dtype=np.float32)
+                head_mat = sphere_transform_matrix(head_center, self.config.radii.head * 0.90)
+                self._occ_prog["u_model"].write(to_gl_matrix(head_mat))
+                self._sphere_occ_vao.render()
+            return
+
+        scale = 1.15 if self.occlusion_test_mode else self.config.occluder_scale
+        for mat, _ in self._build_limb_transforms(
+            joints_cam, vis, radius_scale=scale, extend_hands=self.occlusion_test_mode
+        ):
+            self._occ_prog["u_model"].write(to_gl_matrix(mat))
+            self._capsule_occ_vao.render()
 
         if vis[NOSE] >= _MIN_JOINT_VIS:
-            head_mat = sphere_transform_matrix(joints_cam[NOSE], self.config.radii.head * head_scale)
+            head_mat = sphere_transform_matrix(joints_cam[NOSE], self.config.radii.head * scale)
             self._occ_prog["u_model"].write(to_gl_matrix(head_mat))
             self._sphere_occ_vao.render()
 
@@ -405,7 +423,12 @@ class ModernGLRenderer:
                 self._ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
                 self._set_write_masks(color=True, depth=True)
                 self._garment_pass.render(
-                    proj_bytes, joints_cam, state.visibility, self._last_luminance, state.tracking_confidence
+                    proj_bytes,
+                    joints_cam,
+                    state.visibility,
+                    self._last_luminance,
+                    self._last_ambient_tint,
+                    state.tracking_confidence,
                 )
             else:
                 self._render_debug_meshes(proj_bytes, joints_cam, state.visibility, state.tracking_confidence)

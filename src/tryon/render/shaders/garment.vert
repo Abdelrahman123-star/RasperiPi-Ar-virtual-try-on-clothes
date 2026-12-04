@@ -11,6 +11,7 @@ in vec2 in_bone_ids;
 in vec2 in_bone_weights;
 
 out vec3 v_normal;
+out vec3 v_view_pos;
 out vec2 v_uv;
 
 void main() {
@@ -22,7 +23,7 @@ void main() {
     vec4 skinned_pos = skin * vec4(in_pos, 1.0);
     skinned_pos.xyz += world_norm * u_normal_offset;
     v_normal = world_norm;
+    v_view_pos = skinned_pos.xyz;
     v_uv = in_uv;
     gl_Position = u_proj * skinned_pos;
 }
-

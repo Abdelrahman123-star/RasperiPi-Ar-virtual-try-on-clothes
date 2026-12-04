@@ -9,7 +9,6 @@ from tryon.garments.generator import (
     load_or_generate_garment,
 )
 from tryon.garments.glb_loader import load_glb_garment
-from tryon.garments.glb_loader import load_glb_garment
 from tryon.garments.mesh import (
     MAX_GARMENT_VERTICES,
     GarmentMesh,

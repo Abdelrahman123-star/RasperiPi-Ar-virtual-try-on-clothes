@@ -202,3 +202,20 @@ def compute_frame_luminance(frame_bgr: np.ndarray) -> float:
     # ITU-R BT.601 luminance weights for BGR channel order.
     lum = 0.114 * sub[:, :, 0] + 0.587 * sub[:, :, 1] + 0.299 * sub[:, :, 2]
     return float(np.clip(float(np.mean(lum)) / 255.0, 0.0, 1.0))
+
+
+def compute_frame_ambient_rgb(frame_bgr: np.ndarray) -> tuple[float, float, float]:
+    """Estimate subtle room light RGB tint (normalized around 1.0) via 16x subsampling."""
+    if frame_bgr.size == 0:
+        return (1.0, 1.0, 1.0)
+    sub = frame_bgr[::16, ::16]
+    b = float(np.mean(sub[:, :, 0]))
+    g = float(np.mean(sub[:, :, 1]))
+    r = float(np.mean(sub[:, :, 2]))
+    avg = max((r + g + b) / 3.0, 1.0)
+    # Blend 35% toward the room's color cast so garments match warm/cool lighting naturally.
+    return (
+        float(np.clip(0.65 + 0.35 * (r / avg), 0.80, 1.20)),
+        float(np.clip(0.65 + 0.35 * (g / avg), 0.80, 1.20)),
+        float(np.clip(0.65 + 0.35 * (b / avg), 0.80, 1.20)),
+    )
