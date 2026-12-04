@@ -17,3 +17,8 @@ Alternatives: Cross-testing every phase on Pi with video files (slower loop, blo
 Decision: Implement `MediaPipePoseTracker` using Tasks `VIDEO` mode behind `PoseTracker.process(frame_rgb, timestamp_ms)` and run it in our own latest-frame-wins `InferenceWorker` thread rather than MediaPipe's `LIVE_STREAM` callback API.
 Why: Keeps `PoseTracker` a tiny, synchronous, backend-agnostic interface (swapping to ONNX in Phase 7 requires zero threading changes) while still keeping the render/display thread completely non-blocking.
 Alternatives: MediaPipe `LIVE_STREAM` callback (ties threading lifecycle to MediaPipe's internal API and differs from `VIDEO` mode used in tests/recordings).
+
+## D-005 Video-aspect perspective projection & conservative GLSL 330 core (2026-12-04)
+Decision: Build the 3D perspective matrix using the camera frame's aspect ratio (not the window's) and write shaders in `#version 330 core` using only OpenGL ES 3.00-compatible features; flush `moderngl` color/depth write masks via `ctx.screen.use()`.
+Why: Matching the video aspect keeps 3D limbs/garments glued to the fullscreen video quad even if the window is resized; conservative GLSL makes the Phase 7 Pi 5 port a header-only change; `ctx.screen.use()` is required in moderngl 5.13 so depth-only occluders do not overwrite color pixels.
+Alternatives: Letterboxing the video quad (adds black bars and extra viewport math); GLSL 4.6 features (would fail on Pi 5 Mesa).

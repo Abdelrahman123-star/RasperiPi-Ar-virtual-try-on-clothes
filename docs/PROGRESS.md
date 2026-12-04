@@ -1,7 +1,7 @@
 # PROGRESS (agent updates this at the end of every task)
 
 ## Current status
-- Phase: 1 (approved — ready for Phase 2)
+- Phase: 2 (Renderer core — implemented & benchmarked, awaiting user visual check & approval)
 - Last approved phase: 1 (Live tracking, calibration, recording)
 
 ## Benchmarks (measured; append rows, never edit old ones)
@@ -11,6 +11,9 @@
 | 2026-12-04 | Windows AMD64 (HP ZBook G6) | webcam `0` | 640x480 (infer 256) | pose_landmarker_lite.task | 83.7 (max infer) | 11.8 | 12.6 | n/a | n/a | 100 frames in 10 s (~10 FPS webcam delivery); 0 poses detected (shutter/lighting/framing); seg mask ON |
 | 2026-12-04 | Windows AMD64 (HP ZBook G6) | webcam `0` (`tryon.app`) | 1280x720 (infer 256) | pose_landmarker_lite.task | 9.9 (cam-limited) | 25.9 | 39.1 | 58.8 | n/a | 4 s automated smoke test (`--profile laptop`); decoupled display stayed ~59 FPS |
 | 2026-12-04 | Windows AMD64 (HP ZBook G6) | webcam `0` (`tryon.app`, live user) | 1280x720 (infer 256) | pose_landmarker_lite.task | ~30 (live) | 22.1–26.0 | ~40.0 | 55–60 | n/a | Live user test: smooth mirrored skeleton, front yaw ±1–2 deg, smooth ±75 deg on 90 deg turns (no flips), calibration saved (shoulder 0.32 m) |
+| 2026-12-04 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | synthetic (`benchmark_render.py --no-vsync --hidden`) | 1280x720 | n/a | n/a | 4.92 (render) | 6.26 (render) | 197.0 | n/a | 777 frames; per-frame RGB upload + depth-only occluders + debug capsules |
+| 2026-12-04 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | synthetic (`benchmark_render.py --vsync`) | 1280x720 | n/a | n/a | 16.53 (render) | 17.73 (render) | 60.3 | n/a | 240 frames; steady 60 Hz vsync |
+| 2026-12-04 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | webcam `0` (`tryon.app --mode gl`) | 1280x720 (infer 256) | pose_landmarker_lite.task | 23.3 | 34.4 | 72.0 | 59.8 | n/a | 4 s live GL smoke test; OpenGL 3.3 core, video quad + depth occluders + 3D capsules |
 
 ## Environment facts (fill in during Phase 0)
 - Laptop Python / pip freeze summary: Windows-11-10.0.26300-SP0, Python 3.12.5 (64bit, AMD64); `numpy==2.5.5`, `opencv-python==5.1.0.95`, `mediapipe==1.3.0`, `moderngl==5.13.0`, `glfw==2.11.0`, `pyyaml==6.0.4`, `pillow==13.0.0`, `python-dotenv==1.2.4`, `supabase==2.34.1`, `requests==2.34.2`; dev: `pytest==9.2.0`, `ruff==0.17.6`.
