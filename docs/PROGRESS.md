@@ -1,8 +1,8 @@
 # PROGRESS (agent updates this at the end of every task)
 
 ## Current status
-- Phase: 0 (Environment and probes — complete, pending user approval)
-- Last approved phase: none
+- Phase: 0 (approved — ready for Phase 1)
+- Last approved phase: 0 (Environment and probes)
 
 ## Benchmarks (measured; append rows, never edit old ones)
 | Date | Machine | Source | Resolution | Pose model | Pose FPS | p50 ms | p95 ms | Render FPS | Temp | Notes |
