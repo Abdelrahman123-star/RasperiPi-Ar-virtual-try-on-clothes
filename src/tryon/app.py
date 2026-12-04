@@ -32,6 +32,7 @@ from tryon.body import (
 from tryon.camera import FrameSource
 from tryon.config import PROJECT_ROOT, load_config
 from tryon.pose import PoseTracker, create_pose_tracker
+from tryon.render import ModernGLRenderer, create_renderer
 
 log = logging.getLogger(__name__)
 
@@ -260,18 +261,88 @@ def _setup_pipeline(
     return frame_source, tracker, worker, calibrator, profile_path
 
 
-def run_app(cfg: dict[str, Any], source_override: str | None = None, duration_s: float = 0.0) -> int:
-    """Start capture + inference threads and run the Phase 1 OpenCV debug loop."""
-    frame_source, tracker, worker, calibrator, profile_path = _setup_pipeline(cfg, source_override)
-    frame_source.start()
-    worker.start()
+def _format_gl_title(
+    r_fps: float,
+    pose_fps: float,
+    state: BodyState | None,
+    renderer: ModernGLRenderer,
+    calibrator: BodyCalibrator,
+    now_s: float,
+) -> str:
+    mode = "OccTest" if renderer.occlusion_test_mode else "Limbs"
+    occ = "ON" if renderer.occluders_enabled else "OFF"
+    if state is not None:
+        pose_txt = f"Yaw {math.degrees(state.yaw):+5.1f}d | Z {state.depth_m:.2f}m"
+    else:
+        pose_txt = "No pose"
+    cal_txt = (
+        f"Cal {int(calibrator.progress(now_s) * 100)}%" if calibrator.active else "[M]ode [O]cc [C]al [Q]uit"
+    )
+    return f"AR Mirror | R:{r_fps:4.1f} P:{pose_fps:4.1f} | {pose_txt} | {mode} Occ:{occ} | {cal_txt}"
 
+
+def _run_gl_loop(
+    cfg: dict[str, Any],
+    frame_source: FrameSource,
+    worker: InferenceWorker,
+    calibrator: BodyCalibrator,
+    profile_path: Path,
+    duration_s: float,
+) -> collections.deque[float]:
+    renderer = create_renderer(cfg)
+    render_times: collections.deque[float] = collections.deque(maxlen=60)
+    last_item: tuple[int, np.ndarray] | None = None
+    t0 = time.perf_counter()
+    last_title_t = t0
+    target_period = 1.0 / max(int(cfg["render"]["target_fps"]), 1)
+    try:
+        while not renderer.should_close():
+            loop_start = time.perf_counter()
+            now_s = loop_start - t0
+            if duration_s > 0.0 and now_s >= duration_s:
+                break
+            item = frame_source.read()
+            if item is not None:
+                last_item = item
+                worker.submit(item[0], item[1], now_s)
+            state, pose_fps, p50_ms, p95_ms = worker.latest()
+            _handle_calibration(calibrator, state, profile_path, worker)
+            if last_item is not None:
+                renderer.render_frame(last_item[0], last_item[1], state)
+                render_times.append(loop_start)
+                if loop_start - last_title_t >= 0.5:
+                    r_fps = _compute_fps(render_times)
+                    renderer.set_title(_format_gl_title(r_fps, pose_fps, state, renderer, calibrator, now_s))
+                    log.debug("perf render=%.1f pose=%.1f p50=%.1f p95=%.1f", r_fps, pose_fps, p50_ms, p95_ms)
+                    last_title_t = loop_start
+            renderer.poll_events()
+            for action in renderer.pop_actions():
+                if action == "calibrate":
+                    calibrator.start(now_s)
+                elif action == "reset":
+                    worker.request_reset()
+            if not renderer.config.vsync:
+                sleep_s = target_period - (time.perf_counter() - loop_start)
+                if sleep_s > 0.001:
+                    time.sleep(sleep_s)
+    finally:
+        renderer.close()
+    return render_times
+
+
+def _run_cv2_loop(
+    cfg: dict[str, Any],
+    frame_source: FrameSource,
+    worker: InferenceWorker,
+    calibrator: BodyCalibrator,
+    profile_path: Path,
+    duration_s: float,
+) -> collections.deque[float]:
     render_times: collections.deque[float] = collections.deque(maxlen=60)
     last_frame: np.ndarray | None = None
     t0 = time.perf_counter()
     last_log_t = t0
     target_period = 1.0 / max(int(cfg["render"]["target_fps"]), 1)
-
     try:
         while True:
             loop_start = time.perf_counter()
@@ -302,9 +373,31 @@ def run_app(cfg: dict[str, Any], source_override: str | None = None, duration_s:
             if sleep_s > 0.001:
                 time.sleep(sleep_s)
     finally:
+        cv2.destroyAllWindows()
+    return render_times
+
+
+def run_app(
+    cfg: dict[str, Any],
+    source_override: str | None = None,
+    duration_s: float = 0.0,
+    mode: str = "gl",
+) -> int:
+    """Start capture + inference threads and run the selected display loop ('gl' or 'cv2')."""
+    frame_source, tracker, worker, calibrator, profile_path = _setup_pipeline(cfg, source_override)
+    frame_source.start()
+    worker.start()
+    render_times: collections.deque[float] = collections.deque(maxlen=60)
+    try:
+        if mode == "cv2":
+            render_times = _run_cv2_loop(cfg, frame_source, worker, calibrator, profile_path, duration_s)
+        else:
+            render_times = _run_gl_loop(cfg, frame_source, worker, calibrator, profile_path, duration_s)
+    finally:
         _, pose_fps, p50_ms, p95_ms = worker.latest()
         log.info(
-            "Session summary: render_fps=%.1f pose_fps=%.1f infer_p50=%.1fms infer_p95=%.1fms",
+            "Session summary (%s): render_fps=%.1f pose_fps=%.1f infer_p50=%.1fms infer_p95=%.1fms",
+            mode,
             _compute_fps(render_times),
             pose_fps,
             p50_ms,
@@ -313,14 +406,14 @@ def run_app(cfg: dict[str, Any], source_override: str | None = None, duration_s:
         worker.stop()
         frame_source.stop()
         tracker.close()
-        cv2.destroyAllWindows()
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="AR Virtual Try-On Mirror (Phase 1 live tracking debug)")
+    ap = argparse.ArgumentParser(description="AR Virtual Try-On Mirror")
     ap.add_argument("--profile", default="laptop", help="Config profile name under config/<profile>.yaml")
     ap.add_argument("--source", default=None, help="Override camera.source (webcam index, URL, or video)")
+    ap.add_argument("--mode", choices=("gl", "cv2"), default="gl", help="Renderer mode: gl (3D) or cv2 (2D)")
     ap.add_argument("--duration", type=float, default=0.0, help="Auto-exit after N seconds (0 = manual)")
     args = ap.parse_args(argv)
 
@@ -329,7 +422,7 @@ def main(argv: list[str] | None = None) -> int:
         level=getattr(logging, str(cfg["logging"]["level"]).upper(), logging.INFO),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    return run_app(cfg, source_override=args.source, duration_s=args.duration)
+    return run_app(cfg, source_override=args.source, duration_s=args.duration, mode=args.mode)
 
 
 if __name__ == "__main__":
