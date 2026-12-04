@@ -9,10 +9,12 @@ in vec3 in_normal;
 in vec2 in_uv;
 in vec2 in_bone_ids;
 in vec2 in_bone_weights;
+in float in_ao;
 
 out vec3 v_normal;
 out vec3 v_view_pos;
 out vec2 v_uv;
+out float v_ao;
 
 void main() {
     int b0 = clamp(int(floor(in_bone_ids.x + 0.5)), 0, 15);
@@ -25,5 +27,6 @@ void main() {
     v_normal = world_norm;
     v_view_pos = skinned_pos.xyz;
     v_uv = in_uv;
+    v_ao = in_ao;
     gl_Position = u_proj * skinned_pos;
 }

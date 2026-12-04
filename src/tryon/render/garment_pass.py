@@ -61,7 +61,18 @@ class GarmentRenderPass:
             ibo = self._ctx.buffer(mesh.indices.astype(np.uint32).tobytes())
             vao = self._ctx.vertex_array(
                 self._prog,
-                [(vbo, "3f 3f 2f 2f 2f", "in_pos", "in_normal", "in_uv", "in_bone_ids", "in_bone_weights")],
+                [
+                    (
+                        vbo,
+                        "3f 3f 2f 2f 2f 1f",
+                        "in_pos",
+                        "in_normal",
+                        "in_uv",
+                        "in_bone_ids",
+                        "in_bone_weights",
+                        "in_ao",
+                    )
+                ],
                 index_buffer=ibo,
             )
             self._items.append(_GpuGarment(mesh=mesh, color=color, vbo=vbo, ibo=ibo, vao=vao))
@@ -88,7 +99,7 @@ class GarmentRenderPass:
         """Compute LBS bone matrices and draw all active garments in layer order."""
         if not self._items:
             return
-        skin_mats = self._rig.compute_skin_matrices(joints_cam)
+        skin_mats = self._rig.compute_skin_matrices(joints_cam, visibility=vis)
         bones_bytes = to_gl_matrix_array(skin_mats, pad_to=MAX_SHADER_BONES)
 
         self._prog["u_proj"].write(proj_bytes)

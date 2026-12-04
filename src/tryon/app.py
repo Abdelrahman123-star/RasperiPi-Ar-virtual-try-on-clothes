@@ -28,11 +28,12 @@ from tryon.body import (
     BodyState,
     create_body_model,
     create_calibrator,
+    predict_body_state,
 )
 from tryon.camera import FrameSource
 from tryon.config import PROJECT_ROOT, load_config
 from tryon.garments import default_body_profile, load_or_generate_garment
-from tryon.pose import PoseTracker, create_pose_tracker
+from tryon.pose import PoseTracker, compute_inference_size, create_pose_tracker
 from tryon.render import ModernGLRenderer, create_renderer
 
 log = logging.getLogger(__name__)
@@ -54,13 +55,22 @@ def _parse_source(value: str | int) -> int | str:
 class InferenceWorker:
     """Dedicated background thread that runs pose tracking on the newest available frame."""
 
-    def __init__(self, tracker: PoseTracker, body_model: BodyModel) -> None:
+    def __init__(
+        self,
+        tracker: PoseTracker,
+        body_model: BodyModel,
+        inference_width: int = 256,
+        max_prediction_s: float = 0.045,
+    ) -> None:
         self._tracker = tracker
         self._body = body_model
+        self._inference_width = inference_width
+        self._max_prediction_s = max_prediction_s
         self._lock = threading.Lock()
         self._new_frame = threading.Event()
         self._stop = threading.Event()
         self._pending: tuple[int, np.ndarray, float] | None = None
+        self._prev_state: BodyState | None = None
         self._state: BodyState | None = None
         self._infer_ms: collections.deque[float] = collections.deque(maxlen=120)
         self._pose_times: collections.deque[float] = collections.deque(maxlen=60)
@@ -97,12 +107,15 @@ class InferenceWorker:
         with self._lock:
             self._body.profile = profile
 
-    def latest(self) -> tuple[BodyState | None, float, float, float]:
-        """Return (latest BodyState, pose_fps, p50_ms, p95_ms)."""
+    def latest(self, now_s: float | None = None) -> tuple[BodyState | None, float, float, float]:
+        """Return (latest or predicted BodyState, pose_fps, p50_ms, p95_ms)."""
         with self._lock:
+            prev_state = self._prev_state
             state = self._state
             ms = list(self._infer_ms)
             ts = list(self._pose_times)
+        if now_s is not None and state is not None:
+            state = predict_body_state(prev_state, state, now_s, max_lead_s=self._max_prediction_s)
         fps = (len(ts) - 1) / (ts[-1] - ts[0]) if len(ts) >= 2 and ts[-1] > ts[0] else 0.0
         if not ms:
             return state, fps, 0.0, 0.0
@@ -123,6 +136,8 @@ class InferenceWorker:
                 self._reset_requested = False
             if do_reset:
                 self._body.reset()
+                with self._lock:
+                    self._prev_state = None
             if item is None:
                 continue
             _, frame_bgr, t_s = item
@@ -133,13 +148,21 @@ class InferenceWorker:
 
     def _process_one(self, frame_bgr: np.ndarray, t_s: float) -> None:
         h, w = frame_bgr.shape[:2]
-        frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+        # Downscale BEFORE BGR->RGB to cut memory bandwidth by ~25x at 1280x720.
+        tw, th = compute_inference_size(w, h, self._inference_width)
+        small_bgr = (
+            cv2.resize(frame_bgr, (tw, th), interpolation=cv2.INTER_AREA)
+            if (tw != w or th != h)
+            else frame_bgr
+        )
+        frame_rgb = cv2.cvtColor(small_bgr, cv2.COLOR_BGR2RGB)
         t0 = time.perf_counter()
         pose = self._tracker.process(frame_rgb, int(t_s * 1000.0))
         dt_ms = (time.perf_counter() - t0) * 1000.0
         state = self._body.update(pose, w, h, t_s)
         now = time.perf_counter()
         with self._lock:
+            self._prev_state = self._state
             self._state = state
             self._infer_ms.append(dt_ms)
             self._pose_times.append(now)
@@ -263,7 +286,12 @@ def _setup_pipeline(
         mirror=bool(cam["mirror"]),
     )
     tracker = create_pose_tracker(cfg)
-    worker = InferenceWorker(tracker, create_body_model(cfg, profile=profile))
+    worker = InferenceWorker(
+        tracker,
+        create_body_model(cfg, profile=profile),
+        inference_width=int(cfg["pose"]["inference_width"]),
+        max_prediction_s=float(cfg["smoothing"].get("max_prediction_s", 0.045)),
+    )
     calibrator = create_calibrator(cfg)
     if profile is not None:
         calibrator.status_message = f"Loaded profile (shoulder {profile.shoulder_width_m:.2f} m)"
@@ -328,7 +356,7 @@ def _run_gl_loop(
             if item is not None:
                 last_item = item
                 worker.submit(item[0], item[1], now_s)
-            state, pose_fps, p50_ms, p95_ms = worker.latest()
+            state, pose_fps, p50_ms, p95_ms = worker.latest(now_s)
             new_prof = _handle_calibration(calibrator, state, profile_path, worker)
             if new_prof is not None:
                 active_profile = new_prof
@@ -384,7 +412,7 @@ def _run_cv2_loop(
             if item is not None:
                 last_frame = item[1]
                 worker.submit(item[0], item[1], now_s)
-            state, pose_fps, p50_ms, p95_ms = worker.latest()
+            state, pose_fps, p50_ms, p95_ms = worker.latest(now_s)
             _handle_calibration(calibrator, state, profile_path, worker)
             if last_frame is not None:
                 r_fps = _display_frame(

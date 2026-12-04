@@ -30,6 +30,8 @@ log = logging.getLogger(__name__)
 NOSE = 0
 LEFT_EYE = 2
 RIGHT_EYE = 5
+LEFT_EAR = 7
+RIGHT_EAR = 8
 LEFT_SHOULDER = 11
 RIGHT_SHOULDER = 12
 LEFT_ELBOW = 13
@@ -85,6 +87,7 @@ class BodyProfile:
     forearm_m: float
     thigh_m: float
     shin_m: float
+    chest_width_ratio: float = 1.0  # measured mask chest width / shoulder joint span (backward-compatible)
 
     def save(self, path: Path) -> None:
         """Persist calibrated measurements as JSON (local only)."""
@@ -98,7 +101,19 @@ class BodyProfile:
             return None
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            return cls(**{k: float(data[k]) for k in cls.__dataclass_fields__})
+            req = (
+                "shoulder_width_m",
+                "hip_width_m",
+                "torso_length_m",
+                "upper_arm_m",
+                "forearm_m",
+                "thigh_m",
+                "shin_m",
+            )
+            kwargs = {k: float(data[k]) for k in req}
+            if "chest_width_ratio" in data:
+                kwargs["chest_width_ratio"] = float(np.clip(float(data["chest_width_ratio"]), 0.85, 1.35))
+            return cls(**kwargs)
         except (OSError, KeyError, TypeError, ValueError) as exc:
             log.warning("Could not load body profile %s: %s", path, exc)
             return None
@@ -271,6 +286,76 @@ def _derived_joints(joints_m: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.nd
     )
 
 
+def _measure_mask_chest_ratio(state: BodyState) -> float | None:
+    """Estimate actual torso width / shoulder-joint span from the segmentation mask."""
+    if state.mask is None or state.mask.size == 0:
+        return None
+    mh, mw = state.mask.shape[:2]
+    sh_l = state.image_joints_px[LEFT_SHOULDER]
+    sh_r = state.image_joints_px[RIGHT_SHOULDER]
+    hip_l = state.image_joints_px[LEFT_HIP]
+    hip_r = state.image_joints_px[RIGHT_HIP]
+    sh_span_px = abs(float(sh_l[0] - sh_r[0]))
+    if sh_span_px < 20.0:
+        return None
+    # Sample mask width at chest level (30% down from shoulders toward hips).
+    sh_y = 0.5 * (float(sh_l[1]) + float(sh_r[1]))
+    hip_y = 0.5 * (float(hip_l[1]) + float(hip_r[1]))
+    chest_y = sh_y + 0.30 * max(hip_y - sh_y, 60.0)
+    # Normalize against full frame using shoulder midpoint ratio if mask is smaller than frame.
+    max_x = max(float(np.max(state.image_joints_px[:, 0])), 1.0)
+    max_y = max(float(np.max(state.image_joints_px[:, 1])), 1.0)
+    scale_x = mw / max(max_x, float(mw)) if max_x > mw else 1.0
+    scale_y = mh / max(max_y, float(mh)) if max_y > mh else 1.0
+    row = int(np.clip(chest_y * scale_y, 0, mh - 1))
+    cols = np.flatnonzero(state.mask[row] > 127)
+    if len(cols) < 10:
+        return None
+    mask_w_px = float(cols[-1] - cols[0]) / max(scale_x, 1e-4)
+    return float(np.clip(mask_w_px / sh_span_px, 0.85, 1.35))
+
+
+def predict_body_state(
+    prev: BodyState | None,
+    cur: BodyState | None,
+    target_t_s: float,
+    max_lead_s: float = 0.045,
+) -> BodyState | None:
+    """Gently extrapolate `cur` forward by up to `max_lead_s` seconds to compensate for pose latency."""
+    if cur is None or prev is None or max_lead_s <= 0.0 or cur.tracking_confidence < 0.99:
+        return cur
+    dt_pose = cur.t - prev.t
+    lead = target_t_s - cur.t
+    if dt_pose < 0.005 or dt_pose > 0.25 or lead <= 0.001:
+        return cur
+    lead = min(lead, max_lead_s)
+    frac = lead / dt_pose
+
+    # Clamp per-joint velocity so sudden landmark noise never overshoots.
+    dj = np.clip(cur.joints - prev.joints, -0.15, 0.15)
+    dpx = np.clip(cur.image_joints_px - prev.image_joints_px, -60.0, 60.0)
+    joints = (cur.joints + dj * frac).astype(np.float32)
+    img_px = (cur.image_joints_px + dpx * frac).astype(np.float32)
+    hip_c, sh_c, neck, spine = _derived_joints(joints)
+    root_px_arr = 0.5 * (img_px[LEFT_HIP] + img_px[RIGHT_HIP])
+    return BodyState(
+        t=cur.t + lead,
+        joints=joints,
+        visibility=cur.visibility,
+        yaw=cur.yaw + float(np.clip(cur.yaw - prev.yaw, -0.35, 0.35)) * frac,
+        facing_front=cur.facing_front,
+        root_screen_px=(float(root_px_arr[0]), float(root_px_arr[1])),
+        depth_m=cur.depth_m + float(np.clip(cur.depth_m - prev.depth_m, -0.15, 0.15)) * frac,
+        mask=cur.mask,
+        image_joints_px=img_px,
+        hip_center=hip_c,
+        shoulder_center=sh_c,
+        neck=neck,
+        spine=spine,
+        tracking_confidence=cur.tracking_confidence,
+    )
+
+
 def _segment_len(joints_m: np.ndarray, a: int, b: int) -> float:
     return float(np.linalg.norm(joints_m[a] - joints_m[b]))
 
@@ -340,7 +425,10 @@ class BodyCalibrator:
         vis_ok = float(np.min(state.visibility[list(_CALIBRATION_JOINTS)])) >= self.min_visibility
         yaw_ok = state.facing_front and abs(state.yaw) <= self.max_yaw_rad
         if vis_ok and yaw_ok and state.tracking_confidence >= 0.99:
-            self._samples.append(measure_sample(state.joints))
+            sample = measure_sample(state.joints)
+            ratio = _measure_mask_chest_ratio(state)
+            sample["chest_width_ratio"] = ratio if ratio is not None else 1.0
+            self._samples.append(sample)
 
         if state.t - self._start_t < self.duration_s:
             return None

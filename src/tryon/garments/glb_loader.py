@@ -309,21 +309,28 @@ def _fit_parts_to_profile(
     y_min = float(all_pos[:, 1].min())
     y_max = float(all_pos[:, 1].max())
 
-    src_w = max(float(ref_pos[:, 0].max() - ref_pos[:, 0].min()), 1e-3)
-    src_h = max(y_max - y_min, 1e-3)
+    src_half_w = max(0.5 * float(ref_pos[:, 0].max() - ref_pos[:, 0].min()), 1e-3)
     src_d = max(float(ref_pos[:, 2].max() - ref_pos[:, 2].min()), 1e-3)
 
-    # Fit torso width tightly around shoulders + ease; place collar base near shoulder line (+2.8 cm).
-    target_half_w = 0.56 * profile.shoulder_width_m + spec.ease_m
-    target_w = 2.0 * target_half_w
-    target_y_bot = -spec.hem_drop_m
-    target_y_top = profile.torso_length_m + 0.028
-    target_h = max(target_y_top - target_y_bot, 0.25)
-    target_d = 2.0 * (0.34 * profile.shoulder_width_m + spec.ease_m)
+    # Measure actual shoulder seam height (outer upper body) rather than the higher back collar tip.
+    outer_mask = (np.abs(ref_pos[:, 0] - x_center) > 0.72 * src_half_w) & (
+        ref_pos[:, 1] > y_min + 0.70 * (y_max - y_min)
+    )
+    outer_upper = ref_pos[outer_mask]
+    y_sh_src = float(np.percentile(outer_upper[:, 1], 95)) if len(outer_upper) > 20 else y_max
+    src_h_sh = max(y_sh_src - y_min, 1e-3)
 
-    sx = target_w / src_w
-    sy = target_h / src_h
-    sz = float(np.clip(target_d / src_d, sx * 0.78, sx * 1.20))
+    # Fit torso half-width to actual shoulder span * chest ratio + ease (prevents wing-like sleeves).
+    target_half_w = 0.50 * profile.shoulder_width_m * profile.chest_width_ratio + spec.ease_m
+    target_y_bot = -spec.hem_drop_m
+    # Shoulder seam sits ~3.8 cm above MediaPipe shoulder joint centers (top of deltoid/trapezius).
+    target_y_sh = profile.torso_length_m + 0.038
+    target_h_sh = max(target_y_sh - target_y_bot, 0.25)
+    target_d = 2.0 * (0.31 * profile.shoulder_width_m + spec.ease_m)
+
+    sx = target_half_w / src_half_w
+    sy = target_h_sh / src_h_sh
+    sz = float(np.clip(target_d / src_d, sx * 0.78, sx * 1.18))
 
     for part in parts:
         p = part.positions
@@ -428,8 +435,44 @@ def _compute_front_back_uvs(positions: np.ndarray) -> np.ndarray:
     return np.stack([u, v], axis=1).astype(np.float32)
 
 
+def _bake_cloth_ao(
+    positions: np.ndarray,
+    normals: np.ndarray,
+    indices: np.ndarray,
+    torso_half_w: float,
+    sh_y: float,
+) -> np.ndarray:
+    """Bake per-vertex ambient occlusion [0.55..1.0] once at load time (zero per-frame cost).
+
+    Darkens concave fabric fold valleys (Laplacian curvature) plus subtle armpit/collar contact areas.
+    """
+    n = len(positions)
+    tris = indices.reshape(-1, 3)
+    neigh_sum = np.zeros_like(positions, dtype=np.float32)
+    deg = np.zeros((n,), dtype=np.float32)
+    for a, b in ((0, 1), (1, 2), (2, 0)):
+        ia, ib = tris[:, a], tris[:, b]
+        np.add.at(neigh_sum, ia, positions[ib])
+        np.add.at(neigh_sum, ib, positions[ia])
+        np.add.at(deg, ia, 1.0)
+        np.add.at(deg, ib, 1.0)
+
+    mean_neigh = neigh_sum / np.maximum(deg[:, None], 1.0)
+    # Positive dot -> concave valley (neighbors sit further along outward normal than vertex).
+    concavity = np.sum((mean_neigh - positions) * normals, axis=1)
+    fold_ao = 1.0 - np.clip(concavity * 26.0, 0.0, 0.36)
+
+    # Subtle armpit contact darkening near (|x| ~ torso_half_w, y ~ sh_y - 0.12).
+    ax = np.abs(positions[:, 0]) - torso_half_w * 0.92
+    ay = positions[:, 1] - (sh_y - 0.13)
+    armpit_d2 = ax * ax + ay * ay
+    armpit_ao = 1.0 - 0.18 * np.exp(-armpit_d2 / (0.065 * 0.065))
+
+    return np.clip(fold_ao * armpit_ao, 0.52, 1.0).astype(np.float32)
+
+
 def load_glb_garment(glb_path: Path, spec: GarmentSpec, profile: BodyProfile) -> GarmentMesh:
-    """Load, strip inner lining, weld, decimate (<=20k verts), fit, and auto-skin a .glb garment."""
+    """Load, strip inner lining, weld, decimate (<=20k verts), fit, bake AO, and auto-skin."""
     if not glb_path.exists():
         raise FileNotFoundError(f"GLB garment asset not found: {glb_path}")
     gltf, blob = _parse_glb(glb_path)
@@ -438,10 +481,11 @@ def load_glb_garment(glb_path: Path, spec: GarmentSpec, profile: BodyProfile) ->
         raise ValueError(f"No valid mesh primitives found in {glb_path}")
 
     # Fit first so decimation cell size and continuous armhole skinning operate in real meters.
-    torso_half_w, _ = _fit_parts_to_profile(raw_parts, spec, profile)
+    torso_half_w, sh_y = _fit_parts_to_profile(raw_parts, spec, profile)
     merged = _weld_parts(raw_parts)
     decimated = _decimate_to_budget([merged], target_vertices=spec.target_vertices)[0]
     bids, bwts = _auto_skin_continuous(decimated.positions, torso_half_w, profile)
+    ao = _bake_cloth_ao(decimated.positions, decimated.normals, decimated.indices, torso_half_w, sh_y)
 
     mesh = GarmentMesh(
         name=spec.name,
@@ -454,6 +498,7 @@ def load_glb_garment(glb_path: Path, spec: GarmentSpec, profile: BodyProfile) ->
         bone_ids=bids,
         bone_weights=bwts,
         indices=decimated.indices,
+        ao=ao,
     )
     if mesh.vertex_count > MAX_GARMENT_VERTICES:
         raise ValueError(f"GLB garment exceeded vertex budget: {mesh.vertex_count} > {MAX_GARMENT_VERTICES}")

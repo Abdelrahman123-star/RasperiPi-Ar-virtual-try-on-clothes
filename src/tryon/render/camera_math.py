@@ -90,6 +90,63 @@ def body_root_world_pos(
     return np.array([x_m, y_m, -depth_m], dtype=np.float32)
 
 
+def _image_matched_depth(
+    state: BodyState,
+    frame_w: int,
+    frame_h: int,
+    focal_px: float,
+) -> float:
+    """Compute depth (m) that makes 3D shoulder/torso span match the 2D video pixel span exactly.
+
+    Prevents uncalibrated camera FOV from rendering the garment too large or too small.
+    """
+    img_px = state.image_joints_px
+    if img_px.shape[0] != state.joints.shape[0] or not np.any(img_px != 0.0):
+        return state.depth_m
+
+    def _in_frame(pt: np.ndarray) -> bool:
+        return 4.0 <= float(pt[0]) <= frame_w - 4.0 and 4.0 <= float(pt[1]) <= frame_h - 4.0
+
+    num_m = 0.0
+    den_px = 0.0
+    # 1) Shoulder-to-shoulder span (primary when sitting close / hips off-screen).
+    if min(float(state.visibility[LEFT_SHOULDER]), float(state.visibility[RIGHT_SHOULDER])) >= 0.45:
+        p_l, p_r = img_px[LEFT_SHOULDER], img_px[RIGHT_SHOULDER]
+        if _in_frame(p_l) and _in_frame(p_r):
+            d3 = state.joints[LEFT_SHOULDER] - state.joints[RIGHT_SHOULDER]
+            len_xy = math.hypot(float(d3[0]), float(d3[1]))
+            len_px = math.hypot(float(p_l[0] - p_r[0]), float(p_l[1] - p_r[1]))
+            if len_xy >= 0.10 and len_px >= 30.0:
+                w = len_xy * len_xy
+                num_m += w * len_xy
+                den_px += w * len_px
+
+    # 2) Vertical torso span (yaw-invariant whenever hips are also in frame).
+    if (
+        min(
+            float(state.visibility[LEFT_SHOULDER]),
+            float(state.visibility[RIGHT_SHOULDER]),
+            float(state.visibility[LEFT_HIP]),
+            float(state.visibility[RIGHT_HIP]),
+        )
+        >= 0.45
+    ):
+        sh_px = 0.5 * (img_px[LEFT_SHOULDER] + img_px[RIGHT_SHOULDER])
+        hip_px = 0.5 * (img_px[LEFT_HIP] + img_px[RIGHT_HIP])
+        if _in_frame(sh_px) and _in_frame(hip_px):
+            d3 = state.shoulder_center - state.hip_center
+            len_xy = math.hypot(float(d3[0]), float(d3[1]))
+            len_px = math.hypot(float(sh_px[0] - hip_px[0]), float(sh_px[1] - hip_px[1]))
+            if len_xy >= 0.15 and len_px >= 40.0:
+                w = 1.5 * len_xy * len_xy
+                num_m += w * len_xy
+                den_px += w * len_px
+
+    if den_px <= 1e-3:
+        return state.depth_m
+    return float(np.clip(focal_px * (num_m / den_px), 0.45, 6.0))
+
+
 def place_body_joints_in_camera_space(
     state: BodyState,
     frame_w: int,
@@ -98,11 +155,12 @@ def place_body_joints_in_camera_space(
 ) -> np.ndarray:
     """Translate `state.joints` (33, 3) into OpenGL camera space (meters) aligned to video pixels.
 
-    Uses visibility-weighted least-squares anchoring across all in-frame torso joints (shoulders +
-    hips) so upper-body alignment stays tight even if hips sit near/below the bottom camera edge.
+    Matches both 2D scale (depth) and 2D position (x, y) across all in-frame torso joints so
+    shoulders and chest stay glued to the video even with uncalibrated FOV or off-screen hips.
     """
     focal_px = compute_focal_px(frame_w, fov_horizontal_deg)
-    off_z = -state.depth_m - float(state.hip_center[2])
+    depth_m = _image_matched_depth(state, frame_w, frame_h, focal_px)
+    off_z = -depth_m - float(state.hip_center[2])
 
     img_px = state.image_joints_px
     has_img_px = img_px.shape[0] == state.joints.shape[0] and bool(np.any(img_px != 0.0))
@@ -125,7 +183,7 @@ def place_body_joints_in_camera_space(
             offset = np.array([ox_sum / w_sum, oy_sum / w_sum, off_z], dtype=np.float32)
             return (state.joints + offset).astype(np.float32)
 
-    root_cam = body_root_world_pos(state.root_screen_px, frame_w, frame_h, state.depth_m, fov_horizontal_deg)
+    root_cam = body_root_world_pos(state.root_screen_px, frame_w, frame_h, depth_m, fov_horizontal_deg)
     offset = root_cam - state.hip_center
     return (state.joints + offset).astype(np.float32)
 

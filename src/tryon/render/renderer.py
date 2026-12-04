@@ -14,6 +14,7 @@ import numpy as np
 
 from tryon.body import (
     LEFT_ANKLE,
+    LEFT_EAR,
     LEFT_ELBOW,
     LEFT_HIP,
     LEFT_KNEE,
@@ -21,6 +22,7 @@ from tryon.body import (
     LEFT_WRIST,
     NOSE,
     RIGHT_ANKLE,
+    RIGHT_EAR,
     RIGHT_ELBOW,
     RIGHT_HIP,
     RIGHT_KNEE,
@@ -320,9 +322,14 @@ class ModernGLRenderer:
             # Neck cylinder hides the back collar behind the real neck while keeping the front collar visible.
             if min(vis[LEFT_SHOULDER], vis[RIGHT_SHOULDER], vis[NOSE]) >= _MIN_JOINT_VIS:
                 sh_c = 0.5 * (joints_cam[LEFT_SHOULDER] + joints_cam[RIGHT_SHOULDER])
-                neck_bot = sh_c + np.array([0.0, -0.02, 0.0], dtype=np.float32)
-                neck_top = joints_cam[NOSE] + np.array([0.0, -0.02, -0.03], dtype=np.float32)
-                neck_mat = segment_transform_matrix(neck_bot, neck_top, 0.056)
+                sh_w = float(np.linalg.norm(joints_cam[LEFT_SHOULDER] - joints_cam[RIGHT_SHOULDER]))
+                if min(vis[LEFT_EAR], vis[RIGHT_EAR]) >= _MIN_JOINT_VIS:
+                    neck_top = 0.5 * (joints_cam[LEFT_EAR] + joints_cam[RIGHT_EAR])
+                else:
+                    neck_top = joints_cam[NOSE] + np.array([0.0, -0.02, -0.03], dtype=np.float32)
+                neck_bot = sh_c + np.array([0.0, -0.02, 0.01], dtype=np.float32)
+                neck_r = max(0.22 * sh_w, 0.068)
+                neck_mat = segment_transform_matrix(neck_bot, neck_top, neck_r)
                 if neck_mat is not None:
                     self._occ_prog["u_model"].write(to_gl_matrix(neck_mat))
                     self._capsule_occ_vao.render()

@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 MAX_GARMENT_VERTICES = 20_000
 GARMENT_CONFIG_DIR = PROJECT_ROOT / "config" / "garments"
 DEFAULT_CACHE_DIR = PROJECT_ROOT / "data" / "cache" / "garments"
-CACHE_SCHEMA_VERSION = 5
+CACHE_SCHEMA_VERSION = 6
 
 
 @dataclass(frozen=True)
@@ -66,6 +66,7 @@ class GarmentMesh:
     bone_ids: np.ndarray  # (V, 2) uint8 indices into 11-bone skeleton
     bone_weights: np.ndarray  # (V, 2) float32 summing to 1.0 per vertex
     indices: np.ndarray  # (T*3,) uint32 triangle indices
+    ao: np.ndarray | None = None  # (V,) float32 baked ambient occlusion in [0.4..1.0]
 
     @property
     def vertex_count(self) -> int:
@@ -76,7 +77,12 @@ class GarmentMesh:
         return int(self.indices.shape[0] // 3)
 
     def pack_interleaved(self) -> np.ndarray:
-        """Pack vertices into contiguous (V, 12) float32 [pos3, norm3, uv2, bone_ids2, weights2]."""
+        """Pack vertices into contiguous (V, 13) float32 [pos3, norm3, uv2, bone_ids2, weights2, ao1]."""
+        ao_col = (
+            self.ao.astype(np.float32).reshape((-1, 1))
+            if self.ao is not None
+            else np.ones((self.vertex_count, 1), dtype=np.float32)
+        )
         return np.ascontiguousarray(
             np.concatenate(
                 [
@@ -85,6 +91,7 @@ class GarmentMesh:
                     self.uvs.astype(np.float32),
                     self.bone_ids.astype(np.float32),
                     self.bone_weights.astype(np.float32),
+                    ao_col,
                 ],
                 axis=1,
             ),
@@ -132,6 +139,11 @@ def save_garment_cache(mesh: GarmentMesh, path: Path) -> None:
         bone_ids=mesh.bone_ids.astype(np.uint8),
         bone_weights=mesh.bone_weights.astype(np.float32),
         indices=mesh.indices.astype(np.uint32),
+        ao=(
+            mesh.ao.astype(np.float32)
+            if mesh.ao is not None
+            else np.ones((mesh.vertex_count,), dtype=np.float32)
+        ),
     )
 
 
@@ -141,6 +153,7 @@ def load_garment_cache(path: Path) -> GarmentMesh | None:
         return None
     try:
         with np.load(path, allow_pickle=False) as data:
+            ao = data["ao"].astype(np.float32) if "ao" in data else None
             return GarmentMesh(
                 name=str(data["name"].item()),
                 garment_type=str(data["garment_type"].item()),
@@ -152,6 +165,7 @@ def load_garment_cache(path: Path) -> GarmentMesh | None:
                 bone_ids=data["bone_ids"].astype(np.uint8),
                 bone_weights=data["bone_weights"].astype(np.float32),
                 indices=data["indices"].astype(np.uint32),
+                ao=ao,
             )
     except (OSError, KeyError, ValueError) as exc:
         log.warning("Ignoring invalid garment cache %s: %s", path, exc)

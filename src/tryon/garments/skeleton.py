@@ -91,8 +91,8 @@ def build_bind_joints(profile: BodyProfile) -> np.ndarray:
     j[RIGHT_SHOULDER] = [-half_sh, torso, 0.0]
     j[NOSE] = [0.0, torso + 0.18, 0.05]
 
-    # Relaxed A-pose (~24 deg out from vertical) matches natural standing posture and .glb sleeves.
-    sin_a, cos_a = math.sin(math.radians(24.0)), math.cos(math.radians(24.0))
+    # Relaxed A-pose (17.5 deg out from vertical) matches tshirt.glb's measured sleeve PCA angle.
+    sin_a, cos_a = math.sin(math.radians(17.5)), math.cos(math.radians(17.5))
     dir_l = np.array([sin_a, -cos_a, 0.0], dtype=np.float32)
     dir_r = np.array([-sin_a, -cos_a, 0.0], dtype=np.float32)
     j[LEFT_ELBOW] = j[LEFT_SHOULDER] + u_arm * dir_l
@@ -236,10 +236,37 @@ class GarmentRig:
             np.linalg.norm(self.bind_joints[LEFT_SHOULDER] - self.bind_joints[RIGHT_SHOULDER])
         )
 
-    def compute_skin_matrices(self, joints_cam: np.ndarray) -> np.ndarray:
+    def _sanitize_low_vis_limbs(self, joints_cam: np.ndarray, visibility: np.ndarray | None) -> np.ndarray:
+        """Keep off-screen/low-visibility elbows in a natural hanging pose instead of flaring out."""
+        if visibility is None:
+            return joints_cam
+        out = joints_cam.copy()
+        hip_c = 0.5 * (out[LEFT_HIP] + out[RIGHT_HIP])
+        sh_c = 0.5 * (out[LEFT_SHOULDER] + out[RIGHT_SHOULDER])
+        up = _safe_unit(sh_c - hip_c, np.array([0.0, 1.0, 0.0], dtype=np.float32))
+        right = _safe_unit(
+            out[LEFT_SHOULDER] - out[RIGHT_SHOULDER], np.array([1.0, 0.0, 0.0], dtype=np.float32)
+        )
+        sa, ca = math.sin(math.radians(15.0)), math.cos(math.radians(15.0))
+        for sh_i, el_i, wr_i, sign in (
+            (LEFT_SHOULDER, LEFT_ELBOW, LEFT_WRIST, 1.0),
+            (RIGHT_SHOULDER, RIGHT_ELBOW, RIGHT_WRIST, -1.0),
+        ):
+            if float(visibility[el_i]) < 0.45:
+                hang_dir = _safe_unit(
+                    sign * sa * right - ca * up, np.array([0.0, -1.0, 0.0], dtype=np.float32)
+                )
+                out[el_i] = out[sh_i] + float(self.profile.upper_arm_m) * hang_dir
+                out[wr_i] = out[el_i] + float(self.profile.forearm_m) * hang_dir
+        return out
+
+    def compute_skin_matrices(
+        self, joints_cam: np.ndarray, visibility: np.ndarray | None = None
+    ) -> np.ndarray:
         """Return (11, 4, 4) row-major float32 skinning matrices M_i = C_i @ inv(B_i)."""
+        safe_joints = self._sanitize_low_vis_limbs(joints_cam, visibility)
         cur_frames, _ = compute_bone_frames(
-            joints_cam,
+            safe_joints,
             bind_lengths=self.bind_lengths,
             bind_shoulder_width=self.bind_shoulder_width,
         )

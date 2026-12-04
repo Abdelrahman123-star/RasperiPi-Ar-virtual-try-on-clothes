@@ -12,9 +12,10 @@ pose:
   min_tracking_confidence: 0.5
   segmentation: true
 smoothing:
-  min_cutoff: 1.0          # One Euro filter: lower = smoother, more lag
-  beta: 0.05               # higher = less lag on fast motion
+  min_cutoff: 1.2          # One Euro filter: lower = smoother, more lag
+  beta: 0.25               # higher = less lag on fast motion
   d_cutoff: 1.0
+  max_prediction_s: 0.045  # gentle linear extrapolation cap to hide pose latency (seconds)
 body:
   default_shoulder_width_m: 0.40
   min_depth_m: 0.5
