@@ -1,0 +1,210 @@
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import numpy as np
+
+from tryon.body import (
+    LEFT_ANKLE,
+    LEFT_ELBOW,
+    LEFT_EYE,
+    LEFT_HIP,
+    LEFT_KNEE,
+    LEFT_SHOULDER,
+    LEFT_WRIST,
+    NOSE,
+    RIGHT_ANKLE,
+    RIGHT_ELBOW,
+    RIGHT_EYE,
+    RIGHT_HIP,
+    RIGHT_KNEE,
+    RIGHT_SHOULDER,
+    RIGHT_WRIST,
+    BodyCalibrator,
+    BodyModel,
+    BodyProfile,
+    compute_focal_px,
+    compute_raw_yaw,
+    estimate_depth_m,
+    mp_world_to_project,
+    unwrap_angle,
+)
+from tryon.pose import NUM_LANDMARKS, PoseResult
+
+
+def _rot_y(theta_rad: float) -> np.ndarray:
+    """Right-handed rotation matrix about +Y (project convention)."""
+    c, s = math.cos(theta_rad), math.sin(theta_rad)
+    return np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]], dtype=np.float32)
+
+
+def _synthetic_pose(
+    yaw_rad: float = 0.0,
+    depth_m: float = 2.0,
+    shoulder_width_m: float = 0.40,
+    hip_width_m: float = 0.30,
+    torso_m: float = 0.50,
+    face_vis: float = 0.95,
+    timestamp_ms: int = 0,
+    fov_deg: float = 70.0,
+    width_px: int = 1280,
+    height_px: int = 720,
+) -> PoseResult:
+    """Build a synthetic PoseResult in raw MediaPipe coordinates for a person at `yaw_rad` and `depth_m`."""
+    # Define skeleton in project coords (+X screen right, +Y up, +Z toward camera) at yaw=0.
+    # Mirror space facing camera: RIGHT_SHOULDER (12) is on screen-left (-X), LEFT_SHOULDER (11) on +X.
+    proj = np.zeros((NUM_LANDMARKS, 3), dtype=np.float32)
+    half_sh = shoulder_width_m * 0.5
+    half_hip = hip_width_m * 0.5
+    proj[NOSE] = [0.0, torso_m + 0.18, 0.08]
+    proj[LEFT_EYE] = [0.03, torso_m + 0.21, 0.06]
+    proj[RIGHT_EYE] = [-0.03, torso_m + 0.21, 0.06]
+    proj[LEFT_SHOULDER] = [half_sh, torso_m, 0.0]
+    proj[RIGHT_SHOULDER] = [-half_sh, torso_m, 0.0]
+    proj[LEFT_ELBOW] = [half_sh + 0.08, torso_m - 0.30, 0.0]
+    proj[RIGHT_ELBOW] = [-half_sh - 0.08, torso_m - 0.30, 0.0]
+    proj[LEFT_WRIST] = [half_sh + 0.12, torso_m - 0.56, 0.0]
+    proj[RIGHT_WRIST] = [-half_sh - 0.12, torso_m - 0.56, 0.0]
+    proj[LEFT_HIP] = [half_hip, 0.0, 0.0]
+    proj[RIGHT_HIP] = [-half_hip, 0.0, 0.0]
+    proj[LEFT_KNEE] = [half_hip, -0.45, 0.0]
+    proj[RIGHT_KNEE] = [-half_hip, -0.45, 0.0]
+    proj[LEFT_ANKLE] = [half_hip, -0.88, 0.0]
+    proj[RIGHT_ANKLE] = [-half_hip, -0.88, 0.0]
+
+    rotated = (proj @ _rot_y(yaw_rad).T).astype(np.float32)
+
+    # Convert project coords back to raw MediaPipe world coords (flip Y and Z).
+    mp_world = rotated.copy()
+    mp_world[:, 1] = -mp_world[:, 1]
+    mp_world[:, 2] = -mp_world[:, 2]
+
+    # Project to normalized MediaPipe image coords (x right [0..1], y down [0..1]).
+    focal_px = compute_focal_px(width_px, fov_deg)
+    img = np.zeros((NUM_LANDMARKS, 3), dtype=np.float32)
+    for i in range(NUM_LANDMARKS):
+        z_cam = max(depth_m - rotated[i, 2], 0.2)
+        u_px = width_px * 0.5 + focal_px * (rotated[i, 0] / z_cam)
+        v_px = height_px * 0.5 - focal_px * (rotated[i, 1] / z_cam)
+        img[i, 0] = u_px / width_px
+        img[i, 1] = v_px / height_px
+        img[i, 2] = mp_world[i, 2]
+
+    vis = np.full((NUM_LANDMARKS,), 0.95, dtype=np.float32)
+    vis[[NOSE, LEFT_EYE, RIGHT_EYE]] = face_vis
+    return PoseResult(
+        timestamp_ms=timestamp_ms, image_landmarks=img, world_landmarks=mp_world, visibility=vis
+    )
+
+
+def test_mp_world_to_project_flips_y_and_z_preserving_handedness():
+    raw = np.array([[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]], dtype=np.float32)
+    proj = mp_world_to_project(raw)
+    assert np.allclose(proj, np.eye(3, dtype=np.float32))
+    assert np.isclose(np.linalg.det(proj), 1.0)
+
+
+def test_raw_yaw_signs_match_convention():
+    for deg in (-90.0, -45.0, 0.0, 45.0, 90.0):
+        pose = _synthetic_pose(yaw_rad=math.radians(deg))
+        joints = mp_world_to_project(pose.world_landmarks)
+        yaw = compute_raw_yaw(joints, pose.visibility)
+        assert abs(math.degrees(yaw) - deg) < 1e-3
+
+
+def test_unwrap_angle_crosses_pi_smoothly():
+    ref = math.radians(175.0)
+    unwrapped = unwrap_angle(math.radians(-175.0), ref)
+    assert math.isclose(math.degrees(unwrapped), 185.0, abs_tol=1e-4)
+
+
+def test_body_model_tracks_90_degree_turn_without_flips():
+    model = BodyModel(fov_horizontal_deg=70.0, min_cutoff=1.5, beta=0.2)
+    # 0 -> +90 deg -> -90 deg -> 0 over 180 frames at 30 FPS.
+    angles_deg = np.concatenate([np.linspace(0, 90, 60), np.linspace(90, -90, 80), np.linspace(-90, 0, 40)])
+    yaws_deg: list[float] = []
+    for i, deg in enumerate(angles_deg):
+        t_s = i / 30.0
+        pose = _synthetic_pose(yaw_rad=math.radians(float(deg)), timestamp_ms=int(t_s * 1000))
+        state = model.update(pose, 1280, 720, t_s)
+        assert state is not None
+        yaws_deg.append(math.degrees(state.yaw))
+
+    deltas = [abs(yaws_deg[i] - yaws_deg[i - 1]) for i in range(1, len(yaws_deg))]
+    flips = sum(1 for d in deltas if d > 25.0)
+    stable_pct = 100.0 * (1.0 - flips / len(deltas))
+    assert stable_pct >= 99.0
+    assert max(yaws_deg) > 80.0
+    assert min(yaws_deg) < -80.0
+
+
+def test_facing_hysteresis_prevents_flicker():
+    model = BodyModel(facing_enter_vis=0.6, facing_exit_vis=0.4)
+    # Starts facing front; visibility at 0.5 stays front.
+    s1 = model.update(_synthetic_pose(face_vis=0.5), 1280, 720, 0.0)
+    assert s1 is not None and s1.facing_front is True
+    # Drop below 0.4 -> switches to back.
+    s2 = model.update(_synthetic_pose(face_vis=0.3), 1280, 720, 0.033)
+    assert s2 is not None and s2.facing_front is False
+    # Rise to 0.5 -> stays back (hysteresis).
+    s3 = model.update(_synthetic_pose(face_vis=0.5), 1280, 720, 0.066)
+    assert s3 is not None and s3.facing_front is False
+    # Rise above 0.6 -> switches back to front.
+    s4 = model.update(_synthetic_pose(face_vis=0.7), 1280, 720, 0.100)
+    assert s4 is not None and s4.facing_front is True
+
+
+def test_depth_estimation_accuracy_front_and_turned():
+    focal = compute_focal_px(1280, 70.0)
+    sh_px_front = focal * 0.40 / 2.2
+    z_front = estimate_depth_m(sh_px_front, 0.40, focal, yaw_rad=0.0)
+    assert math.isclose(z_front, 2.2, rel_tol=1e-3)
+
+    yaw = math.radians(45.0)
+    sh_px_turned = focal * (0.40 * math.cos(yaw)) / 2.2
+    z_turned = estimate_depth_m(sh_px_turned, 0.40, focal, yaw_rad=yaw)
+    assert math.isclose(z_turned, 2.2, rel_tol=1e-3)
+
+
+def test_calibration_computes_median_and_persists(tmp_path: Path):
+    model = BodyModel()
+    cal = BodyCalibrator(duration_s=1.0, min_samples=10, min_visibility=0.6, max_yaw_deg=20.0)
+    cal.start(0.0)
+    profile = None
+    for i in range(40):
+        t_s = i / 30.0
+        pose = _synthetic_pose(yaw_rad=0.0, shoulder_width_m=0.42, hip_width_m=0.32, torso_m=0.52)
+        state = model.update(pose, 1280, 720, t_s)
+        assert state is not None
+        out = cal.update(state)
+        if out is not None:
+            profile = out
+            break
+
+    assert profile is not None
+    assert math.isclose(profile.shoulder_width_m, 0.42, abs_tol=0.02)
+    assert math.isclose(profile.hip_width_m, 0.32, abs_tol=0.02)
+    assert math.isclose(profile.torso_length_m, 0.52, abs_tol=0.02)
+
+    path = tmp_path / "body_profile.json"
+    profile.save(path)
+    loaded = BodyProfile.load(path)
+    assert loaded == profile
+
+
+def test_loss_of_tracking_holds_then_fades():
+    model = BodyModel(hold_timeout_s=0.3, fade_duration_s=0.3)
+    s0 = model.update(_synthetic_pose(), 1280, 720, 0.0)
+    assert s0 is not None and s0.tracking_confidence == 1.0
+
+    # Within hold window: confidence remains 1.0.
+    s_hold = model.update(None, 1280, 720, 0.20)
+    assert s_hold is not None and s_hold.tracking_confidence == 1.0
+
+    # Halfway through fade window: confidence ~ 0.5.
+    s_fade = model.update(None, 1280, 720, 0.45)
+    assert s_fade is not None and math.isclose(s_fade.tracking_confidence, 0.5, abs_tol=0.05)
+
+    # Past hold + fade: returns None.
+    assert model.update(None, 1280, 720, 0.65) is None

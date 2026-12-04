@@ -1,7 +1,7 @@
 # PROGRESS (agent updates this at the end of every task)
 
 ## Current status
-- Phase: 0 (approved — ready for Phase 1)
+- Phase: 1 (Live tracking, calibration, recording — implemented, awaiting user interactive 90°-turn test & approval)
 - Last approved phase: 0 (Environment and probes)
 
 ## Benchmarks (measured; append rows, never edit old ones)
@@ -9,6 +9,7 @@
 |---|---|---|---|---|---|---|---|---|---|---|
 | 2026-12-04 | Windows AMD64 (HP ZBook G6) | webcam `0` | 1280x720 (infer 256) | pose_landmarker_lite.task | 78.3 (max infer) | 12.0 | 14.3 | n/a | n/a | 100 frames in 10 s (~10 FPS webcam delivery); 0 poses detected (shutter/lighting/framing); seg mask ON |
 | 2026-12-04 | Windows AMD64 (HP ZBook G6) | webcam `0` | 640x480 (infer 256) | pose_landmarker_lite.task | 83.7 (max infer) | 11.8 | 12.6 | n/a | n/a | 100 frames in 10 s (~10 FPS webcam delivery); 0 poses detected (shutter/lighting/framing); seg mask ON |
+| 2026-12-04 | Windows AMD64 (HP ZBook G6) | webcam `0` (`tryon.app`) | 1280x720 (infer 256) | pose_landmarker_lite.task | 9.9 (cam-limited) | 25.9 | 39.1 | 58.8 | n/a | 4 s live smoke test (`--profile laptop`); decoupled display stayed ~59 FPS while webcam delivered ~10 FPS |
 
 ## Environment facts (fill in during Phase 0)
 - Laptop Python / pip freeze summary: Windows-11-10.0.26300-SP0, Python 3.12.5 (64bit, AMD64); `numpy==2.5.5`, `opencv-python==5.1.0.95`, `mediapipe==1.3.0`, `moderngl==5.13.0`, `glfw==2.11.0`, `pyyaml==6.0.4`, `pillow==13.0.0`, `python-dotenv==1.2.4`, `supabase==2.34.1`, `requests==2.34.2`; dev: `pytest==9.2.0`, `ruff==0.17.6`.
@@ -17,7 +18,8 @@
 - MediaPipe installable on Pi? yes/no (+ version): Deferred to Phase 7 (see `docs/DECISIONS.md` D-003).
 
 ## Open issues
-- Webcam benchmark recorded `pose detected in 0` across 100 frames (~10 FPS capture rate, likely closed camera cover, low light auto-exposure, or no person in frame). Re-measure with a person visible in good lighting during Phase 1 so landmark + segmentation-mask timing is also captured.
+- Webcam currently delivers ~10 FPS at 1280x720 (likely low-light auto-exposure on the built-in laptop camera). Test in bright lighting during the interactive 90°-turn recording to confirm full 30 FPS camera delivery.
+- Interactive human verification still needed for Phase 1 DoD: user runs `python -m tryon.app --profile laptop` (press `C` to test 3 s calibration) and records a real 90°-turn session with `scripts/record_session.py --name turn_test --seconds 15` followed by `--evaluate` to verify >= 90% flip-free yaw on real footage.
 - `scripts/check_gl.py` printed `GLSL version: None` because `moderngl.Context.info` does not populate `GL_SHADING_LANGUAGE_VERSION` (context `version_code` is `460`, i.e., OpenGL 4.6). Shaders must still stay conservative (GLSL ES 3.00 / 330 core level) for Pi 5 compatibility.
 - Laptop default GPU for Python is `Intel(R) UHD Graphics 630` (fine for development; can switch Python to NVIDIA T1000 in Windows Graphics settings if desired).
 
