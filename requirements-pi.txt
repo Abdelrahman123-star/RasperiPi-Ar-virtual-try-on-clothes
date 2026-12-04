@@ -1,0 +1,11 @@
+# Raspberry Pi 5 (Raspberry Pi OS 64-bit). Same as requirements.txt but headless OpenCV.
+numpy>=1.26,<3
+opencv-python-headless>=4.9
+mediapipe>=0.10.14
+moderngl>=5.10
+glfw>=2.7
+pyyaml>=6.0
+pillow>=10.0
+python-dotenv>=1.0
+supabase>=2.5
+requests>=2.31

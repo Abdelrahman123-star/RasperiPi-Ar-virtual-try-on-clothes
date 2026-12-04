@@ -1,0 +1,12 @@
+# Python style and structure
+- Python 3.11 target (3.10-3.12 allowed). Type hints on all public functions. `from __future__ import annotations` at top of modules.
+- Format/lint with ruff (config in pyproject.toml). Line length 110.
+- Small functions (<40 lines), small modules (<400 lines). One responsibility per module.
+- Use `dataclasses` (frozen where possible) for data passing between pipeline stages. No dicts-of-dicts across module boundaries.
+- Use `logging` (never `print`) in `src/`. `print` is allowed in `scripts/` for CLI output.
+- No global mutable state. Pass dependencies in explicitly. No wildcard imports.
+- Config comes from `config/*.yaml` via `tryon.config.load_config()`. No magic numbers in code: put tunables in config.
+- Errors: fail loudly with clear messages at startup (missing model, camera not opening). In the frame loop, never crash on one bad frame: log once at WARNING (rate-limited) and continue.
+- Docstrings: one-line summary + units for every physical quantity (meters, radians, pixels).
+- Threads: use `threading` with `daemon=True`; always provide `stop()`; no busy loops without a wait/sleep; shared state is "latest value" guarded by a lock.
+- Platform-specific code ONLY in `src/tryon/platform/`.

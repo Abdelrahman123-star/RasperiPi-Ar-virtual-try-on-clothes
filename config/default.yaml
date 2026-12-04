@@ -1,0 +1,28 @@
+camera:
+  source: 0                # int = webcam index | "http://..." / "rtsp://..." = phone IP camera | "path.mp4" = video file
+  width: 640
+  height: 480
+  fps: 30
+  mirror: true             # mirror image like a real mirror (flip ONCE, see docs/06)
+  fov_horizontal_deg: 70   # calibrate per camera, used by the renderer's projection
+pose:
+  model: models/pose_landmarker_lite.task
+  inference_width: 256     # downscale before inference
+  min_detection_confidence: 0.5
+  min_tracking_confidence: 0.5
+  segmentation: true
+smoothing:
+  min_cutoff: 1.0          # One Euro filter: lower = smoother, more lag
+  beta: 0.05               # higher = less lag on fast motion
+  d_cutoff: 1.0
+render:
+  width: 1280
+  height: 720
+  fullscreen: false
+  vsync: true
+  target_fps: 30
+wardrobe:
+  cache_dir: data/cache
+  sync_interval_s: 300
+logging:
+  level: INFO

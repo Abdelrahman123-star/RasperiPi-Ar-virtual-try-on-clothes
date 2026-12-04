@@ -1,0 +1,7 @@
+# Overrides for the Windows laptop. Only list keys that differ from default.yaml
+camera:
+  width: 1280
+  height: 720
+render:
+  width: 1280
+  height: 720

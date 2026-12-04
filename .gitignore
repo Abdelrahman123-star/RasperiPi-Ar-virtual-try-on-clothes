@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.env
+config/local.yaml
+models/*.task
+models/*.onnx
+data/recordings/
+data/cache/
+assets/test_videos/*.mp4
+*.egg-info/

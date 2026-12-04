@@ -1,0 +1,12 @@
+# Core runtime — versions must be PINNED after Phase 0 verifies them on BOTH Windows and Pi (aarch64).
+# Phase 0 task: run scripts/check_env.py, then replace ">=" with "==" using the versions that actually installed.
+numpy>=1.26,<3
+opencv-python>=4.9        # on the Pi use opencv-python-headless instead (see requirements-pi.txt)
+mediapipe>=0.10.14
+moderngl>=5.10
+glfw>=2.7
+pyyaml>=6.0
+pillow>=10.0
+python-dotenv>=1.0
+supabase>=2.5
+requests>=2.31

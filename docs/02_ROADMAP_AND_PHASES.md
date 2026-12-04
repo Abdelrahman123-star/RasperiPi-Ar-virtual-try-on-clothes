@@ -1,0 +1,50 @@
+# 02 — Roadmap and Phases (strict order; each phase has a Definition of Done)
+
+Estimated total: about 14-16 weeks for one developer using the agent. Do NOT skip ahead.
+
+## Phase 0 — Environment and probes (3-4 days)
+- Create venv, install deps, pin versions after they work on BOTH platforms.
+- `scripts/check_env.py`, `scripts/check_gl.py`, `scripts/download_models.py`.
+- `scripts/benchmark_pose.py` on the laptop AND on the Pi using a VIDEO FILE (no camera needed).
+DoD: Both machines run the benchmark; numbers in docs/PROGRESS.md; GL version of the Pi recorded; decision recorded if MediaPipe is not installable on the Pi (fallback in docs/12).
+
+## Phase 1 — Live tracking, calibration, recording (1 week)
+- FrameSource (webcam/URL/file), PoseTracker, One Euro smoothing, BodyModel (units, mirror, yaw, depth).
+- Debug window drawing the skeleton. Calibration pose (stand facing camera, arms slightly away for 3 s) -> body measurements.
+- `scripts/record_session.py` (explicit opt-in) saving video + landmarks for tests.
+DoD: stable skeleton overlay at target FPS on the laptop; yaw tracks a 90 degree turn without flips for >= 90 percent of frames in a recorded test; unit tests for geometry/filters.
+
+## Phase 2 — Renderer core (1.5 weeks)
+- moderngl window, video background texture, perspective camera from `fov_horizontal_deg`.
+- Draw debug capsules for limbs aligned to the real body; depth-only occluders working.
+- `scripts/benchmark_render.py`.
+DoD: capsules visibly track the body, including a 60 degree turn; render FPS measured on laptop and Pi.
+
+## Phase 3 — Procedural garments v1 (2 weeks)
+- Generator for t-shirt and pants (swept surfaces, analytic skin weights), fitted from measurements.
+- Plain color shading; cached geometry.
+DoD: t-shirt + pants follow the body in front and side views; no NaNs; vertex budget respected; tests pass; screenshots saved.
+
+## Phase 4 — Occlusion, facing logic and stability (1 week)
+- Occluder tuning, hysteresis for yaw/facing, jitter reduction, loss-of-tracking handling (fade out, hold last pose briefly).
+DoD: arms-in-front case correct; no garment flicker on a recorded 60 s session (measure jitter in pixels).
+
+## Phase 5 — Textures and patterns (1.5 weeks)
+- Cutout (background removed) -> color + pattern swatch -> tiled texture; back panel rules; brightness-matched lighting.
+DoD: at least solid, striped, checked and one printed-pattern garment look plausible on the body; texture memory within budget.
+
+## Phase 6 — Wardrobe integration and outfits (2 weeks)
+- docs/SCHEMA_NOTES.md from the phone repo; WardrobeRepository with Supabase + local folder; cache + background sync.
+- Category -> generator mapping; layering (bottom, top, outer); selection UI (keyboard/mouse; touch-free gesture optional).
+DoD: pick items from the real wardrobe and see a full outfit; app starts offline from the cache.
+
+## Phase 7 — Raspberry Pi port, optimization and kiosk (2 weeks)
+- Follow docs/05 and docs/10; use `/port-to-pi` workflow.
+DoD: budgets in docs/00 met or deviations documented honestly; 30 min soak test without crash/throttle; autostart works.
+
+## Phase 8 — OPTIONAL photo mode (1-2 weeks)
+- Snapshot -> offline/cloud GPU neural try-on -> shows photoreal image in seconds. Never in live loop. Only if Phases 0-7 are approved and time remains.
+
+## Phase 9 — Evaluation, thesis material, demo (2 weeks)
+- Benchmark tables, user test with 5+ people (fit/realism/latency questionnaire), limitations, demo video, final README.
+DoD: results section of the thesis can be written from docs/PROGRESS.md alone.

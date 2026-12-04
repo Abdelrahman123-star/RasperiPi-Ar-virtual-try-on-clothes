@@ -1,0 +1,12 @@
+# Overrides for Raspberry Pi 5. Start here, then tune with scripts/benchmark_*.py (docs/10)
+camera:
+  width: 640
+  height: 480
+  fps: 30
+pose:
+  inference_width: 256
+render:
+  width: 1920
+  height: 1080
+  fullscreen: true
+  target_fps: 30
