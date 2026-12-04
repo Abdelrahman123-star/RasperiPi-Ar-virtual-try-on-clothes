@@ -1,0 +1,254 @@
+"""11-bone garment rig and Linear Blend Skinning (LBS) matrix computation.
+
+Bone list matches docs/07_GARMENT_PIPELINE.md (<= 24 bones, <= 2 bones per vertex):
+    0 pelvis, 1 spine, 2 neck,
+    3 l_upper_arm, 4 l_forearm, 5 r_upper_arm, 6 r_forearm,
+    7 l_thigh, 8 l_shin, 9 r_thigh, 10 r_shin.
+
+All coordinates are meters, right-handed, +X screen right, +Y up, +Z toward camera.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from tryon.body import (
+    LEFT_ANKLE,
+    LEFT_ELBOW,
+    LEFT_HIP,
+    LEFT_KNEE,
+    LEFT_SHOULDER,
+    LEFT_WRIST,
+    NOSE,
+    RIGHT_ANKLE,
+    RIGHT_ELBOW,
+    RIGHT_HIP,
+    RIGHT_KNEE,
+    RIGHT_SHOULDER,
+    RIGHT_WRIST,
+    BodyProfile,
+)
+from tryon.pose import NUM_LANDMARKS
+
+BONE_PELVIS = 0
+BONE_SPINE = 1
+BONE_NECK = 2
+BONE_L_UPPER_ARM = 3
+BONE_L_FOREARM = 4
+BONE_R_UPPER_ARM = 5
+BONE_R_FOREARM = 6
+BONE_L_THIGH = 7
+BONE_L_SHIN = 8
+BONE_R_THIGH = 9
+BONE_R_SHIN = 10
+
+BONE_NAMES: tuple[str, ...] = (
+    "pelvis",
+    "spine",
+    "neck",
+    "l_upper_arm",
+    "l_forearm",
+    "r_upper_arm",
+    "r_forearm",
+    "l_thigh",
+    "l_shin",
+    "r_thigh",
+    "r_shin",
+)
+NUM_BONES = len(BONE_NAMES)
+MAX_SHADER_BONES = 16
+
+
+def default_body_profile() -> BodyProfile:
+    """Fallback metric body measurements (meters) when no calibration file exists yet."""
+    return BodyProfile(
+        shoulder_width_m=0.38,
+        hip_width_m=0.30,
+        torso_length_m=0.50,
+        upper_arm_m=0.28,
+        forearm_m=0.25,
+        thigh_m=0.43,
+        shin_m=0.41,
+    )
+
+
+def build_bind_joints(profile: BodyProfile) -> np.ndarray:
+    """Build canonical A-pose joint positions (33, 3) in meters with hip_center at origin."""
+    j = np.zeros((NUM_LANDMARKS, 3), dtype=np.float32)
+    half_sh = max(profile.shoulder_width_m * 0.5, 0.12)
+    half_hip = max(profile.hip_width_m * 0.5, 0.10)
+    torso = max(profile.torso_length_m, 0.30)
+    u_arm = max(profile.upper_arm_m, 0.18)
+    f_arm = max(profile.forearm_m, 0.16)
+    thigh = max(profile.thigh_m, 0.28)
+    shin = max(profile.shin_m, 0.26)
+
+    j[LEFT_HIP] = [half_hip, 0.0, 0.0]
+    j[RIGHT_HIP] = [-half_hip, 0.0, 0.0]
+    j[LEFT_SHOULDER] = [half_sh, torso, 0.0]
+    j[RIGHT_SHOULDER] = [-half_sh, torso, 0.0]
+    j[NOSE] = [0.0, torso + 0.18, 0.05]
+
+    # Relaxed A-pose (~30 deg out from vertical) minimizes armpit distortion in standing posture.
+    sin_a, cos_a = math.sin(math.radians(30.0)), math.cos(math.radians(30.0))
+    dir_l = np.array([sin_a, -cos_a, 0.0], dtype=np.float32)
+    dir_r = np.array([-sin_a, -cos_a, 0.0], dtype=np.float32)
+    j[LEFT_ELBOW] = j[LEFT_SHOULDER] + u_arm * dir_l
+    j[LEFT_WRIST] = j[LEFT_ELBOW] + f_arm * dir_l
+    j[RIGHT_ELBOW] = j[RIGHT_SHOULDER] + u_arm * dir_r
+    j[RIGHT_WRIST] = j[RIGHT_ELBOW] + f_arm * dir_r
+
+    # Natural slight outward leg stance.
+    j[LEFT_KNEE] = j[LEFT_HIP] + np.array([0.015, -thigh, 0.0], dtype=np.float32)
+    j[LEFT_ANKLE] = j[LEFT_KNEE] + np.array([0.010, -shin, 0.0], dtype=np.float32)
+    j[RIGHT_KNEE] = j[RIGHT_HIP] + np.array([-0.015, -thigh, 0.0], dtype=np.float32)
+    j[RIGHT_ANKLE] = j[RIGHT_KNEE] + np.array([-0.010, -shin, 0.0], dtype=np.float32)
+    return j
+
+
+def _safe_unit(vec: np.ndarray, fallback: np.ndarray) -> np.ndarray:
+    n = float(np.linalg.norm(vec))
+    if not math.isfinite(n) or n < 1e-5:
+        return fallback.copy()
+    return (vec / n).astype(np.float32)
+
+
+def _frame_from_y_and_x_hint(
+    origin: np.ndarray,
+    target: np.ndarray,
+    x_hint: np.ndarray,
+    scale_y: float = 1.0,
+    scale_x: float = 1.0,
+) -> np.ndarray:
+    y_axis = _safe_unit(target - origin, np.array([0.0, 1.0, 0.0], dtype=np.float32))
+    proj_x = x_hint - float(np.dot(x_hint, y_axis)) * y_axis
+    x_axis = _safe_unit(proj_x, np.array([1.0, 0.0, 0.0], dtype=np.float32))
+    z_axis = _safe_unit(np.cross(x_axis, y_axis), np.array([0.0, 0.0, 1.0], dtype=np.float32))
+    x_axis = _safe_unit(np.cross(y_axis, z_axis), x_axis)
+
+    m = np.eye(4, dtype=np.float32)
+    m[:3, 0] = x_axis * float(scale_x)
+    m[:3, 1] = y_axis * float(scale_y)
+    m[:3, 2] = z_axis * float(scale_x)
+    m[:3, 3] = origin
+    return m
+
+
+def _frame_from_y_and_z_hint(
+    origin: np.ndarray,
+    target: np.ndarray,
+    z_hint: np.ndarray,
+    fallback_z: np.ndarray,
+    scale_y: float = 1.0,
+) -> np.ndarray:
+    y_axis = _safe_unit(target - origin, np.array([0.0, -1.0, 0.0], dtype=np.float32))
+    proj_z = z_hint - float(np.dot(z_hint, y_axis)) * y_axis
+    if float(np.linalg.norm(proj_z)) < 1e-3:
+        proj_z = fallback_z - float(np.dot(fallback_z, y_axis)) * y_axis
+    z_axis = _safe_unit(proj_z, np.array([0.0, 0.0, 1.0], dtype=np.float32))
+    x_axis = _safe_unit(np.cross(y_axis, z_axis), np.array([1.0, 0.0, 0.0], dtype=np.float32))
+    z_axis = _safe_unit(np.cross(x_axis, y_axis), z_axis)
+
+    m = np.eye(4, dtype=np.float32)
+    m[:3, 0] = x_axis
+    m[:3, 1] = y_axis * float(scale_y)
+    m[:3, 2] = z_axis
+    m[:3, 3] = origin
+    return m
+
+
+def _bone_endpoints(joints: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
+    hip_c = 0.5 * (joints[LEFT_HIP] + joints[RIGHT_HIP])
+    sh_c = 0.5 * (joints[LEFT_SHOULDER] + joints[RIGHT_SHOULDER])
+    spine_c = 0.5 * (hip_c + sh_c)
+    return [
+        (hip_c, spine_c),  # 0 pelvis
+        (spine_c, sh_c),  # 1 spine
+        (sh_c, joints[NOSE]),  # 2 neck
+        (joints[LEFT_SHOULDER], joints[LEFT_ELBOW]),  # 3 l_upper_arm
+        (joints[LEFT_ELBOW], joints[LEFT_WRIST]),  # 4 l_forearm
+        (joints[RIGHT_SHOULDER], joints[RIGHT_ELBOW]),  # 5 r_upper_arm
+        (joints[RIGHT_ELBOW], joints[RIGHT_WRIST]),  # 6 r_forearm
+        (joints[LEFT_HIP], joints[LEFT_KNEE]),  # 7 l_thigh
+        (joints[LEFT_KNEE], joints[LEFT_ANKLE]),  # 8 l_shin
+        (joints[RIGHT_HIP], joints[RIGHT_KNEE]),  # 9 r_thigh
+        (joints[RIGHT_KNEE], joints[RIGHT_ANKLE]),  # 10 r_shin
+    ]
+
+
+def compute_bone_frames(
+    joints: np.ndarray,
+    bind_lengths: np.ndarray | None = None,
+    bind_shoulder_width: float | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute (11, 4, 4) row-major bone transforms and (11,) bone lengths (meters)."""
+    endpoints = _bone_endpoints(joints)
+    lengths = np.array(
+        [max(float(np.linalg.norm(b - a)), 1e-4) for a, b in endpoints],
+        dtype=np.float32,
+    )
+
+    sh_vec = joints[LEFT_SHOULDER] - joints[RIGHT_SHOULDER]
+    hip_vec = joints[LEFT_HIP] - joints[RIGHT_HIP]
+    hip_c, spine_c = endpoints[BONE_PELVIS]
+    _, sh_c = endpoints[BONE_SPINE]
+
+    torso_up = _safe_unit(sh_c - hip_c, np.array([0.0, 1.0, 0.0], dtype=np.float32))
+    torso_right = _safe_unit(sh_vec, np.array([1.0, 0.0, 0.0], dtype=np.float32))
+    # Torso forward vector (+Z when facing camera) keeps limb frames twist-free during 90 deg turns.
+    torso_fwd = _safe_unit(np.cross(torso_right, torso_up), np.array([0.0, 0.0, 1.0], dtype=np.float32))
+
+    scale_x = 1.0
+    if bind_shoulder_width is not None and bind_shoulder_width > 1e-3:
+        live_sh = float(np.linalg.norm(sh_vec))
+        scale_x = float(np.clip(live_sh / bind_shoulder_width, 0.80, 1.25))
+
+    def _sy(idx: int) -> float:
+        if bind_lengths is None:
+            return 1.0
+        return float(np.clip(lengths[idx] / max(float(bind_lengths[idx]), 1e-3), 0.72, 1.38))
+
+    frames = np.zeros((NUM_BONES, 4, 4), dtype=np.float32)
+    frames[BONE_PELVIS] = _frame_from_y_and_x_hint(
+        *endpoints[BONE_PELVIS], hip_vec, _sy(BONE_PELVIS), scale_x
+    )
+    frames[BONE_SPINE] = _frame_from_y_and_x_hint(*endpoints[BONE_SPINE], sh_vec, _sy(BONE_SPINE), scale_x)
+    frames[BONE_NECK] = _frame_from_y_and_x_hint(*endpoints[BONE_NECK], sh_vec, _sy(BONE_NECK), 1.0)
+
+    for limb_idx in range(BONE_L_UPPER_ARM, NUM_BONES):
+        a, b = endpoints[limb_idx]
+        frames[limb_idx] = _frame_from_y_and_z_hint(a, b, torso_fwd, torso_up, _sy(limb_idx))
+
+    return frames, lengths
+
+
+class GarmentRig:
+    """Precomputes inverse bind-pose bone transforms for fast per-frame LBS skinning (<0.1 ms)."""
+
+    def __init__(self, profile: BodyProfile) -> None:
+        self.profile = profile
+        self.bind_joints = build_bind_joints(profile)
+        self.bind_frames, self.bind_lengths = compute_bone_frames(self.bind_joints)
+        self.inv_bind_frames = np.linalg.inv(self.bind_frames).astype(np.float32)
+        self.bind_shoulder_width = float(
+            np.linalg.norm(self.bind_joints[LEFT_SHOULDER] - self.bind_joints[RIGHT_SHOULDER])
+        )
+
+    def compute_skin_matrices(self, joints_cam: np.ndarray) -> np.ndarray:
+        """Return (11, 4, 4) row-major float32 skinning matrices M_i = C_i @ inv(B_i)."""
+        cur_frames, _ = compute_bone_frames(
+            joints_cam,
+            bind_lengths=self.bind_lengths,
+            bind_shoulder_width=self.bind_shoulder_width,
+        )
+        skin = cur_frames @ self.inv_bind_frames
+        if not np.all(np.isfinite(skin)):
+            return np.broadcast_to(np.eye(4, dtype=np.float32), (NUM_BONES, 4, 4)).copy()
+        return skin.astype(np.float32)
+
+
+def compute_skin_matrices(joints_cam: np.ndarray, profile: BodyProfile) -> np.ndarray:
+    """Convenience function returning (11, 4, 4) LBS skinning matrices for `joints_cam`."""
+    return GarmentRig(profile).compute_skin_matrices(joints_cam)

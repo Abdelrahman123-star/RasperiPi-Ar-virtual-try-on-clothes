@@ -1,0 +1,16 @@
+name: tshirt
+garment_type: tshirt
+layer: 1                     # 0=bottom, 1=top, 2=dress, 3=outer
+ease_m: 0.032                # extra radius around body (meters); > pants ease to avoid z-fighting
+normal_offset_m: 0.004       # subtle outward shader offset per layer (meters)
+sleeve_length: 0.44          # fraction of upper_arm + forearm (short sleeve)
+hem_drop_m: 0.08             # distance torso extends below hip_center (meters)
+neckline: round              # round | v
+neckline_depth_m: 0.055      # front neckline drop below shoulder line (meters)
+neckline_width_ratio: 0.34   # opening width relative to shoulder_width_m
+torso_rings: 18
+sleeve_rings: 10
+radial_segments: 28
+sleeve_segments: 18
+default_color: [0.16, 0.36, 0.62]
+

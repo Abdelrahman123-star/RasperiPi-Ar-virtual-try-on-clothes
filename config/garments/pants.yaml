@@ -1,0 +1,14 @@
+name: pants
+garment_type: pants
+layer: 0                     # 0=bottom (innermost layer)
+ease_m: 0.016                # extra radius around pelvis/legs (meters)
+normal_offset_m: 0.000
+hem_length: 0.96             # fraction of hip-to-ankle length (full-length pants)
+waist_rise_m: 0.06           # distance waistband rises above hip_center (meters)
+leg_width: regular           # slim | regular | wide
+pelvis_rings: 8
+leg_rings: 18
+radial_segments: 28
+leg_segments: 18
+default_color: [0.18, 0.20, 0.24]
+
