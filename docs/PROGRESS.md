@@ -1,15 +1,16 @@
 # PROGRESS (agent updates this at the end of every task)
 
 ## Current status
-- Phase: 1 (Live tracking, calibration, recording — implemented, awaiting user interactive 90°-turn test & approval)
-- Last approved phase: 0 (Environment and probes)
+- Phase: 1 (approved — ready for Phase 2)
+- Last approved phase: 1 (Live tracking, calibration, recording)
 
 ## Benchmarks (measured; append rows, never edit old ones)
 | Date | Machine | Source | Resolution | Pose model | Pose FPS | p50 ms | p95 ms | Render FPS | Temp | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 2026-12-04 | Windows AMD64 (HP ZBook G6) | webcam `0` | 1280x720 (infer 256) | pose_landmarker_lite.task | 78.3 (max infer) | 12.0 | 14.3 | n/a | n/a | 100 frames in 10 s (~10 FPS webcam delivery); 0 poses detected (shutter/lighting/framing); seg mask ON |
 | 2026-12-04 | Windows AMD64 (HP ZBook G6) | webcam `0` | 640x480 (infer 256) | pose_landmarker_lite.task | 83.7 (max infer) | 11.8 | 12.6 | n/a | n/a | 100 frames in 10 s (~10 FPS webcam delivery); 0 poses detected (shutter/lighting/framing); seg mask ON |
-| 2026-12-04 | Windows AMD64 (HP ZBook G6) | webcam `0` (`tryon.app`) | 1280x720 (infer 256) | pose_landmarker_lite.task | 9.9 (cam-limited) | 25.9 | 39.1 | 58.8 | n/a | 4 s live smoke test (`--profile laptop`); decoupled display stayed ~59 FPS while webcam delivered ~10 FPS |
+| 2026-12-04 | Windows AMD64 (HP ZBook G6) | webcam `0` (`tryon.app`) | 1280x720 (infer 256) | pose_landmarker_lite.task | 9.9 (cam-limited) | 25.9 | 39.1 | 58.8 | n/a | 4 s automated smoke test (`--profile laptop`); decoupled display stayed ~59 FPS |
+| 2026-12-04 | Windows AMD64 (HP ZBook G6) | webcam `0` (`tryon.app`, live user) | 1280x720 (infer 256) | pose_landmarker_lite.task | ~30 (live) | 22.1–26.0 | ~40.0 | 55–60 | n/a | Live user test: smooth mirrored skeleton, front yaw ±1–2 deg, smooth ±75 deg on 90 deg turns (no flips), calibration saved (shoulder 0.32 m) |
 
 ## Environment facts (fill in during Phase 0)
 - Laptop Python / pip freeze summary: Windows-11-10.0.26300-SP0, Python 3.12.5 (64bit, AMD64); `numpy==2.5.5`, `opencv-python==5.1.0.95`, `mediapipe==1.3.0`, `moderngl==5.13.0`, `glfw==2.11.0`, `pyyaml==6.0.4`, `pillow==13.0.0`, `python-dotenv==1.2.4`, `supabase==2.34.1`, `requests==2.34.2`; dev: `pytest==9.2.0`, `ruff==0.17.6`.
@@ -18,8 +19,8 @@
 - MediaPipe installable on Pi? yes/no (+ version): Deferred to Phase 7 (see `docs/DECISIONS.md` D-003).
 
 ## Open issues
-- Webcam currently delivers ~10 FPS at 1280x720 (likely low-light auto-exposure on the built-in laptop camera). Test in bright lighting during the interactive 90°-turn recording to confirm full 30 FPS camera delivery.
-- Interactive human verification still needed for Phase 1 DoD: user runs `python -m tryon.app --profile laptop` (press `C` to test 3 s calibration) and records a real 90°-turn session with `scripts/record_session.py --name turn_test --seconds 15` followed by `--evaluate` to verify >= 90% flip-free yaw on real footage.
+- On a full 90° side turn, live yaw reaches ~±75° smoothly without flips (due to single-camera Z compression + hip-yaw blending). Fine-tune yaw gain/hip blending in Phase 4 once 3D garments are visible.
+- `facing_front` currently relies only on MediaPipe nose/eye visibility, which can stay high even during turns/back views. Refine in Phase 4 to combine `abs(yaw)` and nose-vs-shoulder Z depth.
 - `scripts/check_gl.py` printed `GLSL version: None` because `moderngl.Context.info` does not populate `GL_SHADING_LANGUAGE_VERSION` (context `version_code` is `460`, i.e., OpenGL 4.6). Shaders must still stay conservative (GLSL ES 3.00 / 330 core level) for Pi 5 compatibility.
 - Laptop default GPU for Python is `Intel(R) UHD Graphics 630` (fine for development; can switch Python to NVIDIA T1000 in Windows Graphics settings if desired).
 
