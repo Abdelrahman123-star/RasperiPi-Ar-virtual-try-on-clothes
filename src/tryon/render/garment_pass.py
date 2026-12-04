@@ -106,4 +106,3 @@ class GarmentRenderPass:
     def close(self) -> None:
         self.clear()
         self._prog.release()
-
