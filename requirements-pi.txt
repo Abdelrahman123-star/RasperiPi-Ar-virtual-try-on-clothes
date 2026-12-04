@@ -1,4 +1,5 @@
 # Raspberry Pi 5 (Raspberry Pi OS 64-bit). Same as requirements.txt but headless OpenCV.
+# Versions will be verified and pinned on the Pi in Phase 7 (see docs/DECISIONS.md D-003).
 numpy>=1.26,<3
 opencv-python-headless>=4.9
 mediapipe>=0.10.14
