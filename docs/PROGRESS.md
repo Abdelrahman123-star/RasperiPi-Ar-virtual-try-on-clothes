@@ -1,8 +1,8 @@
 # PROGRESS (agent updates this at the end of every task)
 
 ## Current status
-- Phase: 2 (Renderer core — implemented & benchmarked, awaiting user visual check & approval)
-- Last approved phase: 1 (Live tracking, calibration, recording)
+- Phase: 2 (approved — ready for Phase 3)
+- Last approved phase: 2 (Renderer core)
 
 ## Benchmarks (measured; append rows, never edit old ones)
 | Date | Machine | Source | Resolution | Pose model | Pose FPS | p50 ms | p95 ms | Render FPS | Temp | Notes |
@@ -14,6 +14,7 @@
 | 2026-12-04 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | synthetic (`benchmark_render.py --no-vsync --hidden`) | 1280x720 | n/a | n/a | 4.92 (render) | 6.26 (render) | 197.0 | n/a | 777 frames; per-frame RGB upload + depth-only occluders + debug capsules |
 | 2026-12-04 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | synthetic (`benchmark_render.py --vsync`) | 1280x720 | n/a | n/a | 16.53 (render) | 17.73 (render) | 60.3 | n/a | 240 frames; steady 60 Hz vsync |
 | 2026-12-04 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | webcam `0` (`tryon.app --mode gl`) | 1280x720 (infer 256) | pose_landmarker_lite.task | 23.3 | 34.4 | 72.0 | 59.8 | n/a | 4 s live GL smoke test; OpenGL 3.3 core, video quad + depth occluders + 3D capsules |
+| 2026-12-04 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | webcam `0` (`tryon.app --mode gl`, live user) | 1280x720 (infer 256) | pose_landmarker_lite.task | ~30 (live) | ~24 | ~40 | 60.0 | n/a | Live user verification after multi-segment depth + multi-joint alignment fix; 90 deg turn stable, occlusion working, Phase 2 approved |
 
 ## Environment facts (fill in during Phase 0)
 - Laptop Python / pip freeze summary: Windows-11-10.0.26300-SP0, Python 3.12.5 (64bit, AMD64); `numpy==2.5.5`, `opencv-python==5.1.0.95`, `mediapipe==1.3.0`, `moderngl==5.13.0`, `glfw==2.11.0`, `pyyaml==6.0.4`, `pillow==13.0.0`, `python-dotenv==1.2.4`, `supabase==2.34.1`, `requests==2.34.2`; dev: `pytest==9.2.0`, `ruff==0.17.6`.
