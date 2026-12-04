@@ -18,6 +18,8 @@
 | 2026-12-04 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | synthetic (`benchmark_render.py --no-vsync --hidden`, garments) | 1280x720 | n/a | n/a | 5.37 (render) | 7.94 (render) | 173.0 | n/a | 684 frames; LBS skinned tshirt (969 verts) + pants (983 verts) + occluders + video upload |
 | 2026-12-04 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | synthetic (`benchmark_render.py --vsync`, garments) | 1280x720 | n/a | n/a | 16.61 (render) | 20.15 (render) | 59.9 | n/a | 238 frames; steady 60 Hz vsync with skinned tshirt + pants |
 | 2026-12-04 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | webcam `0` (`tryon.app --mode gl`, garments) | 1280x720 (infer 256) | pose_landmarker_lite.task | 15.1 | 51.2 | 115.4 | 59.9 | n/a | 4 s live GL garments smoke test; cached tshirt + pants fitted from body_profile.json |
+| 2026-12-04 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | synthetic (`benchmark_render.py --no-vsync --hidden`, `.glb` tshirt + pants) | 1280x720 | n/a | n/a | 4.99 (render) | 13.74 (render) | 160.3 | n/a | 634 frames; sculpted `tshirt.glb` (11,255 verts decimated from 122k) + pants (983 verts) + occluders |
+| 2026-12-04 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | synthetic (`benchmark_render.py --vsync`, `.glb` tshirt + pants) | 1280x720 | n/a | n/a | 16.53 (render) | 24.88 (render) | 60.0 | n/a | 239 frames; steady 60 Hz vsync with sculpted `tshirt.glb` + pants |
 
 ## Environment facts (fill in during Phase 0)
 - Laptop Python / pip freeze summary: Windows-11-10.0.26300-SP0, Python 3.12.5 (64bit, AMD64); `numpy==2.5.5`, `opencv-python==5.1.0.95`, `mediapipe==1.3.0`, `moderngl==5.13.0`, `glfw==2.11.0`, `pyyaml==6.0.4`, `pillow==13.0.0`, `python-dotenv==1.2.4`, `supabase==2.34.1`, `requests==2.34.2`; dev: `pytest==9.2.0`, `ruff==0.17.6`.

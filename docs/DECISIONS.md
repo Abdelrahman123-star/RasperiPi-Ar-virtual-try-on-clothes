@@ -27,3 +27,8 @@ Alternatives: Letterboxing the video quad (adds black bars and extra viewport ma
 Decision: Generate procedural garments in a relaxed 30-degree A-pose, orient limb bone frames using the torso's forward vector as the Z hint, and cache generated meshes as compressed `.npz` files keyed by `(GarmentSpec, BodyProfile)`.
 Why: A-pose minimizes armpit skinning distortion in natural standing posture; torso-forward Z hints prevent sleeve/leg twist glitches during 60–90 degree side turns; `.npz` caching guarantees zero mesh generation on the hot path.
 Alternatives: T-pose bind (stretches armpits when arms hang down); world-axis limb hints (flip/twist when turning sideways); `.glb` cache (adds extra dependency).
+
+## D-007 Pure-Python .glb garment auto-fitter & auto-skinner (2026-12-04)
+Decision: Support optional static `.glb` garment meshes via `mesh_file` in `config/garments/*.yaml`, parsed in pure Python + numpy (`src/tryon/garments/glb_loader.py`) with automatic inner-shell stripping, spatial-grid decimation (`<= 20,000` verts), `BodyProfile` fitting, and 11-bone auto-skinning, cached to `.npz`.
+Why: Procedural swept tubes looked too blocky for the t-shirt; sculpted CC-BY `.glb` assets give natural shoulders, collar ribbing, and fabric folds without requiring Blender, manual rigging, or any new Python dependency.
+Alternatives: Procedural tubes only (too blocky); adding `trimesh`/`pygltflib` (extra dependencies to verify on aarch64); hand-rigging in Blender (out of scope for a junior Python developer).

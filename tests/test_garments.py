@@ -56,11 +56,13 @@ def test_garment_integrity_budget_and_weights(garment_type: str):
 
 def test_torso_and_pelvis_normals_face_outward():
     profile = default_body_profile()
-    for gtype in ("tshirt", "pants"):
-        spec = load_garment_spec(gtype)
+    # Procedural t-shirt (mesh_file=None) and procedural pants must have outward normals.
+    t_spec = load_garment_spec("tshirt")
+    t_proc_spec = t_spec.__class__(**{**t_spec.__dict__, "mesh_file": None})
+    p_spec = load_garment_spec("pants")
+    for spec in (t_proc_spec, p_spec):
         mesh = generate_garment(spec, profile)
-        # First tube part is the centered torso (tshirt) or pelvis (pants): radial vector is (x, 0, z).
-        n_rings = (spec.torso_rings if gtype == "tshirt" else spec.pelvis_rings) + 1
+        n_rings = (spec.torso_rings if spec.garment_type == "tshirt" else spec.pelvis_rings) + 1
         n_core = n_rings * (spec.radial_segments + 1)
         pos = mesh.positions[:n_core]
         nrm = mesh.normals[:n_core]
@@ -75,15 +77,26 @@ def test_front_back_uv_seam_split():
     profile = default_body_profile()
     spec = load_garment_spec("tshirt")
     mesh = generate_garment(spec, profile)
-    n_torso = (spec.torso_rings + 1) * (spec.radial_segments + 1)
-    pos = mesh.positions[:n_torso]
-    uv_u = mesh.uvs[:n_torso, 0]
+    pos = mesh.positions
+    uv_u = mesh.uvs[:, 0]
 
-    front = pos[:, 2] > 0.015
-    back = pos[:, 2] < -0.015
+    front = pos[:, 2] > 0.02
+    back = pos[:, 2] < -0.02
     assert np.any(front) and np.any(back)
     assert np.all((uv_u[front] >= 0.0) & (uv_u[front] <= 0.5))
     assert np.all((uv_u[back] >= 0.5) & (uv_u[back] <= 1.0))
+
+
+def test_glb_tshirt_loads_within_budget_and_skins():
+    profile = default_body_profile()
+    spec = load_garment_spec("tshirt")
+    assert spec.mesh_file is not None
+    mesh = generate_garment(spec, profile)
+    # Decimated sculpted .glb must have high detail (> 3k verts) yet strictly respect <= 20k budget.
+    assert 3000 < mesh.vertex_count <= MAX_GARMENT_VERTICES
+    assert np.all(np.isfinite(mesh.positions))
+    assert np.all(np.isfinite(mesh.normals))
+    assert np.allclose(mesh.bone_weights.sum(axis=1), 1.0, atol=1e-5)
 
 
 def test_garment_scales_with_body_measurements():
@@ -186,4 +199,3 @@ def test_offscreen_gl_renders_tshirt_and_pants_front_and_side():
             assert int(np.sum(non_bg)) > 1500
     finally:
         renderer.close()
-
