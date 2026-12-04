@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 MAX_GARMENT_VERTICES = 20_000
 GARMENT_CONFIG_DIR = PROJECT_ROOT / "config" / "garments"
 DEFAULT_CACHE_DIR = PROJECT_ROOT / "data" / "cache" / "garments"
-CACHE_SCHEMA_VERSION = 1
+CACHE_SCHEMA_VERSION = 4
 
 
 @dataclass(frozen=True)
@@ -29,6 +29,8 @@ class GarmentSpec:
 
     name: str
     garment_type: str
+    mesh_file: str | None = None
+    target_vertices: int = 12_000
     layer: int = 1
     ease_m: float = 0.03
     normal_offset_m: float = 0.0
@@ -154,4 +156,3 @@ def load_garment_cache(path: Path) -> GarmentMesh | None:
     except (OSError, KeyError, ValueError) as exc:
         log.warning("Ignoring invalid garment cache %s: %s", path, exc)
         return None
-

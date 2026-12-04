@@ -1,5 +1,7 @@
 name: tshirt
 garment_type: tshirt
+mesh_file: assets/garments/tshirt.glb
+target_vertices: 12000       # decimation ceiling (<= 20,000 budget)
 layer: 1                     # 0=bottom, 1=top, 2=dress, 3=outer
 ease_m: 0.032                # extra radius around body (meters); > pants ease to avoid z-fighting
 normal_offset_m: 0.004       # subtle outward shader offset per layer (meters)

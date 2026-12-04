@@ -28,6 +28,8 @@ from tryon.body import (
     RIGHT_WRIST,
     BodyProfile,
 )
+from tryon.config import PROJECT_ROOT
+from tryon.garments.glb_loader import load_glb_garment
 from tryon.garments.mesh import (
     DEFAULT_CACHE_DIR,
     MAX_GARMENT_VERTICES,
@@ -158,9 +160,9 @@ def _build_swept_tube(rings: list[_Ring], segments: int, flip_winding: bool = Fa
             a, b = row0 + s, row0 + s + 1
             c, d = row1 + s, row1 + s + 1
             if flip_winding:
-                idx_list.extend([a, b, c, b, d, c])
-            else:
                 idx_list.extend([a, c, b, b, c, d])
+            else:
+                idx_list.extend([a, b, c, b, d, c])
 
     indices = np.asarray(idx_list, dtype=np.uint32)
     normals = _compute_smooth_normals(pos, indices, stride)
@@ -375,15 +377,15 @@ def generate_pants(spec: GarmentSpec, profile: BodyProfile) -> GarmentMesh:
     z_ax = np.array([0.0, 0.0, 1.0], dtype=np.float32)
 
     width_scale = _LEG_WIDTH_SCALE.get(spec.leg_width, 1.0)
-    pelvis_rx = 0.50 * profile.hip_width_m + spec.ease_m
-    pelvis_rz = 0.30 * profile.hip_width_m + spec.ease_m
+    pelvis_rx = 0.52 * profile.hip_width_m + spec.ease_m
+    pelvis_rz = 0.31 * profile.hip_width_m + spec.ease_m
 
     pelvis_rings: list[_Ring] = []
-    y_bot, y_top = -0.10, spec.waist_rise_m
+    y_bot, y_top = -0.14, spec.waist_rise_m
     for i in range(spec.pelvis_rings + 1):
         t = i / spec.pelvis_rings
         y = y_bot + t * (y_top - y_bot)
-        taper = 1.0 - 0.05 * t
+        hip_curve = 0.94 + 0.06 * math.sin(t * math.pi)
         w_sp = 0.15 * _smoothstep(0.6, 1.0, t)
         pelvis_rings.append(
             _Ring(
@@ -391,8 +393,8 @@ def generate_pants(spec: GarmentSpec, profile: BodyProfile) -> GarmentMesh:
                 x_axis=x_ax,
                 y_axis=y_ax,
                 z_axis=z_ax,
-                rx=pelvis_rx * taper,
-                rz=pelvis_rz * taper,
+                rx=pelvis_rx * hip_curve,
+                rz=pelvis_rz * hip_curve,
                 v=t,
                 b0=BONE_PELVIS,
                 b1=BONE_SPINE,
@@ -401,13 +403,17 @@ def generate_pants(spec: GarmentSpec, profile: BodyProfile) -> GarmentMesh:
             )
         )
 
-    r_thigh = (0.088 + spec.ease_m) * width_scale
-    r_knee = (0.068 + spec.ease_m) * width_scale
-    r_ankle = (0.060 + spec.ease_m) * width_scale
+    # Start legs slightly below hip_center and tucked inside pelvis width so they join seamlessly.
+    hip_in = 0.22 * profile.hip_width_m
+    l_hip_start = joints[LEFT_HIP] + np.array([-hip_in, -0.05, 0.0], dtype=np.float32)
+    r_hip_start = joints[RIGHT_HIP] + np.array([hip_in, -0.05, 0.0], dtype=np.float32)
+    r_thigh = (0.24 * profile.hip_width_m + spec.ease_m) * width_scale
+    r_knee = (0.19 * profile.hip_width_m + spec.ease_m) * width_scale
+    r_ankle = (0.17 * profile.hip_width_m + spec.ease_m) * width_scale
     parts: list[_TubePart] = [
         _build_swept_tube(pelvis_rings, spec.radial_segments),
         _build_limb_tube(
-            joints[LEFT_HIP],
+            l_hip_start,
             joints[LEFT_KNEE],
             joints[LEFT_ANKLE],
             spec.hem_length,
@@ -419,10 +425,10 @@ def generate_pants(spec: GarmentSpec, profile: BodyProfile) -> GarmentMesh:
             BONE_PELVIS,
             BONE_L_THIGH,
             BONE_L_SHIN,
-            root_tuck_m=0.03,
+            root_tuck_m=0.0,
         ),
         _build_limb_tube(
-            joints[RIGHT_HIP],
+            r_hip_start,
             joints[RIGHT_KNEE],
             joints[RIGHT_ANKLE],
             spec.hem_length,
@@ -434,14 +440,23 @@ def generate_pants(spec: GarmentSpec, profile: BodyProfile) -> GarmentMesh:
             BONE_PELVIS,
             BONE_R_THIGH,
             BONE_R_SHIN,
-            root_tuck_m=0.03,
+            root_tuck_m=0.0,
         ),
     ]
     return _merge_parts(spec, parts)
 
 
 def generate_garment(spec: GarmentSpec, profile: BodyProfile) -> GarmentMesh:
-    """Dispatch garment generation by `spec.garment_type`."""
+    """Load an optional .glb asset or dispatch to the procedural generator."""
+    if spec.mesh_file:
+        path = Path(spec.mesh_file)
+        if not path.is_absolute():
+            path = PROJECT_ROOT / path
+        if path.exists():
+            return load_glb_garment(path, spec, profile)
+        log.warning(
+            "Configured mesh_file %s not found; falling back to procedural %s", path, spec.garment_type
+        )
     if spec.garment_type == "tshirt":
         return generate_tshirt(spec, profile)
     if spec.garment_type == "pants":
@@ -461,7 +476,9 @@ def load_or_generate_garment(
     cache_path = c_dir / f"{cache_key(spec, profile)}.npz"
     cached = load_garment_cache(cache_path)
     if cached is not None:
-        log.debug("Loaded cached garment %s (%d verts) from %s", garment_type, cached.vertex_count, cache_path)
+        log.debug(
+            "Loaded cached garment %s (%d verts) from %s", garment_type, cached.vertex_count, cache_path
+        )
         return spec, cached
 
     mesh = generate_garment(spec, profile)
@@ -474,4 +491,3 @@ def load_or_generate_garment(
         cache_path,
     )
     return spec, mesh
-
