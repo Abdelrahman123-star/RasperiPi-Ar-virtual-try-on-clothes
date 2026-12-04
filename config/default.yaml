@@ -41,13 +41,13 @@ render:
   far_m: 20.0
   occluder_scale: 0.92     # slightly tighter than debug capsules so all-limbs mode avoids z-fighting
   capsule_radii_m:
-    torso_x: 0.15          # half-width (meters)
-    torso_z: 0.09          # half-depth (meters)
-    upper_arm: 0.048
-    forearm: 0.040
-    thigh: 0.072
-    shin: 0.052
-    head: 0.105
+    torso_x: 0.17          # minimum half-width (meters; scales up with tracked shoulders)
+    torso_z: 0.10          # minimum half-depth (meters)
+    upper_arm: 0.056
+    forearm: 0.048
+    thigh: 0.078
+    shin: 0.056
+    head: 0.110
 wardrobe:
   cache_dir: data/cache
   sync_interval_s: 300

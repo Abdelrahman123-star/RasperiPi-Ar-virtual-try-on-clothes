@@ -208,3 +208,17 @@ def test_loss_of_tracking_holds_then_fades():
 
     # Past hold + fade: returns None.
     assert model.update(None, 1280, 720, 0.65) is None
+
+
+def test_depth_stays_stable_during_full_90_degree_turn():
+    """Regression test: turning 0 -> 90 deg must NOT spike depth_m (shrinking the 3D body)."""
+    model = BodyModel(fov_horizontal_deg=70.0, min_cutoff=1.5, beta=0.2)
+    depths: list[float] = []
+    for i, deg in enumerate(np.linspace(0.0, 90.0, 60)):
+        t_s = i / 30.0
+        pose = _synthetic_pose(yaw_rad=math.radians(float(deg)), depth_m=2.0, timestamp_ms=int(t_s * 1000))
+        state = model.update(pose, 1280, 720, t_s)
+        assert state is not None
+        depths.append(state.depth_m)
+    assert min(depths) > 1.7, f"Depth collapsed to {min(depths):.2f} m during 90 deg turn"
+    assert max(depths) < 2.3, f"Depth spiked to {max(depths):.2f} m during 90 deg turn (body shrinks!)"

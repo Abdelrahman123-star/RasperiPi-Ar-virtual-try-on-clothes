@@ -226,14 +226,18 @@ class ModernGLRenderer:
             self._last_frame_id = frame_id
 
     def _build_limb_transforms(
-        self, joints_cam: np.ndarray, vis: np.ndarray, radius_scale: float
+        self, joints_cam: np.ndarray, vis: np.ndarray, radius_scale: float, extend_hands: bool = False
     ) -> list[tuple[np.ndarray, tuple[float, float, float]]]:
         transforms: list[tuple[np.ndarray, tuple[float, float, float]]] = []
         for a, b, radius_key, color in _LIMB_SPECS:
             if vis[a] < _MIN_JOINT_VIS or vis[b] < _MIN_JOINT_VIS:
                 continue
             r = getattr(self.config.radii, radius_key) * radius_scale
-            mat = segment_transform_matrix(joints_cam[a], joints_cam[b], r)
+            p_a, p_b = joints_cam[a], joints_cam[b]
+            if extend_hands and radius_key == "forearm":
+                # Extend forearm proxy past the wrist so raised hands also occlude the torso.
+                p_b = p_b + 0.30 * (p_b - p_a)
+            mat = segment_transform_matrix(p_a, p_b, r)
             if mat is not None:
                 transforms.append((mat, color))
         return transforms
@@ -244,8 +248,13 @@ class ModernGLRenderer:
         hip_c = 0.5 * (joints_cam[LEFT_HIP] + joints_cam[RIGHT_HIP])
         sh_c = 0.5 * (joints_cam[LEFT_SHOULDER] + joints_cam[RIGHT_SHOULDER])
         right_hint = joints_cam[LEFT_SHOULDER] - joints_cam[RIGHT_SHOULDER]
+        sh_width = float(np.linalg.norm(right_hint))
+        rx = max(0.58 * sh_width, self.config.radii.torso_x)
+        rz = max(0.32 * sh_width, self.config.radii.torso_z)
+        # Extend slightly beyond joint centers so rounded capsule caps still cover shoulders & waist.
+        spine = sh_c - hip_c
         return segment_transform_matrix(
-            hip_c, sh_c, self.config.radii.torso_x, self.config.radii.torso_z, right_hint=right_hint
+            hip_c - 0.08 * spine, sh_c + 0.08 * spine, rx, rz, right_hint=right_hint
         )
 
     def _set_write_masks(self, color: bool, depth: bool) -> None:
@@ -260,14 +269,16 @@ class ModernGLRenderer:
         joints_cam: np.ndarray,
         vis: np.ndarray,
     ) -> None:
-        # In occlusion-test mode, use 1.0x radius so real arms cleanly carve in front of the torso.
-        scale = 1.0 if self.occlusion_test_mode else self.config.occluder_scale
+        # In occlusion-test mode, use 1.15x radius + hand extension so real arms cleanly cut the torso.
+        scale = 1.15 if self.occlusion_test_mode else self.config.occluder_scale
         self._ctx.enable(moderngl.DEPTH_TEST)
         self._ctx.disable(moderngl.BLEND)
         self._set_write_masks(color=False, depth=True)
         self._occ_prog["u_proj"].write(proj_bytes)
 
-        for mat, _ in self._build_limb_transforms(joints_cam, vis, radius_scale=scale):
+        for mat, _ in self._build_limb_transforms(
+            joints_cam, vis, radius_scale=scale, extend_hands=self.occlusion_test_mode
+        ):
             self._occ_prog["u_model"].write(to_gl_matrix(mat))
             self._capsule_occ_vao.render()
 

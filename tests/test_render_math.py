@@ -77,6 +77,51 @@ def test_body_root_unprojection_round_trips_to_screen_pixel():
     assert abs(v_px - target_px[1]) < 0.1
 
 
+def test_place_body_joints_aligns_shoulders_even_when_hips_offscreen():
+    """Multi-joint anchoring keeps shoulders aligned to 2D video even if hips are below frame."""
+    w, h, fov, depth = 1280, 720, 70.0, 1.8
+    joints = np.zeros((NUM_LANDMARKS, 3), dtype=np.float32)
+    joints[LEFT_SHOULDER] = [0.20, 0.50, 0.0]
+    joints[RIGHT_SHOULDER] = [-0.20, 0.50, 0.0]
+    joints[LEFT_HIP] = [0.15, 0.0, 0.0]
+    joints[RIGHT_HIP] = [-0.15, 0.0, 0.0]
+
+    p = perspective_matrix(fov, w / h, 0.1, 20.0)
+    # Place shoulders cleanly in upper frame while hips fall off the bottom (y > h).
+    img_px = np.zeros((NUM_LANDMARKS, 2), dtype=np.float32)
+    img_px[LEFT_SHOULDER] = [740.0, 260.0]
+    img_px[RIGHT_SHOULDER] = [540.0, 260.0]
+    img_px[LEFT_HIP] = [715.0, 760.0]  # off bottom edge!
+    img_px[RIGHT_HIP] = [565.0, 760.0]
+
+    vis = np.zeros((NUM_LANDMARKS,), dtype=np.float32)
+    vis[[LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP]] = 0.95
+    state = BodyState(
+        t=0.0,
+        joints=joints,
+        visibility=vis,
+        yaw=0.0,
+        facing_front=True,
+        root_screen_px=(640.0, 760.0),
+        depth_m=depth,
+        mask=None,
+        image_joints_px=img_px,
+        hip_center=np.zeros(3, dtype=np.float32),
+        shoulder_center=np.array([0.0, 0.50, 0.0], dtype=np.float32),
+        neck=np.array([0.0, 0.55, 0.0], dtype=np.float32),
+        spine=np.array([0.0, 0.25, 0.0], dtype=np.float32),
+        tracking_confidence=1.0,
+    )
+    placed = place_body_joints_in_camera_space(state, w, h, fov)
+    sh_c = 0.5 * (placed[LEFT_SHOULDER] + placed[RIGHT_SHOULDER])
+    clip = p @ np.array([sh_c[0], sh_c[1], sh_c[2], 1.0], dtype=np.float32)
+    ndc = clip[:3] / clip[3]
+    u_px = (ndc[0] * 0.5 + 0.5) * w
+    v_px = (0.5 - ndc[1] * 0.5) * h
+    assert abs(u_px - 640.0) < 1.0
+    assert abs(v_px - 260.0) < 1.0
+
+
 def test_segment_transform_aligns_endpoints_and_handles_degenerate():
     a = np.array([0.1, -0.2, -2.0], dtype=np.float32)
     b = np.array([0.5, 0.4, -1.7], dtype=np.float32)
@@ -181,4 +226,3 @@ def test_depth_only_occluder_hides_torso_behind_raised_arm():
         assert int(center_with_occ[1]) > 240 and int(center_with_occ[2]) < 15
     finally:
         renderer.close()
-

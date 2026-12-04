@@ -12,7 +12,16 @@ import math
 
 import numpy as np
 
-from tryon.body import BodyState, compute_focal_px
+from tryon.body import (
+    LEFT_HIP,
+    LEFT_SHOULDER,
+    RIGHT_HIP,
+    RIGHT_SHOULDER,
+    BodyState,
+    compute_focal_px,
+)
+
+_ANCHOR_JOINTS = (LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP)
 
 
 def perspective_matrix(
@@ -74,7 +83,35 @@ def place_body_joints_in_camera_space(
     frame_h: int,
     fov_horizontal_deg: float,
 ) -> np.ndarray:
-    """Translate `state.joints` (33, 3) into OpenGL camera space (meters) aligned to video pixels."""
+    """Translate `state.joints` (33, 3) into OpenGL camera space (meters) aligned to video pixels.
+
+    Uses visibility-weighted least-squares anchoring across all in-frame torso joints (shoulders +
+    hips) so upper-body alignment stays tight even if hips sit near/below the bottom camera edge.
+    """
+    focal_px = compute_focal_px(frame_w, fov_horizontal_deg)
+    off_z = -state.depth_m - float(state.hip_center[2])
+
+    img_px = state.image_joints_px
+    has_img_px = img_px.shape[0] == state.joints.shape[0] and bool(np.any(img_px != 0.0))
+    if has_img_px:
+        w_sum = 0.0
+        ox_sum = 0.0
+        oy_sum = 0.0
+        for idx in _ANCHOR_JOINTS:
+            vis = float(state.visibility[idx])
+            px_x, px_y = float(img_px[idx, 0]), float(img_px[idx, 1])
+            if vis < 0.40 or not (4.0 <= px_x <= frame_w - 4.0 and 4.0 <= px_y <= frame_h - 4.0):
+                continue
+            z_cam = max(-(float(state.joints[idx, 2]) + off_z), 0.25)
+            ox_i = (px_x - frame_w * 0.5) * z_cam / focal_px - float(state.joints[idx, 0])
+            oy_i = -(px_y - frame_h * 0.5) * z_cam / focal_px - float(state.joints[idx, 1])
+            ox_sum += vis * ox_i
+            oy_sum += vis * oy_i
+            w_sum += vis
+        if w_sum > 0.0:
+            offset = np.array([ox_sum / w_sum, oy_sum / w_sum, off_z], dtype=np.float32)
+            return (state.joints + offset).astype(np.float32)
+
     root_cam = body_root_world_pos(state.root_screen_px, frame_w, frame_h, state.depth_m, fov_horizontal_deg)
     offset = root_cam - state.hip_center
     return (state.joints + offset).astype(np.float32)
@@ -152,4 +189,3 @@ def compute_frame_luminance(frame_bgr: np.ndarray) -> float:
     # ITU-R BT.601 luminance weights for BGR channel order.
     lum = 0.114 * sub[:, :, 0] + 0.587 * sub[:, :, 1] + 0.299 * sub[:, :, 2]
     return float(np.clip(float(np.mean(lum)) / 255.0, 0.0, 1.0))
-

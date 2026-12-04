@@ -155,6 +155,80 @@ def estimate_depth_m(
     return float(np.clip(raw_z, min_depth_m, max_depth_m))
 
 
+def _point_in_frame(pt_px: np.ndarray, width_px: int, height_px: int, margin: float = 8.0) -> bool:
+    return margin <= float(pt_px[0]) <= width_px - margin and margin <= float(pt_px[1]) <= height_px - margin
+
+
+def estimate_depth_from_segments(
+    joints_m: np.ndarray,
+    img_px: np.ndarray,
+    visibility: np.ndarray,
+    focal_px: float,
+    frame_w: int,
+    frame_h: int,
+    min_depth_m: float = 0.5,
+    max_depth_m: float = 6.0,
+) -> float | None:
+    """Estimate yaw-invariant depth (m) from all visible, non-foreshortened body segments.
+
+    Using vertical segments (torso, upper arms, thighs) alongside shoulders prevents depth from
+    spiking when shoulders overlap during a 90-degree side turn.
+    """
+    hip_m = 0.5 * (joints_m[LEFT_HIP] + joints_m[RIGHT_HIP])
+    sh_m = 0.5 * (joints_m[LEFT_SHOULDER] + joints_m[RIGHT_SHOULDER])
+    hip_px = 0.5 * (img_px[LEFT_HIP] + img_px[RIGHT_HIP])
+    sh_px = 0.5 * (img_px[LEFT_SHOULDER] + img_px[RIGHT_SHOULDER])
+    torso_vis = min(
+        float(visibility[LEFT_SHOULDER]),
+        float(visibility[RIGHT_SHOULDER]),
+        float(visibility[LEFT_HIP]),
+        float(visibility[RIGHT_HIP]),
+    )
+
+    candidates: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]] = [
+        (sh_m, hip_m, sh_px, hip_px, torso_vis),
+        (
+            joints_m[LEFT_SHOULDER],
+            joints_m[RIGHT_SHOULDER],
+            img_px[LEFT_SHOULDER],
+            img_px[RIGHT_SHOULDER],
+            min(float(visibility[LEFT_SHOULDER]), float(visibility[RIGHT_SHOULDER])),
+        ),
+    ]
+    for a, b in (
+        (LEFT_SHOULDER, LEFT_ELBOW),
+        (RIGHT_SHOULDER, RIGHT_ELBOW),
+        (LEFT_ELBOW, LEFT_WRIST),
+        (RIGHT_ELBOW, RIGHT_WRIST),
+        (LEFT_HIP, LEFT_KNEE),
+        (RIGHT_HIP, RIGHT_KNEE),
+    ):
+        candidates.append(
+            (joints_m[a], joints_m[b], img_px[a], img_px[b], min(float(visibility[a]), float(visibility[b])))
+        )
+
+    num_m = 0.0
+    den_px = 0.0
+    for a_m, b_m, a_px, b_px, vis in candidates:
+        if vis < 0.40:
+            continue
+        if not (_point_in_frame(a_px, frame_w, frame_h) and _point_in_frame(b_px, frame_w, frame_h)):
+            continue
+        len_xy_m = math.hypot(float(a_m[0] - b_m[0]), float(a_m[1] - b_m[1]))
+        len_px = math.hypot(float(a_px[0] - b_px[0]), float(a_px[1] - b_px[1]))
+        # Skip foreshortened segments (e.g., overlapping shoulders at 90 deg).
+        if len_xy_m < 0.08 or len_px < 12.0:
+            continue
+        weight = vis * (len_xy_m * len_xy_m)
+        num_m += weight * len_xy_m
+        den_px += weight * len_px
+
+    if den_px <= 1e-3:
+        return None
+    raw_z = focal_px * (num_m / den_px)
+    return float(np.clip(raw_z, min_depth_m, max_depth_m))
+
+
 def compute_raw_yaw(
     joints_m: np.ndarray,
     visibility: np.ndarray,
@@ -407,12 +481,31 @@ class BodyModel:
         yaw = self._update_yaw(joints, pose.visibility, t_s)
         facing_front = self._update_facing(pose.visibility)
 
-        sh_px = float(np.linalg.norm(img_px_smooth[LEFT_SHOULDER] - img_px_smooth[RIGHT_SHOULDER]))
-        sh_m = self.profile.shoulder_width_m if self.profile else self.default_shoulder_width_m
         focal_px = compute_focal_px(frame_width_px, self.fov_horizontal_deg)
-        raw_depth = estimate_depth_m(
-            sh_px, sh_m, focal_px, yaw_rad=yaw, min_depth_m=self.min_depth_m, max_depth_m=self.max_depth_m
+        raw_depth = estimate_depth_from_segments(
+            joints,
+            img_px_smooth,
+            pose.visibility,
+            focal_px,
+            frame_width_px,
+            frame_height_px,
+            min_depth_m=self.min_depth_m,
+            max_depth_m=self.max_depth_m,
         )
+        if raw_depth is None:
+            if self._last_state is not None:
+                raw_depth = self._last_state.depth_m
+            else:
+                sh_px = float(np.linalg.norm(img_px_smooth[LEFT_SHOULDER] - img_px_smooth[RIGHT_SHOULDER]))
+                sh_m = self.profile.shoulder_width_m if self.profile else self.default_shoulder_width_m
+                raw_depth = estimate_depth_m(
+                    sh_px,
+                    sh_m,
+                    focal_px,
+                    yaw_rad=yaw,
+                    min_depth_m=self.min_depth_m,
+                    max_depth_m=self.max_depth_m,
+                )
         depth_m = float(self._depth_filter(np.array([raw_depth], dtype=np.float32), t_s)[0])
 
         hip_c, sh_c, neck, spine = _derived_joints(joints)
