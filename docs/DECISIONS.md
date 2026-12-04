@@ -22,3 +22,8 @@ Alternatives: MediaPipe `LIVE_STREAM` callback (ties threading lifecycle to Medi
 Decision: Build the 3D perspective matrix using the camera frame's aspect ratio (not the window's) and write shaders in `#version 330 core` using only OpenGL ES 3.00-compatible features; flush `moderngl` color/depth write masks via `ctx.screen.use()`.
 Why: Matching the video aspect keeps 3D limbs/garments glued to the fullscreen video quad even if the window is resized; conservative GLSL makes the Phase 7 Pi 5 port a header-only change; `ctx.screen.use()` is required in moderngl 5.13 so depth-only occluders do not overwrite color pixels.
 Alternatives: Letterboxing the video quad (adds black bars and extra viewport math); GLSL 4.6 features (would fail on Pi 5 Mesa).
+
+## D-006 A-pose bind rig, torso-forward limb frames, and .npz garment cache (2026-12-04)
+Decision: Generate procedural garments in a relaxed 30-degree A-pose, orient limb bone frames using the torso's forward vector as the Z hint, and cache generated meshes as compressed `.npz` files keyed by `(GarmentSpec, BodyProfile)`.
+Why: A-pose minimizes armpit skinning distortion in natural standing posture; torso-forward Z hints prevent sleeve/leg twist glitches during 60–90 degree side turns; `.npz` caching guarantees zero mesh generation on the hot path.
+Alternatives: T-pose bind (stretches armpits when arms hang down); world-axis limb hints (flip/twist when turning sideways); `.glb` cache (adds extra dependency).

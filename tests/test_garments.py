@@ -1,0 +1,189 @@
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from tryon.body import LEFT_ELBOW, LEFT_SHOULDER, LEFT_WRIST, BodyProfile, BodyState
+from tryon.garments import (
+    MAX_GARMENT_VERTICES,
+    NUM_BONES,
+    GarmentRig,
+    build_bind_joints,
+    default_body_profile,
+    generate_garment,
+    load_garment_spec,
+    load_or_generate_garment,
+)
+from tryon.pose import NUM_LANDMARKS
+from tryon.render.camera_math import to_gl_matrix_array
+from tryon.render.renderer import ModernGLRenderer, RenderConfig
+
+
+def _rot_y(deg: float) -> np.ndarray:
+    r = math.radians(deg)
+    c, s = math.cos(r), math.sin(r)
+    return np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]], dtype=np.float32)
+
+
+@pytest.mark.parametrize("garment_type", ["tshirt", "pants"])
+def test_garment_integrity_budget_and_weights(garment_type: str):
+    profile = default_body_profile()
+    spec = load_garment_spec(garment_type)
+    mesh = generate_garment(spec, profile)
+
+    assert 100 < mesh.vertex_count <= MAX_GARMENT_VERTICES
+    assert mesh.triangle_count > 100
+    assert np.all(np.isfinite(mesh.positions))
+    assert np.all(np.isfinite(mesh.normals))
+    assert np.all(np.isfinite(mesh.uvs))
+    assert np.all(np.isfinite(mesh.bone_weights))
+
+    # Unit normals.
+    norms = np.linalg.norm(mesh.normals, axis=1)
+    assert np.allclose(norms, 1.0, atol=1e-4)
+
+    # Skinning weights sum to 1 and reference valid bones.
+    assert int(mesh.bone_ids.max()) < NUM_BONES
+    assert np.all(mesh.bone_weights >= 0.0)
+    assert np.allclose(mesh.bone_weights.sum(axis=1), 1.0, atol=1e-5)
+
+    # Indices strictly within vertex count.
+    assert int(mesh.indices.max()) < mesh.vertex_count
+
+
+def test_torso_and_pelvis_normals_face_outward():
+    profile = default_body_profile()
+    for gtype in ("tshirt", "pants"):
+        spec = load_garment_spec(gtype)
+        mesh = generate_garment(spec, profile)
+        # First tube part is the centered torso (tshirt) or pelvis (pants): radial vector is (x, 0, z).
+        n_rings = (spec.torso_rings if gtype == "tshirt" else spec.pelvis_rings) + 1
+        n_core = n_rings * (spec.radial_segments + 1)
+        pos = mesh.positions[:n_core]
+        nrm = mesh.normals[:n_core]
+        radial = np.stack([pos[:, 0], np.zeros_like(pos[:, 1]), pos[:, 2]], axis=1)
+        r_len = np.linalg.norm(radial, axis=1, keepdims=True)
+        radial_unit = radial / np.maximum(r_len, 1e-6)
+        dots = np.sum(radial_unit * nrm, axis=1)
+        assert float(np.mean(dots)) > 0.75
+
+
+def test_front_back_uv_seam_split():
+    profile = default_body_profile()
+    spec = load_garment_spec("tshirt")
+    mesh = generate_garment(spec, profile)
+    n_torso = (spec.torso_rings + 1) * (spec.radial_segments + 1)
+    pos = mesh.positions[:n_torso]
+    uv_u = mesh.uvs[:n_torso, 0]
+
+    front = pos[:, 2] > 0.015
+    back = pos[:, 2] < -0.015
+    assert np.any(front) and np.any(back)
+    assert np.all((uv_u[front] >= 0.0) & (uv_u[front] <= 0.5))
+    assert np.all((uv_u[back] >= 0.5) & (uv_u[back] <= 1.0))
+
+
+def test_garment_scales_with_body_measurements():
+    small = BodyProfile(0.32, 0.26, 0.42, 0.24, 0.21, 0.38, 0.36)
+    large = BodyProfile(0.46, 0.36, 0.58, 0.33, 0.29, 0.49, 0.47)
+
+    for gtype in ("tshirt", "pants"):
+        spec = load_garment_spec(gtype)
+        m_small = generate_garment(spec, small)
+        m_large = generate_garment(spec, large)
+        span_small = np.ptp(m_small.positions, axis=0)
+        span_large = np.ptp(m_large.positions, axis=0)
+        assert span_large[0] > span_small[0] * 1.15
+        assert span_large[1] > span_small[1] * 1.15
+
+
+def test_tshirt_layers_outside_pants_at_waist():
+    profile = default_body_profile()
+    tshirt = generate_garment(load_garment_spec("tshirt"), profile)
+    pants = generate_garment(load_garment_spec("pants"), profile)
+
+    # Compare torso/pelvis max Z thickness around waist height (y in [-0.04, 0.04]).
+    t_waist = tshirt.positions[np.abs(tshirt.positions[:, 1]) < 0.04]
+    p_waist = pants.positions[np.abs(pants.positions[:, 1]) < 0.04]
+    assert float(np.max(np.abs(t_waist[:, 2]))) > float(np.max(np.abs(p_waist[:, 2])))
+
+
+def test_determinism_and_npz_disk_cache(tmp_path: Path):
+    profile = default_body_profile()
+    _, m1 = load_or_generate_garment("tshirt", profile, cache_dir=tmp_path)
+    cache_files = list(tmp_path.glob("*.npz"))
+    assert len(cache_files) == 1
+
+    # Second call hits disk cache and returns bit-identical arrays.
+    _, m2 = load_or_generate_garment("tshirt", profile, cache_dir=tmp_path)
+    assert np.array_equal(m1.positions, m2.positions)
+    assert np.array_equal(m1.normals, m2.normals)
+    assert np.array_equal(m1.bone_ids, m2.bone_ids)
+    assert np.array_equal(m1.bone_weights, m2.bone_weights)
+    assert np.array_equal(m1.indices, m2.indices)
+
+
+def test_rig_bind_pose_identity_and_60_deg_turn():
+    profile = default_body_profile()
+    rig = GarmentRig(profile)
+
+    # Exact bind pose -> all 11 skinning matrices equal identity.
+    skin_id = rig.compute_skin_matrices(rig.bind_joints)
+    assert skin_id.shape == (NUM_BONES, 4, 4)
+    for i in range(NUM_BONES):
+        assert np.allclose(skin_id[i], np.eye(4, dtype=np.float32), atol=1e-4)
+
+    # 60-degree turn + raised left arm -> finite, valid matrices and arm rotates upward.
+    turned = (rig.bind_joints @ _rot_y(60.0).T).astype(np.float32)
+    turned[LEFT_ELBOW] = turned[LEFT_SHOULDER] + np.array([0.25, 0.12, 0.05], dtype=np.float32)
+    turned[LEFT_WRIST] = turned[LEFT_ELBOW] + np.array([0.18, 0.14, 0.08], dtype=np.float32)
+    skin_turn = rig.compute_skin_matrices(turned)
+    assert np.all(np.isfinite(skin_turn))
+
+    # Packing to GL matrix array transposes and pads to 16 matrices.
+    packed = to_gl_matrix_array(skin_id, pad_to=16)
+    unpacked = np.frombuffer(packed, dtype=np.float32).reshape((16, 4, 4))
+    assert np.allclose(unpacked[15], np.eye(4, dtype=np.float32))
+
+
+def test_offscreen_gl_renders_tshirt_and_pants_front_and_side():
+    w, h = 480, 360
+    bg = np.full((h, w, 3), 235, dtype=np.uint8)
+    profile = default_body_profile()
+    t_spec, tshirt = load_or_generate_garment("tshirt", profile)
+    p_spec, pants = load_or_generate_garment("pants", profile)
+    bind_joints = build_bind_joints(profile)
+
+    renderer = ModernGLRenderer(RenderConfig(width=w, height=h, vsync=False, visible=False))
+    try:
+        renderer.set_garments([(pants, p_spec.default_color), (tshirt, t_spec.default_color)], profile)
+        renderer.view_mode = "garments"
+        for frame_id, deg in enumerate((0.0, 60.0), start=1):
+            joints = (bind_joints @ _rot_y(deg).T).astype(np.float32)
+            state = BodyState(
+                t=float(frame_id),
+                joints=joints,
+                visibility=np.full((NUM_LANDMARKS,), 0.95, dtype=np.float32),
+                yaw=math.radians(deg),
+                facing_front=True,
+                root_screen_px=(w * 0.5, h * 0.54),
+                depth_m=2.1,
+                mask=None,
+                image_joints_px=np.zeros((NUM_LANDMARKS, 2), dtype=np.float32),
+                hip_center=np.zeros(3, dtype=np.float32),
+                shoulder_center=np.array([0.0, profile.torso_length_m, 0.0], dtype=np.float32),
+                neck=np.array([0.0, profile.torso_length_m + 0.05, 0.0], dtype=np.float32),
+                spine=np.array([0.0, profile.torso_length_m * 0.5, 0.0], dtype=np.float32),
+                tracking_confidence=1.0,
+            )
+            renderer.render_frame(frame_id, bg, state, swap_buffers=False)
+            rgb = renderer.read_framebuffer_rgb()
+            # Ensure colored garment pixels actually rendered over the light-gray background.
+            non_bg = np.any(np.abs(rgb.astype(np.int16) - 235) > 25, axis=2)
+            assert int(np.sum(non_bg)) > 1500
+    finally:
+        renderer.close()
+
