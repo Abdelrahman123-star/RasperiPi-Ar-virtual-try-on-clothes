@@ -1,0 +1,155 @@
+"""Pure-numpy 3D camera projection and body-placement math (no GPU required).
+
+Conventions (see .agents/rules/30-geometry-conventions.md):
+- Camera sits at origin looking down -Z (+X screen right, +Y up, +Z toward camera).
+- Matrices on CPU are row-major float32; convert via `to_gl_matrix()` (column-major bytes)
+  when uploading to OpenGL uniforms.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from tryon.body import BodyState, compute_focal_px
+
+
+def perspective_matrix(
+    fov_horizontal_deg: float,
+    aspect: float,
+    near_m: float = 0.1,
+    far_m: float = 20.0,
+) -> np.ndarray:
+    """Build a right-handed OpenGL 4x4 perspective matrix (row-major float32).
+
+    Args:
+        fov_horizontal_deg: Horizontal field of view in degrees.
+        aspect: Width / height ratio (use the video frame aspect so 3D overlays stay glued to video).
+        near_m, far_m: Positive clipping plane distances in meters (0 < near_m < far_m).
+    """
+    if fov_horizontal_deg <= 0.0 or fov_horizontal_deg >= 180.0:
+        raise ValueError(f"fov_horizontal_deg must be in (0, 180), got {fov_horizontal_deg}")
+    if aspect <= 0.0 or near_m <= 0.0 or far_m <= near_m:
+        raise ValueError(f"Invalid projection params: aspect={aspect}, near={near_m}, far={far_m}")
+
+    fx = 1.0 / math.tan(math.radians(fov_horizontal_deg) * 0.5)
+    fy = fx * aspect
+    inv_range = 1.0 / (far_m - near_m)
+
+    m = np.zeros((4, 4), dtype=np.float32)
+    m[0, 0] = fx
+    m[1, 1] = fy
+    m[2, 2] = -(far_m + near_m) * inv_range
+    m[2, 3] = -(2.0 * far_m * near_m) * inv_range
+    m[3, 2] = -1.0
+    return m
+
+
+def to_gl_matrix(mat4: np.ndarray) -> bytes:
+    """Convert a row-major (4, 4) float32 matrix to column-major bytes for OpenGL."""
+    arr = np.asarray(mat4, dtype=np.float32)
+    if arr.shape != (4, 4):
+        raise ValueError(f"Expected (4, 4) matrix, got {arr.shape}")
+    return np.ascontiguousarray(arr.T, dtype=np.float32).tobytes()
+
+
+def body_root_world_pos(
+    root_screen_px: tuple[float, float],
+    frame_w: int,
+    frame_h: int,
+    depth_m: float,
+    fov_horizontal_deg: float,
+) -> np.ndarray:
+    """Unproject 2D hip-center screen pixel + depth (m) into OpenGL camera space (meters)."""
+    focal_px = compute_focal_px(frame_w, fov_horizontal_deg)
+    x_m = (root_screen_px[0] - frame_w * 0.5) * depth_m / focal_px
+    y_m = -(root_screen_px[1] - frame_h * 0.5) * depth_m / focal_px
+    return np.array([x_m, y_m, -depth_m], dtype=np.float32)
+
+
+def place_body_joints_in_camera_space(
+    state: BodyState,
+    frame_w: int,
+    frame_h: int,
+    fov_horizontal_deg: float,
+) -> np.ndarray:
+    """Translate `state.joints` (33, 3) into OpenGL camera space (meters) aligned to video pixels."""
+    root_cam = body_root_world_pos(state.root_screen_px, frame_w, frame_h, state.depth_m, fov_horizontal_deg)
+    offset = root_cam - state.hip_center
+    return (state.joints + offset).astype(np.float32)
+
+
+def _orthonormal_basis(y_axis: np.ndarray, right_hint: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
+    """Return right (+X) and forward (+Z) unit vectors orthonormal to unit `y_axis`."""
+    if right_hint is not None:
+        hint = np.asarray(right_hint, dtype=np.float32)
+        proj = hint - float(np.dot(hint, y_axis)) * y_axis
+        norm = float(np.linalg.norm(proj))
+        if norm > 1e-5:
+            x_axis = proj / norm
+            z_axis = np.cross(x_axis, y_axis)
+            z_norm = float(np.linalg.norm(z_axis))
+            if z_norm > 1e-5:
+                return x_axis, z_axis / z_norm
+
+    fallback = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+    if abs(float(np.dot(y_axis, fallback))) > 0.9:
+        fallback = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+    z_axis = np.cross(fallback, y_axis)
+    z_axis = z_axis / max(float(np.linalg.norm(z_axis)), 1e-6)
+    x_axis = np.cross(y_axis, z_axis)
+    return x_axis.astype(np.float32), z_axis.astype(np.float32)
+
+
+def segment_transform_matrix(
+    p_start: np.ndarray,
+    p_end: np.ndarray,
+    radius_x_m: float,
+    radius_z_m: float | None = None,
+    right_hint: np.ndarray | None = None,
+) -> np.ndarray | None:
+    """Build row-major 4x4 model matrix placing a unit Y-aligned capsule [-0.5, 0.5] along a bone.
+
+    Returns None if the segment is degenerate (length < 1 mm) so callers skip drawing instead of NaNs.
+    """
+    a = np.asarray(p_start, dtype=np.float32)
+    b = np.asarray(p_end, dtype=np.float32)
+    diff = b - a
+    length = float(np.linalg.norm(diff))
+    if not math.isfinite(length) or length < 1e-3:
+        return None
+
+    y_axis = diff / length
+    x_axis, z_axis = _orthonormal_basis(y_axis, right_hint)
+    rz = radius_x_m if radius_z_m is None else radius_z_m
+    center = 0.5 * (a + b)
+
+    m = np.eye(4, dtype=np.float32)
+    m[:3, 0] = x_axis * float(radius_x_m)
+    m[:3, 1] = y_axis * length
+    m[:3, 2] = z_axis * float(rz)
+    m[:3, 3] = center
+    return m
+
+
+def sphere_transform_matrix(center: np.ndarray, radius_m: float) -> np.ndarray:
+    """Build row-major 4x4 model matrix for a unit sphere at `center` (m) with `radius_m` (m)."""
+    c = np.asarray(center, dtype=np.float32)
+    m = np.eye(4, dtype=np.float32)
+    m[0, 0] = radius_m
+    m[1, 1] = radius_m
+    m[2, 2] = radius_m
+    m[:3, 3] = c
+    return m
+
+
+def compute_frame_luminance(frame_bgr: np.ndarray) -> float:
+    """Estimate average scene luminance in [0..1] via cheap 16x subsampling (<0.05 ms)."""
+    if frame_bgr.size == 0:
+        return 0.5
+    sub = frame_bgr[::16, ::16]
+    # ITU-R BT.601 luminance weights for BGR channel order.
+    lum = 0.114 * sub[:, :, 0] + 0.587 * sub[:, :, 1] + 0.299 * sub[:, :, 2]
+    return float(np.clip(float(np.mean(lum)) / 255.0, 0.0, 1.0))
+

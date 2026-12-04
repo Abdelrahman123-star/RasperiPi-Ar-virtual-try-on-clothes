@@ -37,6 +37,17 @@ render:
   fullscreen: false
   vsync: true
   target_fps: 30
+  near_m: 0.1
+  far_m: 20.0
+  occluder_scale: 0.92     # slightly tighter than debug capsules so all-limbs mode avoids z-fighting
+  capsule_radii_m:
+    torso_x: 0.15          # half-width (meters)
+    torso_z: 0.09          # half-depth (meters)
+    upper_arm: 0.048
+    forearm: 0.040
+    thigh: 0.072
+    shin: 0.052
+    head: 0.105
 wardrobe:
   cache_dir: data/cache
   sync_interval_s: 300

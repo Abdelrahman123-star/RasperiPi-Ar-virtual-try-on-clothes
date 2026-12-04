@@ -1,0 +1,417 @@
+"""moderngl + GLFW renderer (Phase 2 core: video quad, depth-only occluders, 3D debug capsules)."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+import cv2
+import glfw
+import moderngl
+import numpy as np
+
+from tryon.body import (
+    LEFT_ANKLE,
+    LEFT_ELBOW,
+    LEFT_HIP,
+    LEFT_KNEE,
+    LEFT_SHOULDER,
+    LEFT_WRIST,
+    NOSE,
+    RIGHT_ANKLE,
+    RIGHT_ELBOW,
+    RIGHT_HIP,
+    RIGHT_KNEE,
+    RIGHT_SHOULDER,
+    RIGHT_WRIST,
+    BodyState,
+)
+from tryon.render.camera_math import (
+    compute_frame_luminance,
+    perspective_matrix,
+    place_body_joints_in_camera_space,
+    segment_transform_matrix,
+    sphere_transform_matrix,
+    to_gl_matrix,
+)
+from tryon.render.primitives import MeshData, build_capsule_mesh, build_fullscreen_quad, build_sphere_mesh
+
+log = logging.getLogger(__name__)
+
+SHADER_DIR = Path(__file__).resolve().parent / "shaders"
+
+# (joint_a, joint_b, radius_key, RGB color in [0..1])
+_LIMB_SPECS: tuple[tuple[int, int, str, tuple[float, float, float]], ...] = (
+    (LEFT_SHOULDER, LEFT_ELBOW, "upper_arm", (0.95, 0.55, 0.18)),
+    (RIGHT_SHOULDER, RIGHT_ELBOW, "upper_arm", (0.95, 0.55, 0.18)),
+    (LEFT_ELBOW, LEFT_WRIST, "forearm", (0.98, 0.80, 0.25)),
+    (RIGHT_ELBOW, RIGHT_WRIST, "forearm", (0.98, 0.80, 0.25)),
+    (LEFT_HIP, LEFT_KNEE, "thigh", (0.35, 0.45, 0.90)),
+    (RIGHT_HIP, RIGHT_KNEE, "thigh", (0.35, 0.45, 0.90)),
+    (LEFT_KNEE, LEFT_ANKLE, "shin", (0.25, 0.72, 0.92)),
+    (RIGHT_KNEE, RIGHT_ANKLE, "shin", (0.25, 0.72, 0.92)),
+)
+
+_TORSO_COLOR = (0.16, 0.68, 0.72)
+_HEAD_COLOR = (0.78, 0.78, 0.82)
+_LIGHT_DIR = (0.25, 0.65, 0.72)
+_MIN_JOINT_VIS = 0.30
+
+
+@dataclass(frozen=True)
+class CapsuleRadii:
+    """Debug and occluder capsule radii in meters."""
+
+    torso_x: float = 0.15
+    torso_z: float = 0.09
+    upper_arm: float = 0.048
+    forearm: float = 0.040
+    thigh: float = 0.072
+    shin: float = 0.052
+    head: float = 0.105
+
+
+@dataclass(frozen=True)
+class RenderConfig:
+    """Renderer startup parameters."""
+
+    width: int = 1280
+    height: int = 720
+    fullscreen: bool = False
+    vsync: bool = True
+    fov_horizontal_deg: float = 70.0
+    near_m: float = 0.1
+    far_m: float = 20.0
+    occluder_scale: float = 0.92
+    radii: CapsuleRadii = CapsuleRadii()
+    visible: bool = True
+    title: str = "AR Virtual Try-On Mirror - Phase 2 Renderer"
+
+
+class Renderer(Protocol):
+    """Minimal renderer interface so the graphics backend can be swapped if needed."""
+
+    def render_frame(self, frame_id: int, frame_bgr: np.ndarray, state: BodyState | None) -> None:
+        """Draw the camera background and 3D scene for one display frame."""
+        ...
+
+    def poll_events(self) -> None:
+        """Process window/input events."""
+        ...
+
+    def should_close(self) -> bool:
+        """Return True if the user requested closing the window."""
+        ...
+
+    def pop_actions(self) -> list[str]:
+        """Return and clear pending keyboard actions ('calibrate', 'reset', 'quit')."""
+        ...
+
+    def set_title(self, title: str) -> None:
+        """Update the window title text."""
+        ...
+
+    def close(self) -> None:
+        """Release GPU and window resources."""
+        ...
+
+
+def _load_shader(name: str) -> str:
+    return (SHADER_DIR / name).read_text(encoding="utf-8")
+
+
+class ModernGLRenderer:
+    """Three-pass OpenGL renderer (video background -> depth-only occluders -> 3D meshes)."""
+
+    def __init__(self, config: RenderConfig) -> None:
+        self.config = config
+        self.occluders_enabled = True
+        self.occlusion_test_mode = False
+        self._actions: list[str] = []
+        self._last_frame_id = -1
+        self._last_luminance = 0.65
+        self._video_tex: moderngl.Texture | None = None
+        self._video_size: tuple[int, int] = (0, 0)
+        self._closed = False
+
+        self._window = self._create_window(config)
+        self._ctx = moderngl.create_context()
+        fb_w, fb_h = glfw.get_framebuffer_size(self._window)
+        self._ctx.viewport = (0, 0, fb_w, fb_h)
+
+        self._video_prog = self._compile_program("video.vert", "video.frag")
+        self._occ_prog = self._compile_program("occluder.vert", "occluder.frag")
+        self._mesh_prog = self._compile_program("debug_mesh.vert", "debug_mesh.frag")
+
+        quad_vbo = self._ctx.buffer(build_fullscreen_quad().tobytes())
+        self._video_vao = self._ctx.vertex_array(self._video_prog, [(quad_vbo, "2f 2f", "in_pos", "in_uv")])
+        self._capsule_occ_vao, self._capsule_mesh_vao = self._upload_mesh(build_capsule_mesh())
+        self._sphere_occ_vao, self._sphere_mesh_vao = self._upload_mesh(build_sphere_mesh())
+        self._buffers = [quad_vbo]
+
+        log.info(
+            "ModernGLRenderer ready (%dx%d, vsync=%s, GL=%s)",
+            config.width,
+            config.height,
+            config.vsync,
+            self._ctx.info.get("GL_VERSION"),
+        )
+
+    def _create_window(self, cfg: RenderConfig) -> Any:
+        if not glfw.init():
+            raise RuntimeError("glfw.init() failed — no OpenGL display available")
+        glfw.window_hint(glfw.CONTEXT_VERSION_MAJOR, 3)
+        glfw.window_hint(glfw.CONTEXT_VERSION_MINOR, 3)
+        glfw.window_hint(glfw.OPENGL_PROFILE, glfw.OPENGL_CORE_PROFILE)
+        glfw.window_hint(glfw.DEPTH_BITS, 24)
+        glfw.window_hint(glfw.VISIBLE, glfw.TRUE if cfg.visible else glfw.FALSE)
+        monitor = glfw.get_primary_monitor() if (cfg.fullscreen and cfg.visible) else None
+        window = glfw.create_window(cfg.width, cfg.height, cfg.title, monitor, None)
+        if not window:
+            glfw.terminate()
+            raise RuntimeError("glfw.create_window() failed for OpenGL 3.3 core context")
+        glfw.make_context_current(window)
+        glfw.swap_interval(1 if cfg.vsync else 0)
+        glfw.set_key_callback(window, self._on_key)
+        return window
+
+    def _compile_program(self, vert_name: str, frag_name: str) -> moderngl.Program:
+        return self._ctx.program(
+            vertex_shader=_load_shader(vert_name),
+            fragment_shader=_load_shader(frag_name),
+        )
+
+    def _upload_mesh(self, mesh: MeshData) -> tuple[moderngl.VertexArray, moderngl.VertexArray]:
+        vbo = self._ctx.buffer(mesh.vertices.tobytes())
+        ibo = self._ctx.buffer(mesh.indices.tobytes())
+        occ_vao = self._ctx.vertex_array(self._occ_prog, [(vbo, "3f 12x", "in_pos")], index_buffer=ibo)
+        mesh_vao = self._ctx.vertex_array(
+            self._mesh_prog, [(vbo, "3f 3f", "in_pos", "in_normal")], index_buffer=ibo
+        )
+        return occ_vao, mesh_vao
+
+    def _on_key(self, _window: Any, key: int, _scancode: int, action: int, _mods: int) -> None:
+        if action != glfw.PRESS:
+            return
+        if key in (glfw.KEY_Q, glfw.KEY_ESCAPE):
+            self._actions.append("quit")
+            glfw.set_window_should_close(self._window, True)
+        elif key == glfw.KEY_C:
+            self._actions.append("calibrate")
+        elif key == glfw.KEY_R:
+            self._actions.append("reset")
+        elif key == glfw.KEY_O:
+            self.occluders_enabled = not self.occluders_enabled
+            log.info("Depth-only occluders: %s", "ON" if self.occluders_enabled else "OFF")
+        elif key == glfw.KEY_M:
+            self.occlusion_test_mode = not self.occlusion_test_mode
+            mode = "Torso + Arm Occlusion Test" if self.occlusion_test_mode else "All Debug Limbs"
+            log.info("Render view mode: %s", mode)
+
+    def _upload_video_if_new(self, frame_id: int, frame_bgr: np.ndarray) -> None:
+        h, w = frame_bgr.shape[:2]
+        if self._video_tex is None or self._video_size != (w, h):
+            if self._video_tex is not None:
+                self._video_tex.release()
+            self._video_tex = self._ctx.texture((w, h), 3)
+            self._video_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+            self._video_size = (w, h)
+            self._last_frame_id = -1
+        if frame_id != self._last_frame_id:
+            rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+            self._video_tex.write(rgb.tobytes())
+            self._last_luminance = compute_frame_luminance(frame_bgr)
+            self._last_frame_id = frame_id
+
+    def _build_limb_transforms(
+        self, joints_cam: np.ndarray, vis: np.ndarray, radius_scale: float
+    ) -> list[tuple[np.ndarray, tuple[float, float, float]]]:
+        transforms: list[tuple[np.ndarray, tuple[float, float, float]]] = []
+        for a, b, radius_key, color in _LIMB_SPECS:
+            if vis[a] < _MIN_JOINT_VIS or vis[b] < _MIN_JOINT_VIS:
+                continue
+            r = getattr(self.config.radii, radius_key) * radius_scale
+            mat = segment_transform_matrix(joints_cam[a], joints_cam[b], r)
+            if mat is not None:
+                transforms.append((mat, color))
+        return transforms
+
+    def _build_torso_transform(self, joints_cam: np.ndarray, vis: np.ndarray) -> np.ndarray | None:
+        if min(vis[LEFT_SHOULDER], vis[RIGHT_SHOULDER], vis[LEFT_HIP], vis[RIGHT_HIP]) < _MIN_JOINT_VIS:
+            return None
+        hip_c = 0.5 * (joints_cam[LEFT_HIP] + joints_cam[RIGHT_HIP])
+        sh_c = 0.5 * (joints_cam[LEFT_SHOULDER] + joints_cam[RIGHT_SHOULDER])
+        right_hint = joints_cam[LEFT_SHOULDER] - joints_cam[RIGHT_SHOULDER]
+        return segment_transform_matrix(
+            hip_c, sh_c, self.config.radii.torso_x, self.config.radii.torso_z, right_hint=right_hint
+        )
+
+    def _set_write_masks(self, color: bool, depth: bool) -> None:
+        # moderngl applies Framebuffer color_mask / depth_mask to OpenGL state on use().
+        self._ctx.screen.color_mask = (color, color, color, color)
+        self._ctx.screen.depth_mask = depth
+        self._ctx.screen.use()
+
+    def _render_occluders(
+        self,
+        proj_bytes: bytes,
+        joints_cam: np.ndarray,
+        vis: np.ndarray,
+    ) -> None:
+        # In occlusion-test mode, use 1.0x radius so real arms cleanly carve in front of the torso.
+        scale = 1.0 if self.occlusion_test_mode else self.config.occluder_scale
+        self._ctx.enable(moderngl.DEPTH_TEST)
+        self._ctx.disable(moderngl.BLEND)
+        self._set_write_masks(color=False, depth=True)
+        self._occ_prog["u_proj"].write(proj_bytes)
+
+        for mat, _ in self._build_limb_transforms(joints_cam, vis, radius_scale=scale):
+            self._occ_prog["u_model"].write(to_gl_matrix(mat))
+            self._capsule_occ_vao.render()
+
+        if vis[NOSE] >= _MIN_JOINT_VIS:
+            head_mat = sphere_transform_matrix(joints_cam[NOSE], self.config.radii.head * scale)
+            self._occ_prog["u_model"].write(to_gl_matrix(head_mat))
+            self._sphere_occ_vao.render()
+
+    def _render_debug_meshes(
+        self,
+        proj_bytes: bytes,
+        joints_cam: np.ndarray,
+        vis: np.ndarray,
+        confidence: float,
+    ) -> None:
+        self._ctx.enable(moderngl.DEPTH_TEST | moderngl.BLEND)
+        self._ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
+        self._set_write_masks(color=True, depth=True)
+
+        self._mesh_prog["u_proj"].write(proj_bytes)
+        self._mesh_prog["u_brightness"].value = self._last_luminance
+        self._mesh_prog["u_light_dir"].value = _LIGHT_DIR
+        self._mesh_prog["u_alpha"].value = float(np.clip(0.92 * confidence, 0.0, 1.0))
+
+        torso_mat = self._build_torso_transform(joints_cam, vis)
+        if torso_mat is not None:
+            self._mesh_prog["u_color"].value = _TORSO_COLOR
+            self._mesh_prog["u_model"].write(to_gl_matrix(torso_mat))
+            self._capsule_mesh_vao.render()
+
+        if self.occlusion_test_mode:
+            return
+
+        for mat, color in self._build_limb_transforms(joints_cam, vis, radius_scale=1.0):
+            self._mesh_prog["u_color"].value = color
+            self._mesh_prog["u_model"].write(to_gl_matrix(mat))
+            self._capsule_mesh_vao.render()
+
+        if vis[NOSE] >= _MIN_JOINT_VIS:
+            head_mat = sphere_transform_matrix(joints_cam[NOSE], self.config.radii.head)
+            self._mesh_prog["u_color"].value = _HEAD_COLOR
+            self._mesh_prog["u_model"].write(to_gl_matrix(head_mat))
+            self._sphere_mesh_vao.render()
+
+    def render_frame(
+        self,
+        frame_id: int,
+        frame_bgr: np.ndarray,
+        state: BodyState | None,
+        swap_buffers: bool = True,
+    ) -> None:
+        """Render video background, depth-only occluders, and 3D debug proxies."""
+        fb_w, fb_h = glfw.get_framebuffer_size(self._window)
+        if fb_w > 0 and fb_h > 0:
+            self._ctx.viewport = (0, 0, fb_w, fb_h)
+
+        self._set_write_masks(color=True, depth=True)
+        self._ctx.screen.clear(0.0, 0.0, 0.0, 1.0, depth=1.0)
+
+        # Pass 1: Video background (depth write OFF).
+        self._upload_video_if_new(frame_id, frame_bgr)
+        assert self._video_tex is not None
+        self._ctx.disable(moderngl.DEPTH_TEST)
+        self._ctx.disable(moderngl.BLEND)
+        self._set_write_masks(color=True, depth=False)
+        self._video_tex.use(location=0)
+        self._video_prog["u_video"].value = 0
+        self._video_vao.render()
+
+        # Passes 2 & 3: Depth-only occluders + 3D debug capsules.
+        if state is not None and state.tracking_confidence > 0.01:
+            h, w = frame_bgr.shape[:2]
+            # Use video aspect so 3D geometry matches the fullscreen video quad at any window aspect.
+            proj = perspective_matrix(
+                self.config.fov_horizontal_deg, w / max(h, 1), self.config.near_m, self.config.far_m
+            )
+            proj_bytes = to_gl_matrix(proj)
+            joints_cam = place_body_joints_in_camera_space(state, w, h, self.config.fov_horizontal_deg)
+            if self.occluders_enabled:
+                self._render_occluders(proj_bytes, joints_cam, state.visibility)
+            self._render_debug_meshes(proj_bytes, joints_cam, state.visibility, state.tracking_confidence)
+
+        if swap_buffers:
+            glfw.swap_buffers(self._window)
+
+    def read_framebuffer_rgb(self) -> np.ndarray:
+        """Read back current framebuffer pixels as (H, W, 3) uint8 RGB (top-to-bottom, tests only)."""
+        w, h = glfw.get_framebuffer_size(self._window)
+        raw = self._ctx.fbo.read(components=3)
+        img = np.frombuffer(raw, dtype=np.uint8).reshape((h, w, 3))
+        return np.flipud(img).copy()
+
+    def poll_events(self) -> None:
+        glfw.poll_events()
+
+    def should_close(self) -> bool:
+        return bool(glfw.window_should_close(self._window))
+
+    def pop_actions(self) -> list[str]:
+        actions = list(self._actions)
+        self._actions.clear()
+        return actions
+
+    def set_title(self, title: str) -> None:
+        glfw.set_window_title(self._window, title)
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._video_tex is not None:
+            self._video_tex.release()
+            self._video_tex = None
+        self._ctx.release()
+        glfw.destroy_window(self._window)
+        glfw.terminate()
+
+
+def create_renderer(
+    cfg: dict[str, Any],
+    visible: bool = True,
+    vsync_override: bool | None = None,
+) -> ModernGLRenderer:
+    """Build a ModernGLRenderer from the merged YAML config dict."""
+    r = cfg["render"]
+    rad = r["capsule_radii_m"]
+    config = RenderConfig(
+        width=int(r["width"]),
+        height=int(r["height"]),
+        fullscreen=bool(r["fullscreen"]),
+        vsync=bool(r["vsync"]) if vsync_override is None else vsync_override,
+        fov_horizontal_deg=float(cfg["camera"]["fov_horizontal_deg"]),
+        near_m=float(r["near_m"]),
+        far_m=float(r["far_m"]),
+        occluder_scale=float(r["occluder_scale"]),
+        radii=CapsuleRadii(
+            torso_x=float(rad["torso_x"]),
+            torso_z=float(rad["torso_z"]),
+            upper_arm=float(rad["upper_arm"]),
+            forearm=float(rad["forearm"]),
+            thigh=float(rad["thigh"]),
+            shin=float(rad["shin"]),
+            head=float(rad["head"]),
+        ),
+        visible=visible,
+    )
+    return ModernGLRenderer(config)
