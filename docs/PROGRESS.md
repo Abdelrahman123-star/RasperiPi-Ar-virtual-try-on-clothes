@@ -1,7 +1,7 @@
 # PROGRESS (agent updates this at the end of every task)
 
 ## Current status
-- Phase: 5 (approved — ready for Phase 6: Wardrobe integration and outfits)
+- Phase: 6 (Wardrobe integration and outfits — implemented & unit/GL tested, awaiting user live check & approval)
 - Last approved phase: 5 (Textures and patterns)
 
 ## Benchmarks (measured; append rows, never edit old ones)

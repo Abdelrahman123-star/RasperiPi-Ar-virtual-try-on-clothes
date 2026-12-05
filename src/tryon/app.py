@@ -34,13 +34,21 @@ from tryon.body import (
 from tryon.camera import FrameSource
 from tryon.config import PROJECT_ROOT, load_config
 from tryon.garments import (
+    TextureSpec,
     default_body_profile,
     default_phase5_presets,
     load_or_build_texture,
     load_or_generate_garment,
+    resolve_garment_mapping,
+    texture_spec_from_item,
 )
 from tryon.pose import PoseTracker, compute_inference_size, create_pose_tracker
 from tryon.render import ModernGLRenderer, create_renderer
+from tryon.wardrobe import (
+    WardrobeItem,
+    WardrobeSyncWorker,
+    create_supabase_repository_from_env,
+)
 
 log = logging.getLogger(__name__)
 
@@ -301,21 +309,90 @@ def _setup_pipeline(
     return frame_source, tracker, worker, calibrator, profile_path
 
 
-def _load_outfit(renderer: ModernGLRenderer, profile: BodyProfile, preset_idx: int, top_idx: int = 0) -> str:
-    top_type = _TOP_TYPES[top_idx % len(_TOP_TYPES)]
-    label, top_tex_spec, bottom_tex_spec = _TEXTURE_PRESETS[preset_idx % len(_TEXTURE_PRESETS)]
-    _, pants = load_or_generate_garment("pants", profile)
-    _, top = load_or_generate_garment(top_type, profile)
-    bottom_tex = load_or_build_texture(bottom_tex_spec)
-    top_tex = load_or_build_texture(top_tex_spec)
-    renderer.set_garments(
-        [
-            (pants, bottom_tex.dominant_color, bottom_tex),
-            (top, top_tex.dominant_color, top_tex),
-        ],
-        profile,
-    )
-    return f"{top_type}:{label}"
+def _resolve_wardrobe_cache_dir(cfg: dict[str, Any]) -> Path:
+    raw = Path(cfg.get("wardrobe", {}).get("cache_dir", "data/cache"))
+    return raw if raw.is_absolute() else PROJECT_ROOT / raw
+
+
+def _partition_wardrobe(
+    items: list[WardrobeItem],
+) -> tuple[list[WardrobeItem], list[WardrobeItem], list[WardrobeItem]]:
+    tops: list[WardrobeItem] = []
+    bottoms: list[WardrobeItem] = []
+    outers: list[WardrobeItem] = []
+    for item in items:
+        slot = resolve_garment_mapping(item.category, item.subtype).slot
+        if slot == "bottom":
+            bottoms.append(item)
+        elif slot == "outer":
+            outers.append(item)
+        else:
+            tops.append(item)
+    return tops, bottoms, outers
+
+
+def _load_outfit(
+    renderer: ModernGLRenderer,
+    profile: BodyProfile,
+    preset_idx: int,
+    top_idx: int = 0,
+    wardrobe_items: list[WardrobeItem] | None = None,
+    bottom_idx: int = 0,
+    outer_idx: int = 0,
+    use_wardrobe: bool = True,
+) -> str:
+    tops, bottoms, outers = _partition_wardrobe(wardrobe_items or [])
+    preset_label, top_preset_tex, bot_preset_tex = _TEXTURE_PRESETS[preset_idx % len(_TEXTURE_PRESETS)]
+    layers: list[tuple[Any, tuple[float, float, float], Any]] = []
+    parts_label: list[str] = []
+
+    # Layer 0: Bottom (wardrobe bottom or built-in pants/shorts fallback).
+    if use_wardrobe and bottoms:
+        b_item = bottoms[bottom_idx % len(bottoms)]
+        b_type = resolve_garment_mapping(b_item.category, b_item.subtype).garment_type
+        _, b_mesh = load_or_generate_garment(b_type, profile)
+        b_tex = load_or_build_texture(texture_spec_from_item(b_item))
+        layers.append((b_mesh, b_tex.dominant_color, b_tex))
+        parts_label.append(b_item.name)
+    else:
+        b_type = "shorts" if (bottom_idx % 2 == 1) else "pants"
+        _, b_mesh = load_or_generate_garment(b_type, profile)
+        b_tex = load_or_build_texture(bot_preset_tex)
+        layers.append((b_mesh, b_tex.dominant_color, b_tex))
+
+    # Layer 1: Top (wardrobe top or built-in tshirt/longsleeve + Phase 5 style preset).
+    if use_wardrobe and tops:
+        t_item = tops[top_idx % len(tops)]
+        t_type = resolve_garment_mapping(t_item.category, t_item.subtype).garment_type
+        _, t_mesh = load_or_generate_garment(t_type, profile)
+        t_tex = load_or_build_texture(texture_spec_from_item(t_item))
+        layers.append((t_mesh, t_tex.dominant_color, t_tex))
+        parts_label.append(t_item.name)
+    else:
+        t_type = _TOP_TYPES[top_idx % len(_TOP_TYPES)]
+        _, t_mesh = load_or_generate_garment(t_type, profile)
+        t_tex = load_or_build_texture(top_preset_tex)
+        layers.append((t_mesh, t_tex.dominant_color, t_tex))
+        parts_label.append(f"{t_type}:{preset_label}")
+
+    # Layer 3: Optional Outer layer (0 = none; 1..N = wardrobe outers or demo charcoal jacket).
+    if outer_idx > 0:
+        if use_wardrobe and outers:
+            o_item = outers[(outer_idx - 1) % len(outers)]
+            _, o_mesh = load_or_generate_garment("jacket", profile)
+            o_tex = load_or_build_texture(texture_spec_from_item(o_item))
+            layers.append((o_mesh, o_tex.dominant_color, o_tex))
+            parts_label.append(f"+{o_item.name}")
+        else:
+            _, o_mesh = load_or_generate_garment("jacket", profile)
+            o_tex = load_or_build_texture(
+                TextureSpec(name="demo_jacket", pattern="solid", primary_color=(0.15, 0.17, 0.20))
+            )
+            layers.append((o_mesh, o_tex.dominant_color, o_tex))
+            parts_label.append("+Jacket")
+
+    renderer.set_garments(layers, profile)
+    return " / ".join(parts_label)
 
 
 def _format_gl_title(
@@ -326,6 +403,7 @@ def _format_gl_title(
     calibrator: BodyCalibrator,
     now_s: float,
     outfit_label: str,
+    wardrobe_status: str = "offline",
 ) -> str:
     mode = renderer.view_mode.capitalize()
     occ = "ON" if renderer.occluders_enabled else "OFF"
@@ -338,11 +416,11 @@ def _format_gl_title(
     cal_txt = (
         f"Cal {int(calibrator.progress(now_s) * 100)}%"
         if calibrator.active
-        else "[T]op [G]style [M]ode [O]cc [K]mask [C]al [Q]uit"
+        else "[1]Top [2]Bot [3]Out [T]ype [G]style [C]al [Q]uit"
     )
     return (
         f"AR Mirror | R:{r_fps:4.1f} P:{pose_fps:4.1f} | {pose_txt} | "
-        f"{mode}({outfit_label}) Occ:{occ} Mask:{msk} | {cal_txt}"
+        f"{mode}({outfit_label}) [{wardrobe_status}] Occ:{occ} Mask:{msk} | {cal_txt}"
     )
 
 
@@ -356,9 +434,24 @@ def _run_gl_loop(
 ) -> collections.deque[float]:
     renderer = create_renderer(cfg)
     active_profile = BodyProfile.load(profile_path) or default_body_profile()
+    wardrobe_cache_dir = _resolve_wardrobe_cache_dir(cfg)
+    remote_repo = create_supabase_repository_from_env()
+    sync_worker = WardrobeSyncWorker(
+        cache_dir=wardrobe_cache_dir,
+        remote=remote_repo,
+        sync_interval_s=float(cfg.get("wardrobe", {}).get("sync_interval_s", 300.0)),
+    )
+    sync_worker.start()
+
     preset_idx = 0
     top_idx = 0
-    outfit_label = _load_outfit(renderer, active_profile, preset_idx, top_idx)
+    bottom_idx = 0
+    outer_idx = 0
+    use_wardrobe = True
+    w_items, last_w_ver, w_status = sync_worker.snapshot()
+    outfit_label = _load_outfit(
+        renderer, active_profile, preset_idx, top_idx, w_items, bottom_idx, outer_idx, use_wardrobe
+    )
     render_times: collections.deque[float] = collections.deque(maxlen=60)
     last_item: tuple[int, np.ndarray] | None = None
     displayed_state: BodyState | None = None
@@ -386,14 +479,45 @@ def _run_gl_loop(
             new_prof = _handle_calibration(calibrator, raw_state, profile_path, worker)
             if new_prof is not None:
                 active_profile = new_prof
-                outfit_label = _load_outfit(renderer, active_profile, preset_idx, top_idx)
+                outfit_label = _load_outfit(
+                    renderer,
+                    active_profile,
+                    preset_idx,
+                    top_idx,
+                    w_items,
+                    bottom_idx,
+                    outer_idx,
+                    use_wardrobe,
+                )
+            cur_items, cur_ver, w_status = sync_worker.snapshot()
+            if cur_ver != last_w_ver:
+                w_items, last_w_ver = cur_items, cur_ver
+                outfit_label = _load_outfit(
+                    renderer,
+                    active_profile,
+                    preset_idx,
+                    top_idx,
+                    w_items,
+                    bottom_idx,
+                    outer_idx,
+                    use_wardrobe,
+                )
             if last_item is not None:
                 renderer.render_frame(last_item[0], last_item[1], state)
                 render_times.append(loop_start)
                 if loop_start - last_title_t >= 0.5:
                     r_fps = _compute_fps(render_times)
                     renderer.set_title(
-                        _format_gl_title(r_fps, pose_fps, state, renderer, calibrator, now_s, outfit_label)
+                        _format_gl_title(
+                            r_fps,
+                            pose_fps,
+                            state,
+                            renderer,
+                            calibrator,
+                            now_s,
+                            outfit_label,
+                            w_status,
+                        )
                     )
                     log.debug("perf render=%.1f pose=%.1f p50=%.1f p95=%.1f", r_fps, pose_fps, p50_ms, p95_ms)
                     last_title_t = loop_start
@@ -405,16 +529,77 @@ def _run_gl_loop(
                     worker.request_reset()
                     displayed_state = None
                 elif action == "next_outfit":
+                    use_wardrobe = False
                     preset_idx = (preset_idx + 1) % len(_TEXTURE_PRESETS)
-                    outfit_label = _load_outfit(renderer, active_profile, preset_idx, top_idx)
+                    outfit_label = _load_outfit(
+                        renderer,
+                        active_profile,
+                        preset_idx,
+                        top_idx,
+                        w_items,
+                        bottom_idx,
+                        outer_idx,
+                        use_wardrobe,
+                    )
                 elif action == "next_top":
+                    use_wardrobe = False
                     top_idx = (top_idx + 1) % len(_TOP_TYPES)
-                    outfit_label = _load_outfit(renderer, active_profile, preset_idx, top_idx)
+                    outfit_label = _load_outfit(
+                        renderer,
+                        active_profile,
+                        preset_idx,
+                        top_idx,
+                        w_items,
+                        bottom_idx,
+                        outer_idx,
+                        use_wardrobe,
+                    )
+                elif action == "next_top_item":
+                    use_wardrobe = True
+                    top_idx += 1
+                    outfit_label = _load_outfit(
+                        renderer,
+                        active_profile,
+                        preset_idx,
+                        top_idx,
+                        w_items,
+                        bottom_idx,
+                        outer_idx,
+                        use_wardrobe,
+                    )
+                elif action == "next_bottom_item":
+                    use_wardrobe = True
+                    bottom_idx += 1
+                    outfit_label = _load_outfit(
+                        renderer,
+                        active_profile,
+                        preset_idx,
+                        top_idx,
+                        w_items,
+                        bottom_idx,
+                        outer_idx,
+                        use_wardrobe,
+                    )
+                elif action == "next_outer_item":
+                    _, _, outers = _partition_wardrobe(w_items)
+                    n_outer_choices = (len(outers) + 1) if (use_wardrobe and outers) else 2
+                    outer_idx = (outer_idx + 1) % n_outer_choices
+                    outfit_label = _load_outfit(
+                        renderer,
+                        active_profile,
+                        preset_idx,
+                        top_idx,
+                        w_items,
+                        bottom_idx,
+                        outer_idx,
+                        use_wardrobe,
+                    )
             if not renderer.config.vsync:
                 sleep_s = target_period - (time.perf_counter() - loop_start)
                 if sleep_s > 0.001:
                     time.sleep(sleep_s)
     finally:
+        sync_worker.stop()
         renderer.close()
     return render_times
 

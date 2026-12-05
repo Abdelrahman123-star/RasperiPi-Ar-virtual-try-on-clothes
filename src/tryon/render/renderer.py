@@ -256,6 +256,12 @@ class ModernGLRenderer:
             self._actions.append("next_outfit")
         elif key == glfw.KEY_T:
             self._actions.append("next_top")
+        elif key == glfw.KEY_1:
+            self._actions.append("next_top_item")
+        elif key == glfw.KEY_2:
+            self._actions.append("next_bottom_item")
+        elif key == glfw.KEY_3:
+            self._actions.append("next_outer_item")
 
     def _upload_video_if_new(self, frame_id: int, frame_bgr: np.ndarray) -> None:
         h, w = frame_bgr.shape[:2]

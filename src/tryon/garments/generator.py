@@ -457,11 +457,11 @@ def generate_garment(spec: GarmentSpec, profile: BodyProfile) -> GarmentMesh:
         log.warning(
             "Configured mesh_file %s not found; falling back to procedural %s", path, spec.garment_type
         )
-    if spec.garment_type in ("tshirt", "longsleeve"):
+    if spec.garment_type in ("tshirt", "longsleeve", "hoodie", "jacket"):
         return generate_tshirt(spec, profile)
-    if spec.garment_type == "pants":
+    if spec.garment_type in ("pants", "shorts"):
         return generate_pants(spec, profile)
-    raise ValueError(f"Unsupported garment_type in Phase 3: {spec.garment_type!r}")
+    raise ValueError(f"Unsupported garment_type: {spec.garment_type!r}")
 
 
 def load_or_generate_garment(

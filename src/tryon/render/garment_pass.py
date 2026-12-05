@@ -149,7 +149,7 @@ class GarmentRenderPass:
         self._items.clear()
 
     def _should_draw(self, garment_type: str, vis: np.ndarray) -> bool:
-        if garment_type == "pants":
+        if garment_type in ("pants", "shorts"):
             hips_ok = min(float(vis[LEFT_HIP]), float(vis[RIGHT_HIP])) >= 0.45
             knees_ok = max(float(vis[LEFT_KNEE]), float(vis[RIGHT_KNEE])) >= 0.35
             return hips_ok and knees_ok

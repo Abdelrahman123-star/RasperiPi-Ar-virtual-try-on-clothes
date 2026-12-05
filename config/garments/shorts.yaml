@@ -1,0 +1,14 @@
+name: shorts
+garment_type: shorts
+layer: 0                     # 0=bottom (innermost layer)
+ease_m: 0.018                # relaxed shorts ease (meters)
+normal_offset_m: 0.000
+hem_length: 0.44             # above-the-knee shorts length fraction
+waist_rise_m: 0.05
+leg_width: regular
+pelvis_rings: 8
+leg_rings: 10
+radial_segments: 28
+leg_segments: 18
+default_color: [0.24, 0.27, 0.30]
+

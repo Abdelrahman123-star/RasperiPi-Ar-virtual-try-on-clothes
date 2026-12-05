@@ -15,6 +15,12 @@ from tryon.garments.mesh import (
     GarmentSpec,
     load_garment_spec,
 )
+from tryon.garments.registry import (
+    GarmentMapping,
+    map_pattern_label,
+    resolve_garment_mapping,
+    texture_spec_from_item,
+)
 from tryon.garments.skeleton import (
     BONE_NAMES,
     MAX_SHADER_BONES,
@@ -39,6 +45,7 @@ __all__ = [
     "MAX_SHADER_BONES",
     "MAX_TEXTURE_SIZE",
     "NUM_BONES",
+    "GarmentMapping",
     "GarmentMesh",
     "GarmentRig",
     "GarmentSpec",
@@ -56,4 +63,7 @@ __all__ = [
     "load_glb_garment",
     "load_or_build_texture",
     "load_or_generate_garment",
+    "map_pattern_label",
+    "resolve_garment_mapping",
+    "texture_spec_from_item",
 ]

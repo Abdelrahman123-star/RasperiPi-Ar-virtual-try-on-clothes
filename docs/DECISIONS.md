@@ -47,3 +47,8 @@ Alternatives: Depth-only occluders without mask clipping (leaves ~8–10% should
 Decision: Synthesize or extract garment textures at `512x512` RGB (capped at `<= 1024x1024`, ~0.75 MB each) using a single front/back UV atlas (`u in [0, 0.5]` front, `u in [0.5, 1.0]` back), cached once as PNGs under `data/cache/textures/`, uploaded with `LINEAR_MIPMAP_LINEAR` filtering.
 Why: Mipmapping eliminates stripe/plaid moiré shimmer during movement; a single atlas keeps draw calls at 1 per garment and enforces the front-only print / plain-back rule with zero extra shader branches; `512x512` stays well inside the Raspberry Pi 5 GPU memory budget (~1.5 MB per full outfit).
 Alternatives: Separate front/back textures (doubles bindings/draw complexity); 2048x2048 textures (breaks Pi budget).
+
+## D-011 Inline crop_base64 cache & 3-layer wardrobe registry (2026-12-05)
+Decision: Read `public.wardrobe_items` directly via read-only `SupabaseWardrobe` (anon key + user auth, refusing `service_role`), decode inline `crop_base64` cutouts once to `data/cache/images/`, persist `data/cache/items.json`, and map DeepFashion2 categories + Fashion-CLIP subtypes/patterns to 3 layers (`bottom=0`, `top=1`, `outer=3`).
+Why: Matches the real phone-app schema in `docs/SCHEMA_NOTES.md` without modifying the phone-app repo, starts instantaneously offline from cache, and keeps all network/disk I/O off the render thread via `WardrobeSyncWorker`.
+Alternatives: Fetching images per frame (breaks offline & performance rules); inventing a separate storage bucket (does not exist in the phone-app schema).

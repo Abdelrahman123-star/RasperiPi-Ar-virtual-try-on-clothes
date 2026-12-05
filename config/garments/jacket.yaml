@@ -1,0 +1,12 @@
+name: jacket
+garment_type: jacket
+mesh_file: assets/garments/longsleeve.glb
+target_vertices: 12000
+bind_arm_angle_deg: 52.0     # native A-pose sleeve angle of longsleeve.glb
+layer: 3                     # 0=bottom, 1=top, 2=dress, 3=outer (renders outside tops)
+ease_m: 0.052                # outer-layer ease > top ease (docs/07) so layers never intersect
+normal_offset_m: 0.012
+sleeve_length: 1.0           # full sleeves
+hem_drop_m: 0.14
+default_color: [0.16, 0.18, 0.22]
+
