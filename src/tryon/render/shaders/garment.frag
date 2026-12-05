@@ -7,6 +7,8 @@ uniform vec3 u_ambient_tint;
 uniform vec3 u_light_dir;
 uniform sampler2D u_person_mask;
 uniform float u_use_mask;
+uniform sampler2D u_albedo_tex;
+uniform float u_has_tex;
 
 in vec3 v_normal;
 in vec3 v_view_pos;
@@ -47,11 +49,14 @@ void main() {
     // Fine non-repeating cotton micro-grain (also keeps in_uv live for Phase 5 textures).
     float grain = 0.988 + 0.012 * fract(sin(dot(floor(v_uv * 260.0), vec2(12.9898, 78.233))) * 43758.5453);
 
+    // Sample mipmapped fabric texture when attached; fall back to flat u_color otherwise.
+    vec3 albedo = (u_has_tex > 0.5) ? texture(u_albedo_tex, v_uv).rgb : u_color;
+
     float back_tint = gl_FrontFacing ? 1.0 : 0.78;
     float exposure = clamp(0.52 + 0.80 * u_brightness, 0.40, 1.22);
     float diffuse = (0.20 + 0.54 * ndotl + 0.20 * wrap + fill) * hemi * v_ao * back_tint * grain;
 
-    vec3 lit = (u_color * diffuse + vec3(sheen * back_tint)) * u_ambient_tint * exposure;
+    vec3 lit = (albedo * diffuse + vec3(sheen * back_tint)) * u_ambient_tint * exposure;
 
     // Subtle silhouette anti-aliasing without making shirt edges look transparent.
     float edge_soft = smoothstep(0.0, 0.12, ndotv);

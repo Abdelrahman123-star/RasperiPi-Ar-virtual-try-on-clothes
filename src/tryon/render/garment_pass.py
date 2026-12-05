@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,7 +20,13 @@ from tryon.body import (
 )
 from tryon.garments.mesh import GarmentMesh
 from tryon.garments.skeleton import MAX_SHADER_BONES, GarmentRig, default_body_profile
+from tryon.garments.textures import MAX_TEXTURE_SIZE, GarmentTexture
 from tryon.render.camera_math import to_gl_matrix_array
+
+GarmentInput = (
+    tuple[GarmentMesh, tuple[float, float, float]]
+    | tuple[GarmentMesh, tuple[float, float, float], GarmentTexture | None]
+)
 
 SHADER_DIR = Path(__file__).resolve().parent / "shaders"
 _LIGHT_DIR = (0.25, 0.65, 0.72)
@@ -34,11 +41,15 @@ class _GpuGarment:
     vbo: moderngl.Buffer
     ibo: moderngl.Buffer
     vao: moderngl.VertexArray
+    tex: moderngl.Texture | None = None
+    tex_bytes: int = 0
 
     def release(self) -> None:
         self.vao.release()
         self.vbo.release()
         self.ibo.release()
+        if self.tex is not None:
+            self.tex.release()
 
 
 class GarmentRenderPass:
@@ -64,15 +75,41 @@ class GarmentRenderPass:
     def has_long_sleeves(self) -> bool:
         return any(item.mesh.garment_type in ("longsleeve", "hoodie", "jacket") for item in self._items)
 
+    @property
+    def total_texture_bytes(self) -> int:
+        return sum(item.tex_bytes for item in self._items)
+
+    def _upload_albedo_texture(self, gtex: GarmentTexture | None) -> tuple[moderngl.Texture | None, int]:
+        if gtex is None:
+            return None, 0
+        if gtex.width > MAX_TEXTURE_SIZE or gtex.height > MAX_TEXTURE_SIZE:
+            raise ValueError(
+                f"Texture {gtex.name} ({gtex.width}x{gtex.height}) exceeds {MAX_TEXTURE_SIZE}px budget"
+            )
+        # Flip vertically once on upload so row 0 of PNG maps to v=1.0 (top/collar).
+        flipped = np.ascontiguousarray(gtex.rgb[::-1], dtype=np.uint8)
+        tex = self._ctx.texture((gtex.width, gtex.height), 3, data=flipped.tobytes())
+        tex.build_mipmaps()
+        tex.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
+        tex.repeat_x = True
+        tex.repeat_y = False
+        return tex, int(flipped.nbytes)
+
     def set_outfit(
         self,
-        garments: list[tuple[GarmentMesh, tuple[float, float, float]]],
+        garments: Sequence[GarmentInput],
         profile: BodyProfile,
     ) -> None:
-        """Upload one VAO per garment (sorted by layer) and build each garment's bind rig."""
+        """Upload one VAO (and optional mipmapped texture) per garment sorted by layer."""
         self.clear()
         self._rig = GarmentRig(profile)
-        for mesh, color in sorted(garments, key=lambda item: item[0].layer):
+        normalized: list[tuple[GarmentMesh, tuple[float, float, float], GarmentTexture | None]] = []
+        for entry in garments:
+            if len(entry) == 3:
+                normalized.append((entry[0], entry[1], entry[2]))
+            else:
+                normalized.append((entry[0], entry[1], None))
+        for mesh, color, gtex in sorted(normalized, key=lambda item: item[0].layer):
             vbo = self._ctx.buffer(mesh.pack_interleaved().tobytes())
             ibo = self._ctx.buffer(mesh.indices.astype(np.uint32).tobytes())
             vao = self._ctx.vertex_array(
@@ -92,7 +129,19 @@ class GarmentRenderPass:
                 index_buffer=ibo,
             )
             rig = GarmentRig(profile, bind_arm_angle_deg=mesh.bind_arm_angle_deg)
-            self._items.append(_GpuGarment(mesh=mesh, color=color, rig=rig, vbo=vbo, ibo=ibo, vao=vao))
+            tex, tex_bytes = self._upload_albedo_texture(gtex)
+            self._items.append(
+                _GpuGarment(
+                    mesh=mesh,
+                    color=color,
+                    rig=rig,
+                    vbo=vbo,
+                    ibo=ibo,
+                    vao=vao,
+                    tex=tex,
+                    tex_bytes=tex_bytes,
+                )
+            )
 
     def clear(self) -> None:
         for item in self._items:
@@ -159,6 +208,12 @@ class GarmentRenderPass:
             self._prog["u_bones"].write(to_gl_matrix_array(skin_mats, pad_to=MAX_SHADER_BONES))
             self._prog["u_color"].value = item.color
             self._prog["u_normal_offset"].value = float(item.mesh.normal_offset_m)
+            if item.tex is not None:
+                item.tex.use(location=2)
+                self._prog["u_albedo_tex"].value = 2
+                self._prog["u_has_tex"].value = 1.0
+            else:
+                self._prog["u_has_tex"].value = 0.0
             item.vao.render()
 
     def close(self) -> None:

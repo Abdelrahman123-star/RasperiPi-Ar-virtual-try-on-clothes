@@ -42,3 +42,8 @@ Alternatives: Waiting until Phase 5 for any cloth shading (left Phase 3 visually
 Decision: Upload MediaPipe's small 1-channel segmentation mask (`256x144`) to `garment.frag` for soft silhouette feathering (`[K]` toggle), add wrist/hand occluder spheres, combine `abs(yaw)` + nose-vs-shoulder Z + face visibility with hysteresis (`>105°` back / `<80°` front) for `facing_front`, and fade in over 200 ms on re-acquisition.
 Why: Prevents garment spill outside the real body silhouette, hides the shirt cleanly behind raised hands, fixes `facing_front` staying stuck on `FRONT` when MediaPipe keeps face visibility high, and eliminates abrupt pop-in when re-entering the camera frame.
 Alternatives: Depth-only occluders without mask clipping (leaves ~8–10% shoulder spill); visibility-only facing check (fails when turning away).
+
+## D-010 512x512 mipmapped front/back garment texture atlas & PNG cache (2026-12-05)
+Decision: Synthesize or extract garment textures at `512x512` RGB (capped at `<= 1024x1024`, ~0.75 MB each) using a single front/back UV atlas (`u in [0, 0.5]` front, `u in [0.5, 1.0]` back), cached once as PNGs under `data/cache/textures/`, uploaded with `LINEAR_MIPMAP_LINEAR` filtering.
+Why: Mipmapping eliminates stripe/plaid moiré shimmer during movement; a single atlas keeps draw calls at 1 per garment and enforces the front-only print / plain-back rule with zero extra shader branches; `512x512` stays well inside the Raspberry Pi 5 GPU memory budget (~1.5 MB per full outfit).
+Alternatives: Separate front/back textures (doubles bindings/draw complexity); 2048x2048 textures (breaks Pi budget).

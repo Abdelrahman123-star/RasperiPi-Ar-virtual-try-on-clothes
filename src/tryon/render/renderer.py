@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -37,7 +38,6 @@ from tryon.body import (
     BodyProfile,
     BodyState,
 )
-from tryon.garments.mesh import GarmentMesh
 from tryon.render.camera_math import (
     compute_frame_ambient_rgb,
     compute_frame_luminance,
@@ -48,7 +48,7 @@ from tryon.render.camera_math import (
     to_gl_matrix,
     unproject_joint_at_depth,
 )
-from tryon.render.garment_pass import GarmentRenderPass
+from tryon.render.garment_pass import GarmentInput, GarmentRenderPass
 from tryon.render.primitives import MeshData, build_capsule_mesh, build_fullscreen_quad, build_sphere_mesh
 
 log = logging.getLogger(__name__)
@@ -187,12 +187,16 @@ class ModernGLRenderer:
     def occlusion_test_mode(self, enabled: bool) -> None:
         self.view_mode = "occtest" if enabled else "limbs"
 
+    @property
+    def texture_memory_bytes(self) -> int:
+        return self._garment_pass.total_texture_bytes
+
     def set_garments(
         self,
-        garments: list[tuple[GarmentMesh, tuple[float, float, float]]],
+        garments: Sequence[GarmentInput],
         profile: BodyProfile,
     ) -> None:
-        """Upload one VAO per garment (never called per frame)."""
+        """Upload one VAO (and optional texture) per garment (never called per frame)."""
         self._garment_pass.set_outfit(garments, profile)
 
     def _create_window(self, cfg: RenderConfig) -> Any:

@@ -33,19 +33,20 @@ from tryon.body import (
 )
 from tryon.camera import FrameSource
 from tryon.config import PROJECT_ROOT, load_config
-from tryon.garments import default_body_profile, load_or_generate_garment
+from tryon.garments import (
+    default_body_profile,
+    default_phase5_presets,
+    load_or_build_texture,
+    load_or_generate_garment,
+)
 from tryon.pose import PoseTracker, compute_inference_size, create_pose_tracker
 from tryon.render import ModernGLRenderer, create_renderer
 
 log = logging.getLogger(__name__)
 
-# Demo top types ([T] switches) and plain-color presets ([G] cycles colors).
+# Demo top types ([T] switches) and Phase 5 textured style presets ([G] cycles).
 _TOP_TYPES: tuple[str, ...] = ("tshirt", "longsleeve")
-_OUTFIT_PRESETS: tuple[tuple[str, tuple[float, float, float], tuple[float, float, float]], ...] = (
-    ("Navy/Charcoal", (0.16, 0.36, 0.62), (0.18, 0.20, 0.24)),
-    ("Olive/Denim", (0.28, 0.42, 0.25), (0.20, 0.32, 0.48)),
-    ("Crimson/Black", (0.64, 0.16, 0.20), (0.13, 0.13, 0.15)),
-)
+_TEXTURE_PRESETS = default_phase5_presets()
 
 
 def _parse_source(value: str | int) -> int | str:
@@ -302,10 +303,18 @@ def _setup_pipeline(
 
 def _load_outfit(renderer: ModernGLRenderer, profile: BodyProfile, preset_idx: int, top_idx: int = 0) -> str:
     top_type = _TOP_TYPES[top_idx % len(_TOP_TYPES)]
-    label, top_color, bottom_color = _OUTFIT_PRESETS[preset_idx % len(_OUTFIT_PRESETS)]
+    label, top_tex_spec, bottom_tex_spec = _TEXTURE_PRESETS[preset_idx % len(_TEXTURE_PRESETS)]
     _, pants = load_or_generate_garment("pants", profile)
     _, top = load_or_generate_garment(top_type, profile)
-    renderer.set_garments([(pants, bottom_color), (top, top_color)], profile)
+    bottom_tex = load_or_build_texture(bottom_tex_spec)
+    top_tex = load_or_build_texture(top_tex_spec)
+    renderer.set_garments(
+        [
+            (pants, bottom_tex.dominant_color, bottom_tex),
+            (top, top_tex.dominant_color, top_tex),
+        ],
+        profile,
+    )
     return f"{top_type}:{label}"
 
 
@@ -329,7 +338,7 @@ def _format_gl_title(
     cal_txt = (
         f"Cal {int(calibrator.progress(now_s) * 100)}%"
         if calibrator.active
-        else "[T]op [G]color [M]ode [O]cc [K]mask [C]al [Q]uit"
+        else "[T]op [G]style [M]ode [O]cc [K]mask [C]al [Q]uit"
     )
     return (
         f"AR Mirror | R:{r_fps:4.1f} P:{pose_fps:4.1f} | {pose_txt} | "
@@ -396,7 +405,7 @@ def _run_gl_loop(
                     worker.request_reset()
                     displayed_state = None
                 elif action == "next_outfit":
-                    preset_idx = (preset_idx + 1) % len(_OUTFIT_PRESETS)
+                    preset_idx = (preset_idx + 1) % len(_TEXTURE_PRESETS)
                     outfit_label = _load_outfit(renderer, active_profile, preset_idx, top_idx)
                 elif action == "next_top":
                     top_idx = (top_idx + 1) % len(_TOP_TYPES)

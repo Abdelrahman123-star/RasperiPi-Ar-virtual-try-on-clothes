@@ -24,22 +24,36 @@ from tryon.garments.skeleton import (
     compute_skin_matrices,
     default_body_profile,
 )
+from tryon.garments.textures import (
+    MAX_TEXTURE_SIZE,
+    GarmentTexture,
+    TextureSpec,
+    build_garment_texture,
+    default_phase5_presets,
+    load_or_build_texture,
+)
 
 __all__ = [
     "BONE_NAMES",
     "MAX_GARMENT_VERTICES",
     "MAX_SHADER_BONES",
+    "MAX_TEXTURE_SIZE",
     "NUM_BONES",
     "GarmentMesh",
     "GarmentRig",
     "GarmentSpec",
+    "GarmentTexture",
+    "TextureSpec",
     "build_bind_joints",
+    "build_garment_texture",
     "compute_skin_matrices",
     "default_body_profile",
+    "default_phase5_presets",
     "generate_garment",
     "generate_pants",
     "generate_tshirt",
     "load_garment_spec",
     "load_glb_garment",
+    "load_or_build_texture",
     "load_or_generate_garment",
 ]
