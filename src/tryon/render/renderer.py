@@ -362,16 +362,18 @@ class ModernGLRenderer:
                 self._occ_prog["u_model"].write(to_gl_matrix(h_mat))
                 self._capsule_occ_vao.render()
 
-        # Neck cylinder hides the back collar behind the real neck while keeping the front collar visible.
+        # Neck cylinder sits INSIDE the collar opening (behind the front chest in -Z) so it hides
+        # only the back collar without carving into the front crew-neck or chest.
         if min(vis[LEFT_SHOULDER], vis[RIGHT_SHOULDER], vis[NOSE]) >= _MIN_JOINT_VIS:
             sh_c = 0.5 * (joints_cam[LEFT_SHOULDER] + joints_cam[RIGHT_SHOULDER])
             sh_w = float(np.linalg.norm(joints_cam[LEFT_SHOULDER] - joints_cam[RIGHT_SHOULDER]))
             if min(vis[LEFT_EAR], vis[RIGHT_EAR]) >= _MIN_JOINT_VIS:
                 neck_top = 0.5 * (joints_cam[LEFT_EAR] + joints_cam[RIGHT_EAR])
             else:
-                neck_top = joints_cam[NOSE] + np.array([0.0, -0.02, -0.03], dtype=np.float32)
-            neck_bot = sh_c + np.array([0.0, -0.02, 0.01], dtype=np.float32)
-            neck_mat = segment_transform_matrix(neck_bot, neck_top, max(0.22 * sh_w, 0.068))
+                neck_top = joints_cam[NOSE] + np.array([0.0, -0.02, -0.04], dtype=np.float32)
+            neck_bot = sh_c + np.array([0.0, 0.025, -0.028], dtype=np.float32)
+            neck_top = neck_top + np.array([0.0, 0.0, -0.020], dtype=np.float32)
+            neck_mat = segment_transform_matrix(neck_bot, neck_top, max(0.15 * sh_w, 0.048))
             if neck_mat is not None:
                 self._occ_prog["u_model"].write(to_gl_matrix(neck_mat))
                 self._capsule_occ_vao.render()
