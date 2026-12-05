@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,6 +46,8 @@ class _GpuGarment:
     normal_tex: moderngl.Texture | None = None
     orm_tex: moderngl.Texture | None = None
     tex_bytes: int = 0
+    y_min: float = -0.1
+    y_max: float = 0.5
 
     def release(self) -> None:
         self.vao.release()
@@ -72,6 +75,11 @@ class GarmentRenderPass:
         self._mask_tex: moderngl.Texture | None = None
         self._mask_size: tuple[int, int] = (0, 0)
         self._last_mask_id: int = -1
+        # Lightweight 3D spring-damper for natural cloth hem inertia (<0.01 ms/frame).
+        self._sway_pos = np.zeros(3, dtype=np.float32)
+        self._sway_vel = np.zeros(3, dtype=np.float32)
+        self._prev_hip: np.ndarray | None = None
+        self._prev_sway_t: float | None = None
 
     @property
     def garment_count(self) -> int:
@@ -157,6 +165,8 @@ class GarmentRenderPass:
                     normal_tex=nrm_tex,
                     orm_tex=orm_tex,
                     tex_bytes=tex_bytes,
+                    y_min=float(mesh.positions[:, 1].min()),
+                    y_max=float(mesh.positions[:, 1].max()),
                 )
             )
 
@@ -189,6 +199,29 @@ class GarmentRenderPass:
             self._mask_tex.write(arr.tobytes())
             self._last_mask_id = mid
         return True
+
+    def _update_cloth_sway(self, joints_cam: np.ndarray) -> tuple[float, float, float]:
+        """Integrate a tiny damped harmonic spring driven by torso motion for hem inertia."""
+        now = time.perf_counter()
+        hip_c = 0.5 * (joints_cam[LEFT_HIP] + joints_cam[RIGHT_HIP])
+        if self._prev_hip is None or self._prev_sway_t is None:
+            self._prev_hip = hip_c.copy()
+            self._prev_sway_t = now
+            return (0.0, 0.0, 0.0)
+        dt = float(np.clip(now - self._prev_sway_t, 0.004, 0.05))
+        disp = hip_c - self._prev_hip
+        self._prev_hip = hip_c.copy()
+        self._prev_sway_t = now
+
+        # Clamp sudden tracking jumps so the hem never slingshots.
+        disp = np.clip(disp, -0.04, 0.04)
+        # Hem lags gently opposite to body motion, then settles via damped spring.
+        self._sway_pos -= disp * 0.55
+        accel = -58.0 * self._sway_pos - 11.5 * self._sway_vel
+        self._sway_vel += accel * dt
+        self._sway_pos += self._sway_vel * dt
+        self._sway_pos = np.clip(self._sway_pos, -0.032, 0.032)
+        return (float(self._sway_pos[0]), float(self._sway_pos[1] * 0.35), float(self._sway_pos[2]))
 
     def render(
         self,
@@ -225,6 +258,7 @@ class GarmentRenderPass:
         self._prog["u_white_ceil"].value = float(white_ceil)
         self._prog["u_frame_seed"].value = float(frame_seed)
 
+        sway_vec = self._update_cloth_sway(joints_cam)
         for item in self._items:
             if not self._should_draw(item.mesh.garment_type, vis):
                 continue
@@ -232,6 +266,8 @@ class GarmentRenderPass:
             self._prog["u_bones"].write(to_gl_matrix_array(skin_mats, pad_to=MAX_SHADER_BONES))
             self._prog["u_color"].value = item.color
             self._prog["u_normal_offset"].value = float(item.mesh.normal_offset_m)
+            self._prog["u_sway_vec"].value = sway_vec if item.mesh.layer > 0 else (0.0, 0.0, 0.0)
+            self._prog["u_hem_y_bounds"].value = (item.y_min, item.y_max)
             if item.tex is not None:
                 item.tex.use(location=2)
                 self._prog["u_albedo_tex"].value = 2

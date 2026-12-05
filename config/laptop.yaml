@@ -2,6 +2,8 @@
 camera:
   width: 1280
   height: 720
+pose:
+  model: models/pose_landmarker_full.task
 render:
   width: 1280
   height: 720
