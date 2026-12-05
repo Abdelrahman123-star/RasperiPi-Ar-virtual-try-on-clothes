@@ -1,8 +1,8 @@
 # PROGRESS (agent updates this at the end of every task)
 
 ## Current status
-- Phase: 3 (Procedural garments v1 — implemented, benchmarked, screenshots saved; awaiting user live check & approval)
-- Last approved phase: 2 (Renderer core)
+- Phase: 3 (approved — ready for Phase 4)
+- Last approved phase: 3 (Procedural garments v1)
 
 ## Benchmarks (measured; append rows, never edit old ones)
 | Date | Machine | Source | Resolution | Pose model | Pose FPS | p50 ms | p95 ms | Render FPS | Temp | Notes |
@@ -22,6 +22,7 @@
 | 2026-12-04 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | synthetic (`benchmark_render.py --vsync`, `.glb` tshirt + pants) | 1280x720 | n/a | n/a | 16.53 (render) | 24.88 (render) | 60.0 | n/a | 239 frames; steady 60 Hz vsync with sculpted `tshirt.glb` + pants |
 | 2026-12-05 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | synthetic (`benchmark_render.py --no-vsync --hidden`, Plan B `.glb` + baked AO) | 1280x720 | n/a | n/a | 4.58 (render) | 5.99 (render) | 209.6 | n/a | 829 frames; welded `tshirt.glb` (10,970 verts) + baked fold/armpit AO + soft edge shading |
 | 2026-12-05 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | webcam `0` (`tryon.app --mode gl`, Plan B) | 1280x720 (infer 256) | pose_landmarker_lite.task | 23.8 | 30.7 | 61.8 | 57.7 | n/a | 4 s live smoke test after pre-RGB downscale + 45 ms prediction + image-matched scale + ear neck occluder |
+| 2026-12-05 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | webcam `0` (`evaluate_fit.py`, live user) | 1280x720 (infer 256) | pose_landmarker_lite.task | ~51.5 (max infer) | 19.4 | 23.7 | n/a | n/a | 119 frames; torso overlap 71.2%, spill 8.8%, shoulder err 28.3 px, frame jitter 0.36 px; Phase 3 approved |
 
 ## Environment facts (fill in during Phase 0)
 - Laptop Python / pip freeze summary: Windows-11-10.0.26300-SP0, Python 3.12.5 (64bit, AMD64); `numpy==2.5.5`, `opencv-python==5.1.0.95`, `mediapipe==1.3.0`, `moderngl==5.13.0`, `glfw==2.11.0`, `pyyaml==6.0.4`, `pillow==13.0.0`, `python-dotenv==1.2.4`, `supabase==2.34.1`, `requests==2.34.2`; dev: `pytest==9.2.0`, `ruff==0.17.6`.
