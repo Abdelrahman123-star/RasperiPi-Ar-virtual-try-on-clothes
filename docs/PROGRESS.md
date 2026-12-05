@@ -1,8 +1,8 @@
 # PROGRESS (agent updates this at the end of every task)
 
 ## Current status
-- Phase: 4 (Occlusion, facing logic, stability — implemented & unit/GL tested, awaiting user live check & approval)
-- Last approved phase: 3 (Procedural garments v1)
+- Phase: 4 (approved — starting Phase 5: Textures and patterns)
+- Last approved phase: 4 (Occlusion, facing logic and stability)
 
 ## Benchmarks (measured; append rows, never edit old ones)
 | Date | Machine | Source | Resolution | Pose model | Pose FPS | p50 ms | p95 ms | Render FPS | Temp | Notes |
@@ -24,6 +24,7 @@
 | 2026-12-05 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | webcam `0` (`tryon.app --mode gl`, Plan B) | 1280x720 (infer 256) | pose_landmarker_lite.task | 23.8 | 30.7 | 61.8 | 57.7 | n/a | 4 s live smoke test after pre-RGB downscale + 45 ms prediction + image-matched scale + ear neck occluder |
 | 2026-12-05 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | webcam `0` (`evaluate_fit.py`, live user) | 1280x720 (infer 256) | pose_landmarker_lite.task | ~51.5 (max infer) | 19.4 | 23.7 | n/a | n/a | 119 frames; torso overlap 71.2%, spill 8.8%, shoulder err 28.3 px, frame jitter 0.36 px; Phase 3 approved |
 | 2026-12-05 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | synthetic (`benchmark_render.py --no-vsync --hidden`, Phase 4) | 1280x720 | n/a | n/a | 5.03 (render) | 8.70 (render) | 181.7 | n/a | 717 frames; Phase 4 hand occluder spheres + neck occluder + mask-clipping shader |
+| 2026-12-05 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | webcam `0` (`evaluate_fit.py`, live user, Phase 4) | 1280x720 (infer 256) | pose_landmarker_lite.task | ~58.5 (max infer) | 17.1 | 20.3 | n/a | n/a | 329 frames; dropouts=0, facing_flips=0, torso overlap 69.6%, spill 2.3%, shoulder err 4.7 px, jitter mean 1.26 px / p95 2.93 px; added `longsleeve.glb` + `[T]` top switch, below-cuff side-view occluder, off-screen limb sanitization; 60 tests pass; Phase 4 approved |
 
 ## Environment facts (fill in during Phase 0)
 - Laptop Python / pip freeze summary: Windows-11-10.0.26300-SP0, Python 3.12.5 (64bit, AMD64); `numpy==2.5.5`, `opencv-python==5.1.0.95`, `mediapipe==1.3.0`, `moderngl==5.13.0`, `glfw==2.11.0`, `pyyaml==6.0.4`, `pillow==13.0.0`, `python-dotenv==1.2.4`, `supabase==2.34.1`, `requests==2.34.2`; dev: `pytest==9.2.0`, `ruff==0.17.6`.
