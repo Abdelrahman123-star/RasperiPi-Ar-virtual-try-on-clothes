@@ -1,7 +1,7 @@
 # PROGRESS (agent updates this at the end of every task)
 
 ## Current status
-- Phase: 3 (approved — ready for Phase 4)
+- Phase: 4 (Occlusion, facing logic, stability — implemented & unit/GL tested, awaiting user live check & approval)
 - Last approved phase: 3 (Procedural garments v1)
 
 ## Benchmarks (measured; append rows, never edit old ones)
@@ -23,6 +23,7 @@
 | 2026-12-05 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | synthetic (`benchmark_render.py --no-vsync --hidden`, Plan B `.glb` + baked AO) | 1280x720 | n/a | n/a | 4.58 (render) | 5.99 (render) | 209.6 | n/a | 829 frames; welded `tshirt.glb` (10,970 verts) + baked fold/armpit AO + soft edge shading |
 | 2026-12-05 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | webcam `0` (`tryon.app --mode gl`, Plan B) | 1280x720 (infer 256) | pose_landmarker_lite.task | 23.8 | 30.7 | 61.8 | 57.7 | n/a | 4 s live smoke test after pre-RGB downscale + 45 ms prediction + image-matched scale + ear neck occluder |
 | 2026-12-05 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | webcam `0` (`evaluate_fit.py`, live user) | 1280x720 (infer 256) | pose_landmarker_lite.task | ~51.5 (max infer) | 19.4 | 23.7 | n/a | n/a | 119 frames; torso overlap 71.2%, spill 8.8%, shoulder err 28.3 px, frame jitter 0.36 px; Phase 3 approved |
+| 2026-12-05 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | synthetic (`benchmark_render.py --no-vsync --hidden`, Phase 4) | 1280x720 | n/a | n/a | 5.03 (render) | 8.70 (render) | 181.7 | n/a | 717 frames; Phase 4 hand occluder spheres + neck occluder + mask-clipping shader |
 
 ## Environment facts (fill in during Phase 0)
 - Laptop Python / pip freeze summary: Windows-11-10.0.26300-SP0, Python 3.12.5 (64bit, AMD64); `numpy==2.5.5`, `opencv-python==5.1.0.95`, `mediapipe==1.3.0`, `moderngl==5.13.0`, `glfw==2.11.0`, `pyyaml==6.0.4`, `pillow==13.0.0`, `python-dotenv==1.2.4`, `supabase==2.34.1`, `requests==2.34.2`; dev: `pytest==9.2.0`, `ruff==0.17.6`.
@@ -31,9 +32,8 @@
 - MediaPipe installable on Pi? yes/no (+ version): Deferred to Phase 7 (see `docs/DECISIONS.md` D-003).
 
 ## Open issues
-- On a full 90° side turn, live yaw reaches ~±75° smoothly without flips (due to single-camera Z compression + hip-yaw blending). Fine-tune yaw gain/hip blending in Phase 4 once 3D garments are visible.
-- `facing_front` currently relies only on MediaPipe nose/eye visibility, which can stay high even during turns/back views. Refine in Phase 4 to combine `abs(yaw)` and nose-vs-shoulder Z depth.
-- `scripts/check_gl.py` printed `GLSL version: None` because `moderngl.Context.info` does not populate `GL_SHADING_LANGUAGE_VERSION` (context `version_code` is `460`, i.e., OpenGL 4.6). Shaders must still stay conservative (GLSL ES 3.00 / 330 core level) for Pi 5 compatibility.
+- On a full 90° side turn, live yaw reaches ~±75–80° smoothly without flips (single-camera Z compression); documented as a known monocular RGB limitation in `docs/12_RISKS_AND_FALLBACKS.md`.
+- `scripts/check_gl.py` printed `GLSL version: None` because `moderngl.Context.info` does not populate `GL_SHADING_LANGUAGE_VERSION` (context `version_code` is `460`, i.e., OpenGL 4.6). Shaders stay conservative (GLSL ES 3.00 / 330 core level) for Pi 5 compatibility.
 - Laptop default GPU for Python is `Intel(R) UHD Graphics 630` (fine for development; can switch Python to NVIDIA T1000 in Windows Graphics settings if desired).
 
 ## Report template (use for every task)

@@ -237,3 +237,50 @@ def test_predict_body_state_extrapolates_and_clamps():
     pred_far = predict_body_state(s0, s1, target_t_s=1.0, max_lead_s=0.045)
     assert pred_far is not None
     assert math.isclose(pred_far.t, s1.t + 0.045, abs_tol=1e-5)
+
+
+def test_facing_yaw_hysteresis_switches_to_back_without_flicker():
+    """Even if MediaPipe keeps face_vis high, turning past 105 deg switches cleanly to BACK."""
+    model = BodyModel(
+        min_cutoff=5.0,
+        beta=2.0,
+        max_yaw_rate_rad_s=20.0,
+        facing_back_yaw_deg=105.0,
+        facing_front_yaw_deg=80.0,
+    )
+    # Turn smoothly 0 -> 130 deg (even with face_vis=0.95) -> switches to BACK.
+    last = None
+    for i, deg in enumerate(np.linspace(0.0, 130.0, 30)):
+        last = model.update(
+            _synthetic_pose(yaw_rad=math.radians(float(deg)), face_vis=0.95), 1280, 720, i / 30.0
+        )
+    assert last is not None and last.facing_front is False
+
+    # Turn back slightly to 90 deg -> hysteresis keeps BACK (must drop below 80 deg).
+    for i, deg in enumerate(np.linspace(130.0, 90.0, 15), start=30):
+        last = model.update(
+            _synthetic_pose(yaw_rad=math.radians(float(deg)), face_vis=0.95), 1280, 720, i / 30.0
+        )
+    assert last is not None and last.facing_front is False
+
+    # Turn back to 40 deg -> cleanly returns to FRONT.
+    for i, deg in enumerate(np.linspace(90.0, 40.0, 20), start=45):
+        last = model.update(
+            _synthetic_pose(yaw_rad=math.radians(float(deg)), face_vis=0.95), 1280, 720, i / 30.0
+        )
+    assert last is not None and last.facing_front is True
+
+
+def test_loss_of_tracking_fades_in_smoothly_on_reacquire():
+    model = BodyModel(hold_timeout_s=0.2, fade_duration_s=0.2, fade_in_duration_s=0.2)
+    s0 = model.update(_synthetic_pose(), 1280, 720, 0.0)
+    assert s0 is not None and s0.tracking_confidence == 1.0
+    # Lose tracking past hold + fade-out -> returns None.
+    assert model.update(None, 1280, 720, 0.5) is None
+    # Re-acquire at t=0.6 -> starts low and ramps smoothly to 1.0 by t=0.8.
+    r0 = model.update(_synthetic_pose(), 1280, 720, 0.6)
+    r_mid = model.update(_synthetic_pose(), 1280, 720, 0.7)
+    r_full = model.update(_synthetic_pose(), 1280, 720, 0.85)
+    assert r0 is not None and r0.tracking_confidence < 0.2
+    assert r_mid is not None and 0.4 < r_mid.tracking_confidence < 0.7
+    assert r_full is not None and r_full.tracking_confidence == 1.0

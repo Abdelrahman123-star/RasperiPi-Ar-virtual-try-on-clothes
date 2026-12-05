@@ -226,3 +226,61 @@ def test_depth_only_occluder_hides_torso_behind_raised_arm():
         assert int(center_with_occ[1]) > 240 and int(center_with_occ[2]) < 15
     finally:
         renderer.close()
+
+
+def test_person_mask_clipping_and_arm_occlusion_on_tshirt():
+    """Verify soft person-mask clipping removes spill AND raised arm occludes the 3D t-shirt."""
+    from tryon.garments import build_bind_joints, default_body_profile, load_or_generate_garment
+
+    w, h = 320, 240
+    bg_bgr = np.zeros((h, w, 3), dtype=np.uint8)
+    bg_bgr[:, :, 1] = 255  # pure green background
+    profile = default_body_profile()
+    t_spec, tshirt = load_or_generate_garment("tshirt", profile)
+    joints = build_bind_joints(profile)
+    # Raise left forearm right across the center of the chest (+Z closer to camera).
+    joints[LEFT_ELBOW] = [0.22, profile.torso_length_m * 0.5, 0.26]
+    joints[LEFT_WRIST] = [-0.22, profile.torso_length_m * 0.5, 0.26]
+
+    # Person mask covers ONLY the right half of the frame (left half = background 0).
+    mask = np.zeros((h // 2, w // 2), dtype=np.uint8)
+    mask[:, (w // 4) :] = 255
+
+    vis = np.full((NUM_LANDMARKS,), 0.95, dtype=np.float32)
+    state = BodyState(
+        t=0.0,
+        joints=joints,
+        visibility=vis,
+        yaw=0.0,
+        facing_front=True,
+        root_screen_px=(w * 0.5, h * 0.65),
+        depth_m=1.6,
+        mask=mask,
+        image_joints_px=np.zeros((NUM_LANDMARKS, 2), dtype=np.float32),
+        hip_center=np.zeros(3, dtype=np.float32),
+        shoulder_center=np.array([0.0, profile.torso_length_m, 0.0], dtype=np.float32),
+        neck=np.array([0.0, profile.torso_length_m + 0.05, 0.0], dtype=np.float32),
+        spine=np.array([0.0, profile.torso_length_m * 0.5, 0.0], dtype=np.float32),
+        tracking_confidence=1.0,
+    )
+
+    renderer = ModernGLRenderer(
+        RenderConfig(width=w, height=h, vsync=False, visible=False, mask_clipping=True)
+    )
+    try:
+        renderer.set_garments([(tshirt, (0.15, 0.25, 0.90))], profile)
+        renderer.view_mode = "garments"
+        renderer.occluders_enabled = True
+        renderer.render_frame(1, bg_bgr, state, swap_buffers=False)
+        rgb = renderer.read_framebuffer_rgb()
+
+        # Left side (outside person mask) must stay pure green (blue channel near 0).
+        left_blue_max = int(rgb[:, : (w // 2) - 10, 2].max())
+        assert left_blue_max < 25, f"Garment spilled outside person mask (blue={left_blue_max})"
+
+        # Right side chest where raised forearm crosses must also show green background (occluded!).
+        chest_y = int(h * 0.48)
+        right_chest_arm = rgb[chest_y, (w // 2) + 12]
+        assert int(right_chest_arm[1]) > 220 and int(right_chest_arm[2]) < 30
+    finally:
+        renderer.close()
