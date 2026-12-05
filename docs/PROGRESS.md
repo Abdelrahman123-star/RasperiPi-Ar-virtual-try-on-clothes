@@ -1,8 +1,8 @@
 # PROGRESS (agent updates this at the end of every task)
 
 ## Current status
-- Phase: 6 (Wardrobe integration and outfits — implemented & unit/GL tested, awaiting user live check & approval)
-- Last approved phase: 5 (Textures and patterns)
+- Phase: 6 (approved — ready for Phase 7: Raspberry Pi port, optimization and kiosk)
+- Last approved phase: 6 (Wardrobe integration and outfits)
 
 ## Benchmarks (measured; append rows, never edit old ones)
 | Date | Machine | Source | Resolution | Pose model | Pose FPS | p50 ms | p95 ms | Render FPS | Temp | Notes |
@@ -37,6 +37,7 @@
 - On a full 90° side turn, live yaw reaches ~±75–80° smoothly without flips (single-camera Z compression); documented as a known monocular RGB limitation in `docs/12_RISKS_AND_FALLBACKS.md`.
 - `scripts/check_gl.py` printed `GLSL version: None` because `moderngl.Context.info` does not populate `GL_SHADING_LANGUAGE_VERSION` (context `version_code` is `460`, i.e., OpenGL 4.6). Shaders stay conservative (GLSL ES 3.00 / 330 core level) for Pi 5 compatibility.
 - Laptop default GPU for Python is `Intel(R) UHD Graphics 630` (fine for development; can switch Python to NVIDIA T1000 in Windows Graphics settings if desired).
+- Wrapping flat 2D phone-app garment cutouts (`crop_base64`) directly onto 3D meshes produces visible photo-lighting/seam artifacts; Phase 6 approved to keep current Supabase sync + offline cache + 3-layer outfit pipeline as-is and optionally upgrade to universal `.glb` import with embedded textures later.
 
 ## Report template (use for every task)
 **What changed:**
