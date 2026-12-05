@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+import cv2
 import moderngl
 import numpy as np
 
@@ -76,6 +77,8 @@ class GarmentRenderPass:
         self._mask_tex: moderngl.Texture | None = None
         self._mask_size: tuple[int, int] = (0, 0)
         self._last_mask_id: int = -1
+        self._smooth_mask: np.ndarray | None = None
+        self._mask_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
         # Lightweight 8x12 Verlet proxy-cage cloth simulator uploaded as a tiny 12x8 RGB32F texture.
         self._cloth_sim = ClothProxySim(rings=CLOTH_RINGS, segs=CLOTH_SEGS)
         self._cloth_tex = ctx.texture((CLOTH_SEGS, CLOTH_RINGS), 3, dtype="f4")
@@ -198,8 +201,17 @@ class GarmentRenderPass:
             self._last_mask_id = -1
         mid = id(mask)
         if mid != self._last_mask_id:
-            arr = np.ascontiguousarray(mask, dtype=np.uint8)
-            self._mask_tex.write(arr.tobytes())
+            # Dilate slightly (loose garment room), soften edges, and apply temporal EMA
+            # so MediaPipe's low-res 256x144 segmentation mask never blinks along shirt edges.
+            arr_u8 = np.ascontiguousarray(mask, dtype=np.uint8)
+            dilated = cv2.dilate(arr_u8, self._mask_kernel, iterations=1)
+            blurred = cv2.GaussianBlur(dilated, (5, 5), 1.4).astype(np.float32)
+            if self._smooth_mask is None or self._smooth_mask.shape != blurred.shape:
+                self._smooth_mask = blurred
+            else:
+                self._smooth_mask = 0.72 * self._smooth_mask + 0.28 * blurred
+            out_u8 = np.ascontiguousarray(np.clip(self._smooth_mask, 0.0, 255.0), dtype=np.uint8)
+            self._mask_tex.write(out_u8.tobytes())
             self._last_mask_id = mid
         return True
 
