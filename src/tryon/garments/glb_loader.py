@@ -411,6 +411,10 @@ def _fit_parts_to_profile(
 
     sx = target_half_w / src_half_w
     sy = target_h_sh / src_h_sh
+    # Keep tall stand-up collars (e.g. track jackets) below the chin (<= +9.5 cm above shoulder joint).
+    max_top_y = profile.torso_length_m + 0.095
+    if (y_max - y_min) * sy + target_y_bot > max_top_y:
+        sy = max((max_top_y - target_y_bot) / max(y_max - y_min, 1e-3), 0.25)
     sz = float(np.clip(target_d / src_d, sx * 0.78, sx * 1.18))
 
     for part in parts:
@@ -428,7 +432,7 @@ def _fit_parts_to_profile(
         # For single-mesh long-sleeve garments, fit sleeves cleanly to the bind arm axis so
         # cuffs end at the wrist (not past fingers) and sleeves stay centered on the arm bone.
         if not body_parts and spec.bind_arm_angle_deg >= 30.0:
-            _align_long_sleeves_to_arms(p, target_half_w, profile, spec.bind_arm_angle_deg)
+            _align_long_sleeves_to_arms(p, target_half_w, profile, spec.bind_arm_angle_deg, spec.ease_m)
 
     return target_half_w, profile.torso_length_m
 
@@ -438,15 +442,18 @@ def _align_long_sleeves_to_arms(
     torso_half_w: float,
     profile: BodyProfile,
     bind_arm_angle_deg: float,
+    ease_m: float = 0.020,
 ) -> None:
     """Smoothly fit outstretched long sleeves to shoulder->wrist length, axis, and natural width."""
     joints = build_bind_joints(profile, arm_angle_deg=bind_arm_angle_deg)
+    sh_x = float(abs(joints[LEFT_SHOULDER, 0]))
     target_arm_len = 0.94 * (profile.upper_arm_m + profile.forearm_m)
-    max_sleeve_r = 0.064  # ~12.8 cm diameter (realistic regular-fit shirt sleeve)
+    # Regular shirts stay ~12.8 cm diameter; outer jackets scale fuller with garment ease.
+    max_sleeve_r = 0.064 + max(ease_m - 0.020, 0.0) * 0.72
 
     for is_left in (True, False):
         side_x = positions[:, 0] if is_left else -positions[:, 0]
-        sleeve_mask = side_x > torso_half_w * 1.15
+        sleeve_mask = side_x > max(sh_x * 1.15, torso_half_w * 1.05)
         if int(np.sum(sleeve_mask)) < 30:
             continue
         sh = joints[LEFT_SHOULDER if is_left else RIGHT_SHOULDER]
@@ -474,7 +481,7 @@ def _align_long_sleeves_to_arms(
         perp_new = perp_centered * r_scale
         target_pos = sh[None, :] + s_new[:, None] * arm_dir[None, :] + perp_new
 
-        w = _smoothstep_arr(torso_half_w * 0.92, torso_half_w * 1.35, side_x)[:, None]
+        w = _smoothstep_arr(sh_x * 0.95, sh_x * 1.48, side_x)[:, None]
         positions[:] = (1.0 - w) * positions + w * target_pos
 
 
@@ -509,17 +516,18 @@ def _auto_skin_continuous(
     bids[:, 0], bids[:, 1] = BONE_PELVIS, BONE_SPINE
     bwts[:, 0], bwts[:, 1] = 1.0 - w_spine, w_spine
 
-    # Smooth sleeve transition past the armhole boundary (continuous across torso & sleeves).
+    # Smooth sleeve transition anchored to the anatomical shoulder joint (not inflated by outer ease).
+    sh_x = float(abs(joints[LEFT_SHOULDER, 0]))
     sh_y = float(joints[LEFT_SHOULDER, 1])
-    armhole_x = torso_half_w * 0.88
+    armhole_x = min(sh_x * 0.80, torso_half_w * 0.88)
     # Long sleeves drop well below sh_y - 0.28, so only gate Y near the torso boundary.
     near_body_y_mask = _smoothstep_arr(sh_y - 0.28, sh_y - 0.08, y)
 
     for is_left in (True, False):
         side_x = x if is_left else -x
-        far_out = _smoothstep_arr(torso_half_w * 1.12, torso_half_w * 1.30, side_x)
+        far_out = _smoothstep_arr(torso_half_w * 1.22, torso_half_w * 1.40, side_x)
         y_gate = np.maximum(near_body_y_mask, far_out)
-        w_arm = _smoothstep_arr(armhole_x, armhole_x + 0.11, side_x) * y_gate
+        w_arm = _smoothstep_arr(armhole_x, armhole_x + 0.12, side_x) * y_gate
         mask = w_arm > 1e-3
         if not np.any(mask):
             continue
