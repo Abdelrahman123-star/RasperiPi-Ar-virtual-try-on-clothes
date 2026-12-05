@@ -12,10 +12,11 @@ pose:
   min_tracking_confidence: 0.5
   segmentation: true
 smoothing:
-  min_cutoff: 1.2          # One Euro filter: lower = smoother, more lag
-  beta: 0.25               # higher = less lag on fast motion
+  min_cutoff: 0.85         # One Euro filter: lower = steadier at rest
+  beta: 0.08               # higher = less lag on fast motion
   d_cutoff: 1.0
-  max_prediction_s: 0.045  # gentle linear extrapolation cap to hide pose latency (seconds)
+  max_prediction_s: 0.0    # disabled: linear extrapolation causes 30Hz sawtooth jitter
+  render_smooth_tau_s: 0.022  # 60 Hz render-side exponential glide time constant (seconds)
 body:
   default_shoulder_width_m: 0.40
   min_depth_m: 0.5

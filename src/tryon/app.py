@@ -26,6 +26,7 @@ from tryon.body import (
     BodyModel,
     BodyProfile,
     BodyState,
+    blend_body_states,
     create_body_model,
     create_calibrator,
     predict_body_state,
@@ -348,12 +349,17 @@ def _run_gl_loop(
     outfit_label = _load_outfit(renderer, active_profile, preset_idx)
     render_times: collections.deque[float] = collections.deque(maxlen=60)
     last_item: tuple[int, np.ndarray] | None = None
+    displayed_state: BodyState | None = None
     t0 = time.perf_counter()
+    prev_loop_t = t0
     last_title_t = t0
     target_period = 1.0 / max(int(cfg["render"]["target_fps"]), 1)
+    smooth_tau = float(cfg["smoothing"].get("render_smooth_tau_s", 0.022))
     try:
         while not renderer.should_close():
             loop_start = time.perf_counter()
+            dt_loop = max(loop_start - prev_loop_t, 1e-4)
+            prev_loop_t = loop_start
             now_s = loop_start - t0
             if duration_s > 0.0 and now_s >= duration_s:
                 break
@@ -361,8 +367,11 @@ def _run_gl_loop(
             if item is not None:
                 last_item = item
                 worker.submit(item[0], item[1], now_s)
-            state, pose_fps, p50_ms, p95_ms = worker.latest(now_s)
-            new_prof = _handle_calibration(calibrator, state, profile_path, worker)
+            raw_state, pose_fps, p50_ms, p95_ms = worker.latest(now_s)
+            glide_alpha = 1.0 - math.exp(-dt_loop / smooth_tau) if smooth_tau > 1e-4 else 1.0
+            state = blend_body_states(displayed_state, raw_state, glide_alpha)
+            displayed_state = state
+            new_prof = _handle_calibration(calibrator, raw_state, profile_path, worker)
             if new_prof is not None:
                 active_profile = new_prof
                 outfit_label = _load_outfit(renderer, active_profile, preset_idx)
@@ -382,6 +391,7 @@ def _run_gl_loop(
                     calibrator.start(now_s)
                 elif action == "reset":
                     worker.request_reset()
+                    displayed_state = None
                 elif action == "next_outfit":
                     preset_idx = (preset_idx + 1) % len(_OUTFIT_PRESETS)
                     outfit_label = _load_outfit(renderer, active_profile, preset_idx)

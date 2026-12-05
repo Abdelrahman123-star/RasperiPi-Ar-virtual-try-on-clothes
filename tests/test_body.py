@@ -24,6 +24,7 @@ from tryon.body import (
     BodyCalibrator,
     BodyModel,
     BodyProfile,
+    blend_body_states,
     compute_focal_px,
     compute_raw_yaw,
     estimate_depth_m,
@@ -284,3 +285,15 @@ def test_loss_of_tracking_fades_in_smoothly_on_reacquire():
     assert r0 is not None and r0.tracking_confidence < 0.2
     assert r_mid is not None and 0.4 < r_mid.tracking_confidence < 0.7
     assert r_full is not None and r_full.tracking_confidence == 1.0
+
+
+def test_blend_body_states_glides_smoothly():
+    model = BodyModel(min_cutoff=5.0, beta=1.0)
+    s0 = model.update(_synthetic_pose(yaw_rad=0.0, timestamp_ms=0), 1280, 720, 0.0)
+    s1 = model.update(_synthetic_pose(yaw_rad=math.radians(20.0), timestamp_ms=33), 1280, 720, 0.033)
+    assert s0 is not None and s1 is not None
+    mid = blend_body_states(s0, s1, alpha=0.5)
+    assert mid is not None
+    assert s0.yaw < mid.yaw < s1.yaw
+    assert blend_body_states(None, s1, alpha=0.5) is s1
+    assert blend_body_states(s0, None, alpha=0.5) is None

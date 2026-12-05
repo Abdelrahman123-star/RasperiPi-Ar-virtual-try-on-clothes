@@ -362,6 +362,37 @@ def predict_body_state(
     )
 
 
+def blend_body_states(
+    displayed: BodyState | None, target: BodyState | None, alpha: float
+) -> BodyState | None:
+    """Smoothly glide `displayed` toward `target` at 60 Hz (eliminates 30 Hz stair-stepping/jitter)."""
+    if target is None:
+        return None
+    if displayed is None or alpha >= 0.999:
+        return target
+    a = float(np.clip(alpha, 0.01, 1.0))
+    joints = ((1.0 - a) * displayed.joints + a * target.joints).astype(np.float32)
+    img_px = ((1.0 - a) * displayed.image_joints_px + a * target.image_joints_px).astype(np.float32)
+    hip_c, sh_c, neck, spine = _derived_joints(joints)
+    root_px = 0.5 * (img_px[LEFT_HIP] + img_px[RIGHT_HIP])
+    return BodyState(
+        t=target.t,
+        joints=joints,
+        visibility=target.visibility,
+        yaw=(1.0 - a) * displayed.yaw + a * target.yaw,
+        facing_front=target.facing_front,
+        root_screen_px=(float(root_px[0]), float(root_px[1])),
+        depth_m=(1.0 - a) * displayed.depth_m + a * target.depth_m,
+        mask=target.mask,
+        image_joints_px=img_px,
+        hip_center=hip_c,
+        shoulder_center=sh_c,
+        neck=neck,
+        spine=spine,
+        tracking_confidence=(1.0 - a) * displayed.tracking_confidence + a * target.tracking_confidence,
+    )
+
+
 def _segment_len(joints_m: np.ndarray, a: int, b: int) -> float:
     return float(np.linalg.norm(joints_m[a] - joints_m[b]))
 
