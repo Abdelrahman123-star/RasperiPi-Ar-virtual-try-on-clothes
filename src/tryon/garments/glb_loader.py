@@ -338,7 +338,7 @@ def _fit_parts_to_profile(
         p[:, 1] = (p[:, 1] - y_min) * sy + target_y_bot
         p[:, 2] = (p[:, 2] - z_center) * sz
         # Add gentle regular-fit fullness below the chest so the belly/waist is fully covered.
-        belly_t = _smoothstep_arr(profile.torso_length_m - 0.08, target_y_bot, p[:, 1])
+        belly_t = 1.0 - _smoothstep_arr(target_y_bot, profile.torso_length_m - 0.06, p[:, 1])
         belly_scale = 1.0 + 0.16 * belly_t
         p[:, 0] *= belly_scale
         p[:, 2] *= 1.0 + 0.14 * belly_t
