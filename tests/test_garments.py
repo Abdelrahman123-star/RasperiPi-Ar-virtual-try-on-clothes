@@ -28,7 +28,7 @@ def _rot_y(deg: float) -> np.ndarray:
     return np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]], dtype=np.float32)
 
 
-@pytest.mark.parametrize("garment_type", ["tshirt", "pants"])
+@pytest.mark.parametrize("garment_type", ["tshirt", "longsleeve", "pants"])
 def test_garment_integrity_budget_and_weights(garment_type: str):
     profile = default_body_profile()
     spec = load_garment_spec(garment_type)
@@ -101,6 +101,55 @@ def test_glb_tshirt_loads_within_budget_and_skins():
     assert mesh.ao.shape == (mesh.vertex_count,)
     assert float(mesh.ao.min()) >= 0.50 and float(mesh.ao.max()) <= 1.0
     assert float(np.std(mesh.ao)) > 0.01  # real fold contrast baked in
+
+
+def test_glb_longsleeve_loads_within_budget_and_renders():
+    profile = default_body_profile()
+    spec = load_garment_spec("longsleeve")
+    assert spec.mesh_file is not None
+    assert math.isclose(spec.bind_arm_angle_deg, 52.0, abs_tol=1e-3)
+    mesh = generate_garment(spec, profile)
+    assert 3000 < mesh.vertex_count <= MAX_GARMENT_VERTICES
+    assert math.isclose(mesh.bind_arm_angle_deg, 52.0, abs_tol=1e-3)
+    assert np.all(np.isfinite(mesh.positions))
+    assert np.all(np.isfinite(mesh.normals))
+    assert np.allclose(mesh.bone_weights.sum(axis=1), 1.0, atol=1e-5)
+    assert mesh.ao is not None
+    assert float(mesh.ao.min()) >= 0.50 and float(mesh.ao.max()) <= 1.0
+    # Forearm bones (4 = left forearm, 6 = right forearm) must receive sleeve weights.
+    has_l_forearm = np.any((mesh.bone_ids == 4) & (mesh.bone_weights > 0.1))
+    has_r_forearm = np.any((mesh.bone_ids == 6) & (mesh.bone_weights > 0.1))
+    assert has_l_forearm and has_r_forearm
+
+    w, h = 480, 360
+    bg = np.full((h, w, 3), 235, dtype=np.uint8)
+    bind_joints = build_bind_joints(profile)
+    renderer = ModernGLRenderer(RenderConfig(width=w, height=h, vsync=False, visible=False))
+    try:
+        renderer.set_garments([(mesh, spec.default_color)], profile)
+        renderer.view_mode = "garments"
+        state = BodyState(
+            t=1.0,
+            joints=bind_joints,
+            visibility=np.full((NUM_LANDMARKS,), 0.95, dtype=np.float32),
+            yaw=0.0,
+            facing_front=True,
+            root_screen_px=(w * 0.5, h * 0.54),
+            depth_m=2.1,
+            mask=None,
+            image_joints_px=np.zeros((NUM_LANDMARKS, 2), dtype=np.float32),
+            hip_center=np.zeros(3, dtype=np.float32),
+            shoulder_center=np.array([0.0, profile.torso_length_m, 0.0], dtype=np.float32),
+            neck=np.array([0.0, profile.torso_length_m + 0.05, 0.0], dtype=np.float32),
+            spine=np.array([0.0, profile.torso_length_m * 0.5, 0.0], dtype=np.float32),
+            tracking_confidence=1.0,
+        )
+        renderer.render_frame(1, bg, state, swap_buffers=False)
+        rgb = renderer.read_framebuffer_rgb()
+        non_bg = np.any(np.abs(rgb.astype(np.int16) - 235) > 25, axis=2)
+        assert int(np.sum(non_bg)) > 1500
+    finally:
+        renderer.close()
 
 
 def test_low_vis_elbows_fall_back_to_natural_hang():

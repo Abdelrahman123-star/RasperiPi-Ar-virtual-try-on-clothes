@@ -39,7 +39,8 @@ from tryon.render import ModernGLRenderer, create_renderer
 
 log = logging.getLogger(__name__)
 
-# Demo plain-color outfits for Phase 3 ([G] cycles through them).
+# Demo top types ([T] switches) and plain-color presets ([G] cycles colors).
+_TOP_TYPES: tuple[str, ...] = ("tshirt", "longsleeve")
 _OUTFIT_PRESETS: tuple[tuple[str, tuple[float, float, float], tuple[float, float, float]], ...] = (
     ("Navy/Charcoal", (0.16, 0.36, 0.62), (0.18, 0.20, 0.24)),
     ("Olive/Denim", (0.28, 0.42, 0.25), (0.20, 0.32, 0.48)),
@@ -299,12 +300,13 @@ def _setup_pipeline(
     return frame_source, tracker, worker, calibrator, profile_path
 
 
-def _load_outfit(renderer: ModernGLRenderer, profile: BodyProfile, preset_idx: int) -> str:
+def _load_outfit(renderer: ModernGLRenderer, profile: BodyProfile, preset_idx: int, top_idx: int = 0) -> str:
+    top_type = _TOP_TYPES[top_idx % len(_TOP_TYPES)]
     label, top_color, bottom_color = _OUTFIT_PRESETS[preset_idx % len(_OUTFIT_PRESETS)]
     _, pants = load_or_generate_garment("pants", profile)
-    _, tshirt = load_or_generate_garment("tshirt", profile)
-    renderer.set_garments([(pants, bottom_color), (tshirt, top_color)], profile)
-    return label
+    _, top = load_or_generate_garment(top_type, profile)
+    renderer.set_garments([(pants, bottom_color), (top, top_color)], profile)
+    return f"{top_type}:{label}"
 
 
 def _format_gl_title(
@@ -327,7 +329,7 @@ def _format_gl_title(
     cal_txt = (
         f"Cal {int(calibrator.progress(now_s) * 100)}%"
         if calibrator.active
-        else "[G]outfit [M]ode [O]cc [K]mask [C]al [Q]uit"
+        else "[T]op [G]color [M]ode [O]cc [K]mask [C]al [Q]uit"
     )
     return (
         f"AR Mirror | R:{r_fps:4.1f} P:{pose_fps:4.1f} | {pose_txt} | "
@@ -346,7 +348,8 @@ def _run_gl_loop(
     renderer = create_renderer(cfg)
     active_profile = BodyProfile.load(profile_path) or default_body_profile()
     preset_idx = 0
-    outfit_label = _load_outfit(renderer, active_profile, preset_idx)
+    top_idx = 0
+    outfit_label = _load_outfit(renderer, active_profile, preset_idx, top_idx)
     render_times: collections.deque[float] = collections.deque(maxlen=60)
     last_item: tuple[int, np.ndarray] | None = None
     displayed_state: BodyState | None = None
@@ -374,7 +377,7 @@ def _run_gl_loop(
             new_prof = _handle_calibration(calibrator, raw_state, profile_path, worker)
             if new_prof is not None:
                 active_profile = new_prof
-                outfit_label = _load_outfit(renderer, active_profile, preset_idx)
+                outfit_label = _load_outfit(renderer, active_profile, preset_idx, top_idx)
             if last_item is not None:
                 renderer.render_frame(last_item[0], last_item[1], state)
                 render_times.append(loop_start)
@@ -394,7 +397,10 @@ def _run_gl_loop(
                     displayed_state = None
                 elif action == "next_outfit":
                     preset_idx = (preset_idx + 1) % len(_OUTFIT_PRESETS)
-                    outfit_label = _load_outfit(renderer, active_profile, preset_idx)
+                    outfit_label = _load_outfit(renderer, active_profile, preset_idx, top_idx)
+                elif action == "next_top":
+                    top_idx = (top_idx + 1) % len(_TOP_TYPES)
+                    outfit_label = _load_outfit(renderer, active_profile, preset_idx, top_idx)
             if not renderer.config.vsync:
                 sleep_s = target_period - (time.perf_counter() - loop_start)
                 if sleep_s > 0.001:

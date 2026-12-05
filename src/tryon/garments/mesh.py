@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 MAX_GARMENT_VERTICES = 20_000
 GARMENT_CONFIG_DIR = PROJECT_ROOT / "config" / "garments"
 DEFAULT_CACHE_DIR = PROJECT_ROOT / "data" / "cache" / "garments"
-CACHE_SCHEMA_VERSION = 8
+CACHE_SCHEMA_VERSION = 9
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,7 @@ class GarmentSpec:
     garment_type: str
     mesh_file: str | None = None
     target_vertices: int = 12_000
+    bind_arm_angle_deg: float = 17.5
     layer: int = 1
     ease_m: float = 0.03
     normal_offset_m: float = 0.0
@@ -67,6 +68,7 @@ class GarmentMesh:
     bone_weights: np.ndarray  # (V, 2) float32 summing to 1.0 per vertex
     indices: np.ndarray  # (T*3,) uint32 triangle indices
     ao: np.ndarray | None = None  # (V,) float32 baked ambient occlusion in [0.4..1.0]
+    bind_arm_angle_deg: float = 17.5  # native bind-pose arm angle (deg out from vertical)
 
     @property
     def vertex_count(self) -> int:
@@ -144,6 +146,7 @@ def save_garment_cache(mesh: GarmentMesh, path: Path) -> None:
             if mesh.ao is not None
             else np.ones((mesh.vertex_count,), dtype=np.float32)
         ),
+        bind_arm_angle_deg=np.array(mesh.bind_arm_angle_deg, dtype=np.float32),
     )
 
 
@@ -154,6 +157,7 @@ def load_garment_cache(path: Path) -> GarmentMesh | None:
     try:
         with np.load(path, allow_pickle=False) as data:
             ao = data["ao"].astype(np.float32) if "ao" in data else None
+            arm_deg = float(data["bind_arm_angle_deg"].item()) if "bind_arm_angle_deg" in data else 17.5
             return GarmentMesh(
                 name=str(data["name"].item()),
                 garment_type=str(data["garment_type"].item()),
@@ -166,6 +170,7 @@ def load_garment_cache(path: Path) -> GarmentMesh | None:
                 bone_weights=data["bone_weights"].astype(np.float32),
                 indices=data["indices"].astype(np.uint32),
                 ao=ao,
+                bind_arm_angle_deg=arm_deg,
             )
     except (OSError, KeyError, ValueError) as exc:
         log.warning("Ignoring invalid garment cache %s: %s", path, exc)

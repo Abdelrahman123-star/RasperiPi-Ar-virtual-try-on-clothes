@@ -300,21 +300,29 @@ def _fit_parts_to_profile(
 
     Returns (torso_half_width_m, shoulder_y_m) for continuous armhole skinning.
     """
-    body_parts = [p for p in parts if p.role in ("body_front", "body_back", "generic")]
-    ref_pos = np.concatenate([p.positions for p in (body_parts or parts)], axis=0)
+    body_parts = [p for p in parts if p.role in ("body_front", "body_back")]
     all_pos = np.concatenate([p.positions for p in parts], axis=0)
+    y_min = float(all_pos[:, 1].min())
+    y_max = float(all_pos[:, 1].max())
+    if body_parts:
+        ref_pos = np.concatenate([p.positions for p in body_parts], axis=0)
+        src_half_w = max(0.5 * float(ref_pos[:, 0].max() - ref_pos[:, 0].min()), 1e-3)
+    else:
+        # Single-mesh garment (e.g. A/T-pose long-sleeve shirt): measure torso width from bottom 20%
+        # where outstretched sleeves do not extend.
+        ref_pos = all_pos
+        lower_band = all_pos[all_pos[:, 1] <= y_min + 0.22 * (y_max - y_min)]
+        src_half_w = max(0.5 * float(lower_band[:, 0].max() - lower_band[:, 0].min()), 1e-3)
 
     x_center = 0.5 * float(ref_pos[:, 0].min() + ref_pos[:, 0].max())
     z_center = 0.5 * float(ref_pos[:, 2].min() + ref_pos[:, 2].max())
-    y_min = float(all_pos[:, 1].min())
-    y_max = float(all_pos[:, 1].max())
-
-    src_half_w = max(0.5 * float(ref_pos[:, 0].max() - ref_pos[:, 0].min()), 1e-3)
     src_d = max(float(ref_pos[:, 2].max() - ref_pos[:, 2].min()), 1e-3)
 
-    # Measure actual shoulder seam height (outer upper body) rather than the higher back collar tip.
-    outer_mask = (np.abs(ref_pos[:, 0] - x_center) > 0.72 * src_half_w) & (
-        ref_pos[:, 1] > y_min + 0.70 * (y_max - y_min)
+    # Measure actual shoulder seam height (outer upper body within torso width, not collar tip).
+    outer_mask = (
+        (np.abs(ref_pos[:, 0] - x_center) > 0.65 * src_half_w)
+        & (np.abs(ref_pos[:, 0] - x_center) <= 1.15 * src_half_w)
+        & (ref_pos[:, 1] > y_min + 0.68 * (y_max - y_min))
     )
     outer_upper = ref_pos[outer_mask]
     y_sh_src = float(np.percentile(outer_upper[:, 1], 95)) if len(outer_upper) > 20 else y_max
@@ -337,11 +345,12 @@ def _fit_parts_to_profile(
         p[:, 0] = (p[:, 0] - x_center) * sx
         p[:, 1] = (p[:, 1] - y_min) * sy + target_y_bot
         p[:, 2] = (p[:, 2] - z_center) * sz
-        # Add gentle regular-fit fullness below the chest so the belly/waist is fully covered.
+        # Add gentle regular-fit fullness below the chest (torso only, not outstretched sleeves).
+        torso_mask = np.abs(p[:, 0]) <= target_half_w * 1.15
         belly_t = 1.0 - _smoothstep_arr(target_y_bot, profile.torso_length_m - 0.06, p[:, 1])
-        belly_scale = 1.0 + 0.16 * belly_t
+        belly_scale = np.where(torso_mask, 1.0 + 0.16 * belly_t, 1.0)
         p[:, 0] *= belly_scale
-        p[:, 2] *= 1.0 + 0.14 * belly_t
+        p[:, 2] *= np.where(torso_mask, 1.0 + 0.14 * belly_t, 1.0)
 
     return target_half_w, profile.torso_length_m
 
@@ -355,6 +364,7 @@ def _auto_skin_continuous(
     positions: np.ndarray,
     torso_half_w: float,
     profile: BodyProfile,
+    bind_arm_angle_deg: float = 17.5,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Assign 100% spatially continuous 2-bone LBS weights across the entire welded garment.
 
@@ -363,7 +373,7 @@ def _auto_skin_continuous(
     n = len(positions)
     bids = np.zeros((n, 2), dtype=np.uint8)
     bwts = np.zeros((n, 2), dtype=np.float32)
-    joints = build_bind_joints(profile)
+    joints = build_bind_joints(profile, arm_angle_deg=bind_arm_angle_deg)
     x = positions[:, 0]
     y = positions[:, 1]
 
@@ -379,11 +389,14 @@ def _auto_skin_continuous(
     # Smooth sleeve transition past the armhole boundary (continuous across torso & sleeves).
     sh_y = float(joints[LEFT_SHOULDER, 1])
     armhole_x = torso_half_w * 0.88
-    sleeve_y_mask = _smoothstep_arr(sh_y - 0.28, sh_y - 0.08, y)
+    # Long sleeves drop well below sh_y - 0.28, so only gate Y near the torso boundary.
+    near_body_y_mask = _smoothstep_arr(sh_y - 0.28, sh_y - 0.08, y)
 
     for is_left in (True, False):
         side_x = x if is_left else -x
-        w_arm = _smoothstep_arr(armhole_x, armhole_x + 0.11, side_x) * sleeve_y_mask
+        far_out = _smoothstep_arr(torso_half_w * 1.12, torso_half_w * 1.30, side_x)
+        y_gate = np.maximum(near_body_y_mask, far_out)
+        w_arm = _smoothstep_arr(armhole_x, armhole_x + 0.11, side_x) * y_gate
         mask = w_arm > 1e-3
         if not np.any(mask):
             continue
@@ -489,7 +502,7 @@ def load_glb_garment(glb_path: Path, spec: GarmentSpec, profile: BodyProfile) ->
     torso_half_w, sh_y = _fit_parts_to_profile(raw_parts, spec, profile)
     merged = _weld_parts(raw_parts)
     decimated = _decimate_to_budget([merged], target_vertices=spec.target_vertices)[0]
-    bids, bwts = _auto_skin_continuous(decimated.positions, torso_half_w, profile)
+    bids, bwts = _auto_skin_continuous(decimated.positions, torso_half_w, profile, spec.bind_arm_angle_deg)
     ao = _bake_cloth_ao(decimated.positions, decimated.normals, decimated.indices, torso_half_w, sh_y)
 
     mesh = GarmentMesh(
@@ -504,6 +517,7 @@ def load_glb_garment(glb_path: Path, spec: GarmentSpec, profile: BodyProfile) ->
         bone_weights=bwts,
         indices=decimated.indices,
         ao=ao,
+        bind_arm_angle_deg=spec.bind_arm_angle_deg,
     )
     if mesh.vertex_count > MAX_GARMENT_VERTICES:
         raise ValueError(f"GLB garment exceeded vertex budget: {mesh.vertex_count} > {MAX_GARMENT_VERTICES}")

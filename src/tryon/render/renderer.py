@@ -250,6 +250,8 @@ class ModernGLRenderer:
             log.info("Render view mode: %s", self.view_mode)
         elif key == glfw.KEY_G:
             self._actions.append("next_outfit")
+        elif key == glfw.KEY_T:
+            self._actions.append("next_top")
 
     def _upload_video_if_new(self, frame_id: int, frame_bgr: np.ndarray) -> None:
         h, w = frame_bgr.shape[:2]
@@ -336,15 +338,17 @@ class ModernGLRenderer:
         )
         forearm_r = self.config.radii.forearm * 0.90
         hand_r = self.config.radii.forearm * 1.05
+        skip_forearm = self._garment_pass.has_long_sleeves
         for el_i, wr_i, hand_ids in arm_chains:
             if vis[el_i] < _MIN_JOINT_VIS or vis[wr_i] < _MIN_JOINT_VIS:
                 continue
             p_el = self._joint_pos_for_occluder(el_i, joints_cam, img_px, frame_w, frame_h)
             p_wr = self._joint_pos_for_occluder(wr_i, joints_cam, img_px, frame_w, frame_h)
-            mat = segment_transform_matrix(p_el, p_wr, forearm_r)
-            if mat is not None:
-                self._occ_prog["u_model"].write(to_gl_matrix(mat))
-                self._capsule_occ_vao.render()
+            if not skip_forearm:
+                mat = segment_transform_matrix(p_el, p_wr, forearm_r)
+                if mat is not None:
+                    self._occ_prog["u_model"].write(to_gl_matrix(mat))
+                    self._capsule_occ_vao.render()
 
             # Use real hand landmarks (pinky, index, thumb) when visible; else short wrist extension.
             valid_h = [h_i for h_i in hand_ids if vis[h_i] >= _MIN_JOINT_VIS]

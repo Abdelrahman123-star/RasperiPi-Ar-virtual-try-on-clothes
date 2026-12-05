@@ -1,0 +1,11 @@
+name: longsleeve
+garment_type: longsleeve
+mesh_file: assets/garments/longsleeve.glb
+target_vertices: 12000
+bind_arm_angle_deg: 52.0     # native A-pose sleeve angle of longsleeve.glb
+layer: 1                     # 0=bottom, 1=top, 2=dress, 3=outer
+ease_m: 0.020                # relaxed work-shirt ease (meters)
+normal_offset_m: 0.004
+sleeve_length: 1.0           # full sleeves
+hem_drop_m: 0.10
+default_color: [0.22, 0.28, 0.24]

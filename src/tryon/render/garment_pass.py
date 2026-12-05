@@ -22,6 +22,7 @@ _MIN_VIS = 0.30
 class _GpuGarment:
     mesh: GarmentMesh
     color: tuple[float, float, float]
+    rig: GarmentRig
     vbo: moderngl.Buffer
     ibo: moderngl.Buffer
     vao: moderngl.VertexArray
@@ -51,12 +52,16 @@ class GarmentRenderPass:
     def garment_count(self) -> int:
         return len(self._items)
 
+    @property
+    def has_long_sleeves(self) -> bool:
+        return any(item.mesh.garment_type in ("longsleeve", "hoodie", "jacket") for item in self._items)
+
     def set_outfit(
         self,
         garments: list[tuple[GarmentMesh, tuple[float, float, float]]],
         profile: BodyProfile,
     ) -> None:
-        """Upload one VAO per garment (sorted by layer) and update the skinning bind rig."""
+        """Upload one VAO per garment (sorted by layer) and build each garment's bind rig."""
         self.clear()
         self._rig = GarmentRig(profile)
         for mesh, color in sorted(garments, key=lambda item: item[0].layer):
@@ -78,7 +83,8 @@ class GarmentRenderPass:
                 ],
                 index_buffer=ibo,
             )
-            self._items.append(_GpuGarment(mesh=mesh, color=color, vbo=vbo, ibo=ibo, vao=vao))
+            rig = GarmentRig(profile, bind_arm_angle_deg=mesh.bind_arm_angle_deg)
+            self._items.append(_GpuGarment(mesh=mesh, color=color, rig=rig, vbo=vbo, ibo=ibo, vao=vao))
 
     def clear(self) -> None:
         for item in self._items:
@@ -122,9 +128,6 @@ class GarmentRenderPass:
         """Compute LBS bone matrices and draw all active garments in layer order."""
         if not self._items:
             return
-        skin_mats = self._rig.compute_skin_matrices(joints_cam, visibility=vis)
-        bones_bytes = to_gl_matrix_array(skin_mats, pad_to=MAX_SHADER_BONES)
-
         has_mask = use_mask_clipping and self._upload_mask(person_mask)
         if has_mask and self._mask_tex is not None:
             self._mask_tex.use(location=1)
@@ -134,7 +137,6 @@ class GarmentRenderPass:
             self._prog["u_use_mask"].value = 0.0
 
         self._prog["u_proj"].write(proj_bytes)
-        self._prog["u_bones"].write(bones_bytes)
         self._prog["u_brightness"].value = float(brightness)
         self._prog["u_ambient_tint"].value = ambient_tint
         self._prog["u_light_dir"].value = _LIGHT_DIR
@@ -143,6 +145,8 @@ class GarmentRenderPass:
         for item in self._items:
             if not self._should_draw(item.mesh.garment_type, vis):
                 continue
+            skin_mats = item.rig.compute_skin_matrices(joints_cam, visibility=vis)
+            self._prog["u_bones"].write(to_gl_matrix_array(skin_mats, pad_to=MAX_SHADER_BONES))
             self._prog["u_color"].value = item.color
             self._prog["u_normal_offset"].value = float(item.mesh.normal_offset_m)
             item.vao.render()

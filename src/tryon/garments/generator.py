@@ -457,7 +457,7 @@ def generate_garment(spec: GarmentSpec, profile: BodyProfile) -> GarmentMesh:
         log.warning(
             "Configured mesh_file %s not found; falling back to procedural %s", path, spec.garment_type
         )
-    if spec.garment_type == "tshirt":
+    if spec.garment_type in ("tshirt", "longsleeve"):
         return generate_tshirt(spec, profile)
     if spec.garment_type == "pants":
         return generate_pants(spec, profile)

@@ -74,7 +74,7 @@ def default_body_profile() -> BodyProfile:
     )
 
 
-def build_bind_joints(profile: BodyProfile) -> np.ndarray:
+def build_bind_joints(profile: BodyProfile, arm_angle_deg: float = 17.5) -> np.ndarray:
     """Build canonical A-pose joint positions (33, 3) in meters with hip_center at origin."""
     j = np.zeros((NUM_LANDMARKS, 3), dtype=np.float32)
     half_sh = max(profile.shoulder_width_m * 0.5, 0.12)
@@ -91,8 +91,8 @@ def build_bind_joints(profile: BodyProfile) -> np.ndarray:
     j[RIGHT_SHOULDER] = [-half_sh, torso, 0.0]
     j[NOSE] = [0.0, torso + 0.18, 0.05]
 
-    # Relaxed A-pose (17.5 deg out from vertical) matches tshirt.glb's measured sleeve PCA angle.
-    sin_a, cos_a = math.sin(math.radians(17.5)), math.cos(math.radians(17.5))
+    # Relaxed A-pose angle matches the garment's native sleeve hang angle.
+    sin_a, cos_a = math.sin(math.radians(arm_angle_deg)), math.cos(math.radians(arm_angle_deg))
     dir_l = np.array([sin_a, -cos_a, 0.0], dtype=np.float32)
     dir_r = np.array([-sin_a, -cos_a, 0.0], dtype=np.float32)
     j[LEFT_ELBOW] = j[LEFT_SHOULDER] + u_arm * dir_l
@@ -227,9 +227,10 @@ def compute_bone_frames(
 class GarmentRig:
     """Precomputes inverse bind-pose bone transforms for fast per-frame LBS skinning (<0.1 ms)."""
 
-    def __init__(self, profile: BodyProfile) -> None:
+    def __init__(self, profile: BodyProfile, bind_arm_angle_deg: float = 17.5) -> None:
         self.profile = profile
-        self.bind_joints = build_bind_joints(profile)
+        self.bind_arm_angle_deg = bind_arm_angle_deg
+        self.bind_joints = build_bind_joints(profile, arm_angle_deg=bind_arm_angle_deg)
         self.bind_frames, self.bind_lengths = compute_bone_frames(self.bind_joints)
         self.inv_bind_frames = np.linalg.inv(self.bind_frames).astype(np.float32)
         self.bind_shoulder_width = float(
