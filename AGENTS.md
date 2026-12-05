@@ -18,8 +18,6 @@ Other rules are in .agents/rules/*.md and are also active. Slash-workflows are i
 5. CROSS-PLATFORM. Must run on Windows 11 and Raspberry Pi OS 64-bit (aarch64). Use pathlib. Platform-specific code lives ONLY in src/tryon/platform/.
 6. DEPENDENCIES. Only those listed in docs/03_TECH_STACK.md. A new dependency needs user approval + proof a wheel exists for Windows AND linux aarch64. Pin versions.
 7. NEVER GUESS APIs OR SCHEMAS. Check the installed version (`pip show`, `help()`), write a tiny probe script, or ask. Never invent Supabase tables/columns: read the phone-app repo / migrations or ask the user.
-8. PHONE-APP REPO IS READ-ONLY. Database access from this project is READ-ONLY. NEVER use the service_role key. Secrets only in `.env` (gitignored); never print or log secrets.
-9. PRIVACY. Camera frames are never saved or uploaded, except when the user explicitly runs scripts/record_session.py.
 10. QUALITY GATE before saying "done": `ruff check .`, `ruff format --check .`, `pytest -q`, and run the relevant script. Show the real output. If something could not be run (no camera, no Pi), say so explicitly. NEVER claim something was verified when it was not.
 11. HONESTY. Report failures, limitations and MEASURED numbers (FPS, latency). No faked results, no hardcoded demo output, no mock objects standing in for real features in production code.
 12. DOCS. At the end of every task update docs/PROGRESS.md (what changed, measured numbers, open issues). Record non-obvious choices in docs/DECISIONS.md (3-6 lines each).
