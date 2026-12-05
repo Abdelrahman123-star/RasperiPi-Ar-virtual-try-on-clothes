@@ -616,64 +616,24 @@ def _bake_cloth_ao(
     return np.clip(fold_ao * armpit_ao, 0.52, 1.0).astype(np.float32)
 
 
-def _find_base_color_image_and_factor(
-    gltf: dict[str, Any],
-) -> tuple[dict[str, Any] | None, tuple[float, float, float] | None]:
-    """Locate the first PBR `baseColorTexture` image dict (and optional `baseColorFactor`)."""
+def _resolve_texture_image_def(gltf: dict[str, Any], tex_ref: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(tex_ref, dict):
+        return None
     textures = gltf.get("textures", [])
     images = gltf.get("images", [])
-    for mat in gltf.get("materials", []):
-        pbr = mat.get("pbrMetallicRoughness", {})
-        bc_tex = pbr.get("baseColorTexture")
-        if bc_tex is None:
-            continue
-        tex_idx = int(bc_tex.get("index", -1))
-        if 0 <= tex_idx < len(textures):
-            src_idx = textures[tex_idx].get("source")
-            if src_idx is not None and 0 <= int(src_idx) < len(images):
-                factor_raw = pbr.get("baseColorFactor")
-                factor = (
-                    (float(factor_raw[0]), float(factor_raw[1]), float(factor_raw[2]))
-                    if isinstance(factor_raw, list) and len(factor_raw) >= 3
-                    else None
-                )
-                return images[int(src_idx)], factor
-    return None, None
+    tex_idx = int(tex_ref.get("index", -1))
+    if 0 <= tex_idx < len(textures):
+        src_idx = textures[tex_idx].get("source")
+        if src_idx is not None and 0 <= int(src_idx) < len(images):
+            return images[int(src_idx)]
+    return None
 
 
-def extract_glb_embedded_texture(
-    glb_path: Path,
-    cache_dir: Path | None = None,
-) -> GarmentTexture | None:
-    """Extract & cache (<= 1024x1024 PNG) the embedded PBR `baseColorTexture` from a `.glb`, if any."""
-    if not glb_path.exists():
-        return None
-    st = glb_path.stat()
-    cdir = cache_dir or DEFAULT_TEXTURE_CACHE_DIR
-    cdir.mkdir(parents=True, exist_ok=True)
-    key = hashlib.sha256(f"{glb_path.resolve()}:{st.st_size}:{st.st_mtime_ns}".encode()).hexdigest()[:16]
-    safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in glb_path.stem)
-    png_path = cdir / f"glb_{safe}_{key}.png"
-    none_marker = cdir / f"glb_{safe}_{key}.notex"
-    if none_marker.exists():
-        return None
-    if png_path.exists():
-        rgb = np.asarray(Image.open(png_path).convert("RGB"), dtype=np.uint8)
-        med = np.median(rgb.reshape(-1, 3), axis=0) / 255.0
-        return GarmentTexture(
-            name=glb_path.stem,
-            pattern="glb_embedded",
-            rgb=rgb,
-            dominant_color=(float(med[0]), float(med[1]), float(med[2])),
-            cache_path=png_path,
-        )
-
-    gltf, blob = _parse_glb(glb_path)
-    img_def, factor = _find_base_color_image_and_factor(gltf)
+def _decode_glb_image_rgb(
+    gltf: dict[str, Any], blob: memoryview, img_def: dict[str, Any] | None
+) -> np.ndarray | None:
     if img_def is None:
-        none_marker.write_text("none", encoding="utf-8")
         return None
-
     img_bytes: bytes | None = None
     if "bufferView" in img_def:
         bv = gltf["bufferViews"][int(img_def["bufferView"])]
@@ -683,25 +643,110 @@ def extract_glb_embedded_texture(
     elif isinstance(img_def.get("uri"), str) and "base64," in img_def["uri"]:
         img_bytes = base64.b64decode(img_def["uri"].split("base64,", 1)[1])
     if not img_bytes:
-        none_marker.write_text("none", encoding="utf-8")
         return None
-
     pil_img = Image.open(BytesIO(img_bytes)).convert("RGB")
     if max(pil_img.size) > MAX_TEXTURE_SIZE:
         pil_img.thumbnail((MAX_TEXTURE_SIZE, MAX_TEXTURE_SIZE), Image.Resampling.LANCZOS)
-    rgb = np.asarray(pil_img, dtype=np.uint8)
+    return np.asarray(pil_img, dtype=np.uint8)
+
+
+def _find_pbr_material_maps(
+    gltf: dict[str, Any],
+) -> tuple[
+    dict[str, Any] | None,
+    tuple[float, float, float] | None,
+    dict[str, Any] | None,
+    dict[str, Any] | None,
+]:
+    """Locate (baseColor_img, baseColorFactor, normal_img, orm_img) from the first textured material."""
+    for mat in gltf.get("materials", []):
+        pbr = mat.get("pbrMetallicRoughness", {})
+        bc_img = _resolve_texture_image_def(gltf, pbr.get("baseColorTexture"))
+        if bc_img is None:
+            continue
+        factor_raw = pbr.get("baseColorFactor")
+        factor = (
+            (float(factor_raw[0]), float(factor_raw[1]), float(factor_raw[2]))
+            if isinstance(factor_raw, list) and len(factor_raw) >= 3
+            else None
+        )
+        nrm_img = _resolve_texture_image_def(gltf, mat.get("normalTexture"))
+        orm_img = _resolve_texture_image_def(
+            gltf, pbr.get("metallicRoughnessTexture")
+        ) or _resolve_texture_image_def(gltf, mat.get("occlusionTexture"))
+        return bc_img, factor, nrm_img, orm_img
+    return None, None, None, None
+
+
+def _find_base_color_image_and_factor(
+    gltf: dict[str, Any],
+) -> tuple[dict[str, Any] | None, tuple[float, float, float] | None]:
+    bc_img, factor, _, _ = _find_pbr_material_maps(gltf)
+    return bc_img, factor
+
+
+def extract_glb_embedded_texture(
+    glb_path: Path,
+    cache_dir: Path | None = None,
+) -> GarmentTexture | None:
+    """Extract & cache (<= 1024x1024 PNGs) PBR baseColor + optional normal & ORM maps from `.glb`."""
+    if not glb_path.exists():
+        return None
+    st = glb_path.stat()
+    cdir = cache_dir or DEFAULT_TEXTURE_CACHE_DIR
+    cdir.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(f"pbr_v2:{glb_path.resolve()}:{st.st_size}:{st.st_mtime_ns}".encode()).hexdigest()[
+        :16
+    ]
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in glb_path.stem)
+    png_path = cdir / f"glb_{safe}_{key}.png"
+    nrm_path = cdir / f"glb_{safe}_{key}_nrm.png"
+    orm_path = cdir / f"glb_{safe}_{key}_orm.png"
+    none_marker = cdir / f"glb_{safe}_{key}.notex"
+    if none_marker.exists():
+        return None
+    if png_path.exists():
+        rgb = np.asarray(Image.open(png_path).convert("RGB"), dtype=np.uint8)
+        nrm = np.asarray(Image.open(nrm_path).convert("RGB"), dtype=np.uint8) if nrm_path.exists() else None
+        orm = np.asarray(Image.open(orm_path).convert("RGB"), dtype=np.uint8) if orm_path.exists() else None
+        med = np.median(rgb.reshape(-1, 3), axis=0) / 255.0
+        return GarmentTexture(
+            name=glb_path.stem,
+            pattern="glb_embedded",
+            rgb=rgb,
+            dominant_color=(float(med[0]), float(med[1]), float(med[2])),
+            cache_path=png_path,
+            normal_rgb=nrm,
+            orm_rgb=orm,
+        )
+
+    gltf, blob = _parse_glb(glb_path)
+    bc_def, factor, nrm_def, orm_def = _find_pbr_material_maps(gltf)
+    rgb = _decode_glb_image_rgb(gltf, blob, bc_def)
+    if rgb is None:
+        none_marker.write_text("none", encoding="utf-8")
+        return None
     if factor is not None:
         rgb = np.clip(rgb.astype(np.float32) * np.asarray(factor, dtype=np.float32), 0, 255).astype(np.uint8)
 
+    nrm = _decode_glb_image_rgb(gltf, blob, nrm_def)
+    orm = _decode_glb_image_rgb(gltf, blob, orm_def)
+
     Image.fromarray(rgb, mode="RGB").save(png_path, format="PNG")
+    if nrm is not None:
+        Image.fromarray(nrm, mode="RGB").save(nrm_path, format="PNG")
+    if orm is not None:
+        Image.fromarray(orm, mode="RGB").save(orm_path, format="PNG")
+
     med = np.median(rgb.reshape(-1, 3), axis=0) / 255.0
     dom = (float(med[0]), float(med[1]), float(med[2]))
     log.info(
-        "Extracted embedded .glb texture for %s (%dx%d, %.2f MB) -> %s",
+        "Extracted PBR .glb textures for %s (%dx%d, normal=%s, orm=%s) -> %s",
         glb_path.name,
         rgb.shape[1],
         rgb.shape[0],
-        rgb.nbytes / (1024 * 1024),
+        nrm is not None,
+        orm is not None,
         png_path.name,
     )
     return GarmentTexture(
@@ -710,6 +755,8 @@ def extract_glb_embedded_texture(
         rgb=rgb,
         dominant_color=dom,
         cache_path=png_path,
+        normal_rgb=nrm,
+        orm_rgb=orm,
     )
 
 

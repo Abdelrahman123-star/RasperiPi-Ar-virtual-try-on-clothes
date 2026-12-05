@@ -297,3 +297,24 @@ def compute_frame_ambient_rgb(frame_bgr: np.ndarray) -> tuple[float, float, floa
         float(np.clip(0.65 + 0.35 * (g / avg), 0.80, 1.20)),
         float(np.clip(0.65 + 0.35 * (b / avg), 0.80, 1.20)),
     )
+
+
+def compute_frame_light_dir(frame_bgr: np.ndarray) -> tuple[float, float, float]:
+    """Estimate normalized key-light direction from webcam brightness gradients (<0.05 ms)."""
+    if frame_bgr.size == 0 or frame_bgr.shape[0] < 16 or frame_bgr.shape[1] < 16:
+        return (0.25, 0.65, 0.72)
+    sub = frame_bgr[::16, ::16]
+    lum = (0.114 * sub[:, :, 0] + 0.587 * sub[:, :, 1] + 0.299 * sub[:, :, 2]).astype(np.float32)
+    avg = max(float(np.mean(lum)), 10.0)
+    mid_x = max(lum.shape[1] // 2, 1)
+    mid_y = max(lum.shape[0] // 2, 1)
+    left_m = float(np.mean(lum[:, :mid_x]))
+    right_m = float(np.mean(lum[:, mid_x:]))
+    top_m = float(np.mean(lum[:mid_y, :]))
+    bot_m = float(np.mean(lum[mid_y:, :]))
+
+    lx = float(np.clip(2.0 * (right_m - left_m) / avg, -0.82, 0.82))
+    ly = float(np.clip(0.40 + 1.3 * (top_m - bot_m) / avg, 0.08, 0.88))
+    lz = 0.72
+    norm = math.sqrt(lx * lx + ly * ly + lz * lz)
+    return (lx / norm, ly / norm, lz / norm)

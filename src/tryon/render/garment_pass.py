@@ -42,6 +42,8 @@ class _GpuGarment:
     ibo: moderngl.Buffer
     vao: moderngl.VertexArray
     tex: moderngl.Texture | None = None
+    normal_tex: moderngl.Texture | None = None
+    orm_tex: moderngl.Texture | None = None
     tex_bytes: int = 0
 
     def release(self) -> None:
@@ -50,6 +52,10 @@ class _GpuGarment:
         self.ibo.release()
         if self.tex is not None:
             self.tex.release()
+        if self.normal_tex is not None:
+            self.normal_tex.release()
+        if self.orm_tex is not None:
+            self.orm_tex.release()
 
 
 class GarmentRenderPass:
@@ -79,21 +85,30 @@ class GarmentRenderPass:
     def total_texture_bytes(self) -> int:
         return sum(item.tex_bytes for item in self._items)
 
-    def _upload_albedo_texture(self, gtex: GarmentTexture | None) -> tuple[moderngl.Texture | None, int]:
-        if gtex is None:
+    def _upload_rgb_map(self, rgb: np.ndarray | None, name: str) -> tuple[moderngl.Texture | None, int]:
+        if rgb is None:
             return None, 0
-        if gtex.width > MAX_TEXTURE_SIZE or gtex.height > MAX_TEXTURE_SIZE:
-            raise ValueError(
-                f"Texture {gtex.name} ({gtex.width}x{gtex.height}) exceeds {MAX_TEXTURE_SIZE}px budget"
-            )
+        h, w = int(rgb.shape[0]), int(rgb.shape[1])
+        if w > MAX_TEXTURE_SIZE or h > MAX_TEXTURE_SIZE:
+            raise ValueError(f"Texture {name} ({w}x{h}) exceeds {MAX_TEXTURE_SIZE}px budget")
         # Flip vertically once on upload so row 0 of PNG maps to v=1.0 (top/collar).
-        flipped = np.ascontiguousarray(gtex.rgb[::-1], dtype=np.uint8)
-        tex = self._ctx.texture((gtex.width, gtex.height), 3, data=flipped.tobytes())
+        flipped = np.ascontiguousarray(rgb[::-1], dtype=np.uint8)
+        tex = self._ctx.texture((w, h), 3, data=flipped.tobytes())
         tex.build_mipmaps()
         tex.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
         tex.repeat_x = True
         tex.repeat_y = False
         return tex, int(flipped.nbytes)
+
+    def _upload_pbr_textures(
+        self, gtex: GarmentTexture | None
+    ) -> tuple[moderngl.Texture | None, moderngl.Texture | None, moderngl.Texture | None, int]:
+        if gtex is None:
+            return None, None, None, 0
+        albedo, b_a = self._upload_rgb_map(gtex.rgb, gtex.name)
+        nrm, b_n = self._upload_rgb_map(gtex.normal_rgb, f"{gtex.name}_normal")
+        orm, b_o = self._upload_rgb_map(gtex.orm_rgb, f"{gtex.name}_orm")
+        return albedo, nrm, orm, b_a + b_n + b_o
 
     def set_outfit(
         self,
@@ -129,7 +144,7 @@ class GarmentRenderPass:
                 index_buffer=ibo,
             )
             rig = GarmentRig(profile, bind_arm_angle_deg=mesh.bind_arm_angle_deg)
-            tex, tex_bytes = self._upload_albedo_texture(gtex)
+            tex, nrm_tex, orm_tex, tex_bytes = self._upload_pbr_textures(gtex)
             self._items.append(
                 _GpuGarment(
                     mesh=mesh,
@@ -139,6 +154,8 @@ class GarmentRenderPass:
                     ibo=ibo,
                     vao=vao,
                     tex=tex,
+                    normal_tex=nrm_tex,
+                    orm_tex=orm_tex,
                     tex_bytes=tex_bytes,
                 )
             )
@@ -183,6 +200,7 @@ class GarmentRenderPass:
         confidence: float,
         person_mask: np.ndarray | None = None,
         use_mask_clipping: bool = False,
+        light_dir: tuple[float, float, float] | None = None,
     ) -> None:
         """Compute LBS bone matrices and draw all active garments in layer order."""
         if not self._items:
@@ -198,7 +216,7 @@ class GarmentRenderPass:
         self._prog["u_proj"].write(proj_bytes)
         self._prog["u_brightness"].value = float(brightness)
         self._prog["u_ambient_tint"].value = ambient_tint
-        self._prog["u_light_dir"].value = _LIGHT_DIR
+        self._prog["u_light_dir"].value = light_dir or _LIGHT_DIR
         self._prog["u_alpha"].value = float(np.clip(confidence, 0.0, 1.0))
 
         for item in self._items:
@@ -214,6 +232,18 @@ class GarmentRenderPass:
                 self._prog["u_has_tex"].value = 1.0
             else:
                 self._prog["u_has_tex"].value = 0.0
+            if item.normal_tex is not None:
+                item.normal_tex.use(location=3)
+                self._prog["u_normal_tex"].value = 3
+                self._prog["u_has_normal"].value = 1.0
+            else:
+                self._prog["u_has_normal"].value = 0.0
+            if item.orm_tex is not None:
+                item.orm_tex.use(location=4)
+                self._prog["u_orm_tex"].value = 4
+                self._prog["u_has_orm"].value = 1.0
+            else:
+                self._prog["u_has_orm"].value = 0.0
             item.vao.render()
 
     def close(self) -> None:

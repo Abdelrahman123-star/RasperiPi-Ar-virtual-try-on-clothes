@@ -52,13 +52,15 @@ class TextureSpec:
 
 @dataclass
 class GarmentTexture:
-    """In-memory RGB texture ready to upload once to a mipmapped OpenGL sampler."""
+    """In-memory RGB texture (+ optional glTF PBR normal & ORM maps) for mipmapped OpenGL samplers."""
 
     name: str
     pattern: str
     rgb: np.ndarray  # (H, W, 3) uint8, row 0 = top (v=1.0)
     dominant_color: tuple[float, float, float]
     cache_path: Path | None = None
+    normal_rgb: np.ndarray | None = None  # optional tangent-space normal map (H, W, 3) uint8
+    orm_rgb: np.ndarray | None = None  # optional glTF ORM map (R=AO, G=Roughness, B=Metallic)
 
     @property
     def width(self) -> int:
@@ -70,7 +72,12 @@ class GarmentTexture:
 
     @property
     def memory_bytes(self) -> int:
-        return int(self.rgb.nbytes)
+        total = int(self.rgb.nbytes)
+        if self.normal_rgb is not None:
+            total += int(self.normal_rgb.nbytes)
+        if self.orm_rgb is not None:
+            total += int(self.orm_rgb.nbytes)
+        return total
 
 
 def _rgb01_to_u8(color: tuple[float, float, float]) -> np.ndarray:

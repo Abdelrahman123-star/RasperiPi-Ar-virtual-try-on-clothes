@@ -177,10 +177,12 @@ def test_universal_glb_discovery_embedded_texture_and_zero_yaml_inference(tmp_pa
     ls_path = next(p for p in glbs if p.name == "longsleeve.glb")
     ts_path = next(p for p in glbs if p.name == "tshirt.glb")
 
-    # Embedded PBR baseColorTexture extracted & clamped <= 1024x1024 for textured .glb, None for untextured.
+    # Embedded PBR baseColor + normal + ORM extracted & clamped <= 1024x1024 for textured .glb.
     ls_tex = extract_glb_embedded_texture(ls_path, cache_dir=tmp_path / "tex")
     assert ls_tex is not None
     assert ls_tex.width <= MAX_TEXTURE_SIZE and ls_tex.height <= MAX_TEXTURE_SIZE
+    assert ls_tex.normal_rgb is not None and ls_tex.normal_rgb.shape[0] <= MAX_TEXTURE_SIZE
+    assert ls_tex.orm_rgb is not None and ls_tex.orm_rgb.shape[0] <= MAX_TEXTURE_SIZE
     assert extract_glb_embedded_texture(ts_path, cache_dir=tmp_path / "tex") is None
 
     # Zero-YAML auto-inference (empty config_dir) must still detect longsleeve + A-pose arm angle.

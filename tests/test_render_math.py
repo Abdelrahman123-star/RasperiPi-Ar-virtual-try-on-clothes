@@ -18,6 +18,7 @@ from tryon.body import (
 from tryon.pose import NUM_LANDMARKS
 from tryon.render.camera_math import (
     body_root_world_pos,
+    compute_frame_light_dir,
     compute_frame_luminance,
     perspective_matrix,
     place_body_joints_in_camera_space,
@@ -173,6 +174,19 @@ def test_mesh_primitives_valid_and_within_budget():
 def test_compute_frame_luminance():
     assert math.isclose(compute_frame_luminance(np.zeros((64, 64, 3), dtype=np.uint8)), 0.0)
     assert math.isclose(compute_frame_luminance(np.full((64, 64, 3), 255, dtype=np.uint8)), 1.0)
+
+
+def test_compute_frame_light_dir_tracks_room_side():
+    right_lit = np.full((128, 128, 3), 60, dtype=np.uint8)
+    right_lit[:, 64:] = 220
+    ld_r = compute_frame_light_dir(right_lit)
+    assert math.isclose(math.sqrt(sum(c * c for c in ld_r)), 1.0, abs_tol=1e-4)
+    assert ld_r[0] > 0.3
+
+    left_lit = np.full((128, 128, 3), 60, dtype=np.uint8)
+    left_lit[:, :64] = 220
+    ld_l = compute_frame_light_dir(left_lit)
+    assert ld_l[0] < -0.3
 
 
 def test_depth_only_occluder_hides_torso_behind_raised_arm():

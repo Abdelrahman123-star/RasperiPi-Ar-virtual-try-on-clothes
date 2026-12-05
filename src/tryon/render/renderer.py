@@ -40,6 +40,7 @@ from tryon.body import (
 )
 from tryon.render.camera_math import (
     compute_frame_ambient_rgb,
+    compute_frame_light_dir,
     compute_frame_luminance,
     perspective_matrix,
     place_body_joints_in_camera_space,
@@ -151,6 +152,7 @@ class ModernGLRenderer:
         self._last_frame_id = -1
         self._last_luminance = 0.65
         self._last_ambient_tint = (1.0, 1.0, 1.0)
+        self._last_light_dir = (0.25, 0.65, 0.72)
         self._video_tex: moderngl.Texture | None = None
         self._video_size: tuple[int, int] = (0, 0)
         self._closed = False
@@ -277,6 +279,14 @@ class ModernGLRenderer:
             self._video_tex.write(rgb.tobytes())
             self._last_luminance = compute_frame_luminance(frame_bgr)
             self._last_ambient_tint = compute_frame_ambient_rgb(frame_bgr)
+            ld = compute_frame_light_dir(frame_bgr)
+            a = 0.12
+            px, py, pz = self._last_light_dir
+            self._last_light_dir = (
+                px + a * (ld[0] - px),
+                py + a * (ld[1] - py),
+                pz + a * (ld[2] - pz),
+            )
             self._last_frame_id = frame_id
 
     def _build_limb_transforms(
@@ -536,6 +546,7 @@ class ModernGLRenderer:
                     state.tracking_confidence,
                     person_mask=state.mask,
                     use_mask_clipping=self.mask_clipping,
+                    light_dir=self._last_light_dir,
                 )
             else:
                 self._render_debug_meshes(proj_bytes, joints_cam, state.visibility, state.tracking_confidence)
