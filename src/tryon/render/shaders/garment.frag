@@ -13,6 +13,9 @@ uniform sampler2D u_normal_tex;
 uniform float u_has_normal;
 uniform sampler2D u_orm_tex;
 uniform float u_has_orm;
+uniform float u_black_floor;
+uniform float u_white_ceil;
+uniform float u_frame_seed;
 
 in vec3 v_normal;
 in vec3 v_view_pos;
@@ -80,12 +83,12 @@ void main() {
     // Roughness-driven specular highlight (matte cotton vs satin/nylon/zippers) + cloth Fresnel sheen.
     vec3 half_v = normalize(key_dir + view_dir);
     float spec_pow = mix(96.0, 6.0, roughness * roughness);
-    float spec_strength = mix(0.28, 0.03, roughness) + 0.35 * metallic;
+    float spec_strength = mix(0.22, 0.02, roughness) + 0.32 * metallic;
     float spec = pow(max(dot(n, half_v), 0.0), spec_pow) * spec_strength * ao;
     vec3 spec_tint = mix(vec3(1.0), albedo, metallic);
 
     float ndotv = clamp(dot(geom_n, view_dir), 0.0, 1.0);
-    float sheen = pow(1.0 - ndotv, 2.8) * (0.06 + 0.07 * roughness) * ao;
+    float sheen = pow(1.0 - ndotv, 2.8) * (0.04 + 0.05 * roughness) * ao;
 
     // Fine non-repeating micro-grain (kept subtle when normal map already supplies weave detail).
     float grain_amt = (u_has_normal > 0.5) ? 0.004 : 0.012;
@@ -93,13 +96,19 @@ void main() {
 
     float back_tint = gl_FrontFacing ? 1.0 : 0.76;
     float exposure = clamp(0.54 + 0.78 * u_brightness, 0.42, 1.22);
-    float diffuse_energy = (0.20 + 0.54 * ndotl + 0.20 * wrap + fill) * hemi * ao * back_tint * grain;
+    float diffuse_energy = (0.22 + 0.52 * ndotl + 0.20 * wrap + fill) * hemi * ao * back_tint * grain;
     vec3 diffuse_col = albedo * (1.0 - 0.55 * metallic) * diffuse_energy;
     vec3 spec_col = spec_tint * (spec + sheen) * back_tint;
 
     vec3 lit = (diffuse_col + spec_col) * u_ambient_tint * exposure;
 
+    // Match the webcam's real lifted shadow floor, highlight ceiling, and subtle sensor grain
+    // so the 3D garment blends into live video instead of popping out like sterile CGI.
+    lit = mix(vec3(u_black_floor), vec3(u_white_ceil), clamp(lit, 0.0, 1.0));
+    float cam_noise = fract(sin(dot(gl_FragCoord.xy + vec2(u_frame_seed * 17.3, u_frame_seed * 31.7), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+    lit = clamp(lit + vec3(cam_noise * 0.022), 0.0, 1.0);
+
     // Soft silhouette edge blending to match natural webcam softness.
     float edge_soft = smoothstep(0.0, 0.16, ndotv);
-    frag_color = vec4(clamp(lit, 0.0, 1.0), u_alpha * mask_alpha * (0.68 + 0.32 * edge_soft));
+    frag_color = vec4(lit, u_alpha * mask_alpha * (0.68 + 0.32 * edge_soft));
 }

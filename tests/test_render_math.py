@@ -18,6 +18,7 @@ from tryon.body import (
 from tryon.pose import NUM_LANDMARKS
 from tryon.render.camera_math import (
     body_root_world_pos,
+    compute_frame_black_white_levels,
     compute_frame_light_dir,
     compute_frame_luminance,
     perspective_matrix,
@@ -187,6 +188,56 @@ def test_compute_frame_light_dir_tracks_room_side():
     left_lit[:, :64] = 220
     ld_l = compute_frame_light_dir(left_lit)
     assert ld_l[0] < -0.3
+
+
+def test_compute_frame_black_white_levels_and_pixel_exact_arm_snap():
+    lifted = np.full((128, 128, 3), 45, dtype=np.uint8)
+    lifted[:, 64:] = 220
+    bf, wc = compute_frame_black_white_levels(lifted)
+    assert 0.05 <= bf <= 0.22 and 0.72 <= wc <= 1.0
+
+    # Verify visible elbow & wrist snap to their exact 2D webcam pixels in camera space.
+    w, h, fov = 1280, 720, 70.0
+    joints = np.zeros((NUM_LANDMARKS, 3), dtype=np.float32)
+    joints[LEFT_SHOULDER] = [0.18, 0.48, 0.0]
+    joints[RIGHT_SHOULDER] = [-0.18, 0.48, 0.0]
+    joints[LEFT_HIP] = [0.14, 0.0, 0.0]
+    joints[RIGHT_HIP] = [-0.14, 0.0, 0.0]
+    joints[LEFT_ELBOW] = [0.22, 0.20, 0.05]
+    joints[LEFT_WRIST] = [0.26, -0.05, 0.08]
+    img_px = np.zeros((NUM_LANDMARKS, 2), dtype=np.float32)
+    img_px[LEFT_SHOULDER] = [740.0, 260.0]
+    img_px[RIGHT_SHOULDER] = [540.0, 260.0]
+    img_px[LEFT_HIP] = [715.0, 500.0]
+    img_px[RIGHT_HIP] = [565.0, 500.0]
+    img_px[LEFT_ELBOW] = [840.0, 390.0]  # deliberately shifted from raw 3D world landmark
+    img_px[LEFT_WRIST] = [920.0, 310.0]
+    vis = np.full((NUM_LANDMARKS,), 0.95, dtype=np.float32)
+    st = BodyState(
+        t=0.0,
+        joints=joints,
+        visibility=vis,
+        yaw=0.0,
+        facing_front=True,
+        root_screen_px=(640.0, 500.0),
+        depth_m=2.0,
+        mask=None,
+        image_joints_px=img_px,
+        hip_center=np.zeros(3, dtype=np.float32),
+        shoulder_center=np.array([0.0, 0.48, 0.0], dtype=np.float32),
+        neck=np.array([0.0, 0.54, 0.0], dtype=np.float32),
+        spine=np.array([0.0, 0.24, 0.0], dtype=np.float32),
+        tracking_confidence=1.0,
+    )
+    placed = place_body_joints_in_camera_space(st, w, h, fov)
+    proj = perspective_matrix(fov, w / h, 0.1, 20.0)
+    for idx in (LEFT_ELBOW, LEFT_WRIST):
+        clip = proj @ np.array([placed[idx, 0], placed[idx, 1], placed[idx, 2], 1.0], dtype=np.float32)
+        ndc = clip[:2] / clip[3]
+        px = (ndc[0] * 0.5 + 0.5) * w
+        py = (0.5 - ndc[1] * 0.5) * h
+        assert abs(px - img_px[idx, 0]) < 1.5
+        assert abs(py - img_px[idx, 1]) < 1.5
 
 
 def test_depth_only_occluder_hides_torso_behind_raised_arm():

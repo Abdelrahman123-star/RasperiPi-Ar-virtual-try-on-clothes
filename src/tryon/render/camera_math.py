@@ -13,15 +13,27 @@ import math
 import numpy as np
 
 from tryon.body import (
+    LEFT_ELBOW,
     LEFT_HIP,
     LEFT_SHOULDER,
+    LEFT_WRIST,
+    RIGHT_ELBOW,
     RIGHT_HIP,
     RIGHT_SHOULDER,
+    RIGHT_WRIST,
     BodyState,
     compute_focal_px,
 )
 
 _ANCHOR_JOINTS = (LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP)
+_PIXEL_SNAP_ARM_JOINTS = (
+    LEFT_SHOULDER,
+    RIGHT_SHOULDER,
+    LEFT_ELBOW,
+    RIGHT_ELBOW,
+    LEFT_WRIST,
+    RIGHT_WRIST,
+)
 
 
 def perspective_matrix(
@@ -201,7 +213,21 @@ def place_body_joints_in_camera_space(
             w_sum += vis
         if w_sum > 0.0:
             offset = np.array([ox_sum / w_sum, oy_sum / w_sum, off_z], dtype=np.float32)
-            return (state.joints + offset).astype(np.float32)
+            placed = (state.joints + offset).astype(np.float32)
+            # Snap visible shoulders, elbows, and wrists directly to their exact 2D webcam pixels
+            # at their 3D depth so long sleeves and cuffs track real arm/hand movements pixel-tight.
+            for idx in _PIXEL_SNAP_ARM_JOINTS:
+                vis = float(state.visibility[idx])
+                px_x, px_y = float(img_px[idx, 0]), float(img_px[idx, 1])
+                if vis < 0.45 or not (6.0 <= px_x <= frame_w - 6.0 and 6.0 <= px_y <= frame_h - 6.0):
+                    continue
+                exact = unproject_joint_at_depth(
+                    img_px[idx], float(placed[idx, 2]), frame_w, frame_h, fov_horizontal_deg
+                )
+                blend = float(np.clip((vis - 0.45) / 0.35, 0.0, 1.0))
+                placed[idx, 0] = (1.0 - blend) * placed[idx, 0] + blend * exact[0]
+                placed[idx, 1] = (1.0 - blend) * placed[idx, 1] + blend * exact[1]
+            return placed
 
     root_cam = body_root_world_pos(state.root_screen_px, frame_w, frame_h, depth_m, fov_horizontal_deg)
     offset = root_cam - state.hip_center
@@ -318,3 +344,15 @@ def compute_frame_light_dir(frame_bgr: np.ndarray) -> tuple[float, float, float]
     lz = 0.72
     norm = math.sqrt(lx * lx + ly * ly + lz * lz)
     return (lx / norm, ly / norm, lz / norm)
+
+
+def compute_frame_black_white_levels(frame_bgr: np.ndarray) -> tuple[float, float]:
+    """Estimate webcam shadow black-floor and highlight ceiling [0..1] via 16x subsampling."""
+    if frame_bgr.size == 0:
+        return (0.06, 0.96)
+    sub = frame_bgr[::16, ::16]
+    lum = (0.114 * sub[:, :, 0] + 0.587 * sub[:, :, 1] + 0.299 * sub[:, :, 2]).astype(np.float32) / 255.0
+    # Real indoor webcams have lifted blacks (~0.06..0.22); matching them avoids harsh CGI contrast.
+    black_floor = float(np.clip(float(np.percentile(lum, 5)) * 0.72, 0.03, 0.22))
+    white_ceil = float(np.clip(float(np.percentile(lum, 98)), 0.72, 1.0))
+    return (black_floor, max(white_ceil, black_floor + 0.45))

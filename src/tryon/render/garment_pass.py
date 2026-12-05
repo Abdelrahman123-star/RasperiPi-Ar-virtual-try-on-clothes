@@ -201,6 +201,9 @@ class GarmentRenderPass:
         person_mask: np.ndarray | None = None,
         use_mask_clipping: bool = False,
         light_dir: tuple[float, float, float] | None = None,
+        black_floor: float = 0.05,
+        white_ceil: float = 0.96,
+        frame_seed: float = 0.0,
     ) -> None:
         """Compute LBS bone matrices and draw all active garments in layer order."""
         if not self._items:
@@ -218,6 +221,9 @@ class GarmentRenderPass:
         self._prog["u_ambient_tint"].value = ambient_tint
         self._prog["u_light_dir"].value = light_dir or _LIGHT_DIR
         self._prog["u_alpha"].value = float(np.clip(confidence, 0.0, 1.0))
+        self._prog["u_black_floor"].value = float(black_floor)
+        self._prog["u_white_ceil"].value = float(white_ceil)
+        self._prog["u_frame_seed"].value = float(frame_seed)
 
         for item in self._items:
             if not self._should_draw(item.mesh.garment_type, vis):

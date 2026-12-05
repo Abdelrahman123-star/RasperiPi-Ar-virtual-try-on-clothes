@@ -40,6 +40,7 @@ from tryon.body import (
 )
 from tryon.render.camera_math import (
     compute_frame_ambient_rgb,
+    compute_frame_black_white_levels,
     compute_frame_light_dir,
     compute_frame_luminance,
     perspective_matrix,
@@ -153,6 +154,7 @@ class ModernGLRenderer:
         self._last_luminance = 0.65
         self._last_ambient_tint = (1.0, 1.0, 1.0)
         self._last_light_dir = (0.25, 0.65, 0.72)
+        self._last_levels = (0.05, 0.96)
         self._video_tex: moderngl.Texture | None = None
         self._video_size: tuple[int, int] = (0, 0)
         self._closed = False
@@ -286,6 +288,11 @@ class ModernGLRenderer:
                 px + a * (ld[0] - px),
                 py + a * (ld[1] - py),
                 pz + a * (ld[2] - pz),
+            )
+            bf, wc = compute_frame_black_white_levels(frame_bgr)
+            self._last_levels = (
+                self._last_levels[0] + 0.15 * (bf - self._last_levels[0]),
+                self._last_levels[1] + 0.15 * (wc - self._last_levels[1]),
             )
             self._last_frame_id = frame_id
 
@@ -547,6 +554,9 @@ class ModernGLRenderer:
                     person_mask=state.mask,
                     use_mask_clipping=self.mask_clipping,
                     light_dir=self._last_light_dir,
+                    black_floor=self._last_levels[0],
+                    white_ceil=self._last_levels[1],
+                    frame_seed=float(frame_id % 1000),
                 )
             else:
                 self._render_debug_meshes(proj_bytes, joints_cam, state.visibility, state.tracking_confidence)

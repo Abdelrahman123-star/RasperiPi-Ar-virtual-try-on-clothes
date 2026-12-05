@@ -208,7 +208,9 @@ def compute_bone_frames(
     def _sy(idx: int) -> float:
         if bind_lengths is None:
             return 1.0
-        return float(np.clip(lengths[idx] / max(float(bind_lengths[idx]), 1e-3), 0.72, 1.38))
+        lo = 0.58 if idx in (BONE_L_UPPER_ARM, BONE_L_FOREARM, BONE_R_UPPER_ARM, BONE_R_FOREARM) else 0.72
+        hi = 1.48 if idx in (BONE_L_UPPER_ARM, BONE_L_FOREARM, BONE_R_UPPER_ARM, BONE_R_FOREARM) else 1.38
+        return float(np.clip(lengths[idx] / max(float(bind_lengths[idx]), 1e-3), lo, hi))
 
     frames = np.zeros((NUM_BONES, 4, 4), dtype=np.float32)
     frames[BONE_PELVIS] = _frame_from_y_and_x_hint(
