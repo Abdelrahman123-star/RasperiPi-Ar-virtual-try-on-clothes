@@ -76,6 +76,9 @@ class _RawPart:
     uvs: np.ndarray | None = None  # (V, 2) float32 (OpenGL v=1 top)
 
 
+_UNSUPPORTED_GEOM_EXTENSIONS = frozenset({"KHR_draco_mesh_compression", "EXT_meshopt_compression"})
+
+
 def _parse_glb(path: Path) -> tuple[dict[str, Any], memoryview]:
     data = path.read_bytes()
     if len(data) < 20:
@@ -88,8 +91,10 @@ def _parse_glb(path: Path) -> tuple[dict[str, Any], memoryview]:
     if j_type != _CHUNK_JSON:
         raise ValueError(f"Missing JSON chunk in {path}")
     gltf: dict[str, Any] = json.loads(data[20 : 20 + j_len].decode("utf-8"))
-    if gltf.get("extensionsRequired"):
-        raise ValueError(f"Unsupported required glTF extensions in {path}: {gltf['extensionsRequired']}")
+    req_ext = set(gltf.get("extensionsRequired") or [])
+    blocked = req_ext & _UNSUPPORTED_GEOM_EXTENSIONS
+    if blocked:
+        raise ValueError(f"Unsupported compressed glTF geometry extensions in {path}: {sorted(blocked)}")
 
     bin_hdr = 20 + j_len
     if bin_hdr + 8 > len(data):
@@ -381,11 +386,17 @@ def _fit_parts_to_profile(
         ref_pos = np.concatenate([p.positions for p in body_parts], axis=0)
         src_half_w = max(0.5 * float(ref_pos[:, 0].max() - ref_pos[:, 0].min()), 1e-3)
     else:
-        # Single-mesh garment (e.g. A/T-pose long-sleeve shirt): measure torso width from bottom 20%
-        # where outstretched sleeves do not extend.
+        # Single-mesh garment (e.g. A/T-pose long-sleeve shirt): measure torso width from bottom 22%
+        # within central torso bounds (excluding low-hanging sleeve cuffs).
         ref_pos = all_pos
-        lower_band = all_pos[all_pos[:, 1] <= y_min + 0.22 * (y_max - y_min)]
-        src_half_w = max(0.5 * float(lower_band[:, 0].max() - lower_band[:, 0].min()), 1e-3)
+        y_span = max(y_max - y_min, 1e-6)
+        x_mid = 0.5 * float(all_pos[:, 0].min() + all_pos[:, 0].max())
+        lower_band = all_pos[
+            (all_pos[:, 1] <= y_min + 0.22 * y_span) & (np.abs(all_pos[:, 0] - x_mid) <= 0.42 * y_span)
+        ]
+        if len(lower_band) < 16:
+            lower_band = all_pos[all_pos[:, 1] <= y_min + 0.22 * y_span]
+        src_half_w = max(0.5 * float(lower_band[:, 0].max() - lower_band[:, 0].min()), 1e-6)
 
     x_center = 0.5 * float(ref_pos[:, 0].min() + ref_pos[:, 0].max())
     z_center = 0.5 * float(ref_pos[:, 2].min() + ref_pos[:, 2].max())
@@ -670,9 +681,15 @@ def _find_pbr_material_maps(
     for mat in gltf.get("materials", []):
         pbr = mat.get("pbrMetallicRoughness", {})
         bc_img = _resolve_texture_image_def(gltf, pbr.get("baseColorTexture"))
+        factor_raw = pbr.get("baseColorFactor")
+        if bc_img is None:
+            # Support legacy Sketchfab KHR_materials_pbrSpecularGlossiness diffuseTexture.
+            sg = (mat.get("extensions") or {}).get("KHR_materials_pbrSpecularGlossiness")
+            if isinstance(sg, dict):
+                bc_img = _resolve_texture_image_def(gltf, sg.get("diffuseTexture"))
+                factor_raw = sg.get("diffuseFactor")
         if bc_img is None:
             continue
-        factor_raw = pbr.get("baseColorFactor")
         factor = (
             (float(factor_raw[0]), float(factor_raw[1]), float(factor_raw[2]))
             if isinstance(factor_raw, list) and len(factor_raw) >= 3
@@ -792,16 +809,25 @@ def infer_glb_spec(glb_path: Path, config_dir: Path | None = None) -> GarmentSpe
         raise ValueError(f"No valid mesh primitives found in {glb_path}")
     all_pos = np.concatenate([p.positions for p in parts], axis=0)
     y_min, y_max = float(all_pos[:, 1].min()), float(all_pos[:, 1].max())
-    y_span = max(y_max - y_min, 1e-3)
-    lower = all_pos[all_pos[:, 1] <= y_min + 0.22 * y_span]
-    torso_w = max(float(lower[:, 0].max() - lower[:, 0].min()), 1e-3)
-    total_w = float(all_pos[:, 0].max() - all_pos[:, 0].min())
+    y_span = max(y_max - y_min, 1e-6)
     x_center = 0.5 * float(all_pos[:, 0].min() + all_pos[:, 0].max())
+    lower = all_pos[
+        (all_pos[:, 1] <= y_min + 0.22 * y_span) & (np.abs(all_pos[:, 0] - x_center) <= 0.42 * y_span)
+    ]
+    if len(lower) < 16:
+        lower = all_pos[all_pos[:, 1] <= y_min + 0.22 * y_span]
+    torso_w = max(float(lower[:, 0].max() - lower[:, 0].min()), 1e-6)
+    total_w = float(all_pos[:, 0].max() - all_pos[:, 0].min())
 
     lower_name = glb_path.stem.lower()
     is_outer = any(k in lower_name for k in ("jacket", "coat", "blazer", "hoodie", "parka", "cardigan"))
-    is_long = total_w > 2.0 * torso_w or any(
-        k in lower_name for k in ("long", "sleeve", "sweater", "hoodie", "jacket", "coat", "shirt")
+    is_tshirt_name = any(k in lower_name for k in ("tshirt", "t_shirt", "t-shirt", "tee"))
+    is_long = total_w > 2.0 * torso_w or (
+        not is_tshirt_name
+        and any(
+            k in lower_name
+            for k in ("long", "sleeve", "sweater", "sweatshirt", "hoodie", "jacket", "coat", "shirt")
+        )
     )
 
     arm_angle = 17.5

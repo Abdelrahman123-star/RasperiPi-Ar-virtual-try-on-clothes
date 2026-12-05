@@ -372,17 +372,22 @@ def _load_outfit(
         parts_label.append(t_item.name)
     else:
         glb_files = discover_glb_garments()
+        loaded_glb = False
         if glb_files:
             glb_path = glb_files[top_idx % len(glb_files)]
-            _, t_mesh, embedded_tex = load_or_generate_glb_garment(glb_path, profile)
-            if embedded_tex is not None:
-                layers.append((t_mesh, embedded_tex.dominant_color, embedded_tex))
-                parts_label.append(f"{glb_path.stem}(glb)")
-            else:
-                t_tex = load_or_build_texture(top_preset_tex)
-                layers.append((t_mesh, t_tex.dominant_color, t_tex))
-                parts_label.append(f"{glb_path.stem}:{preset_label}")
-        else:
+            try:
+                _, t_mesh, embedded_tex = load_or_generate_glb_garment(glb_path, profile)
+                if embedded_tex is not None:
+                    layers.append((t_mesh, embedded_tex.dominant_color, embedded_tex))
+                    parts_label.append(f"{glb_path.stem}(glb)")
+                else:
+                    t_tex = load_or_build_texture(top_preset_tex)
+                    layers.append((t_mesh, t_tex.dominant_color, t_tex))
+                    parts_label.append(f"{glb_path.stem}:{preset_label}")
+                loaded_glb = True
+            except Exception as exc:
+                log.warning("Skipping incompatible .glb %s: %s", glb_path.name, exc)
+        if not loaded_glb:
             t_type = _TOP_TYPES[top_idx % len(_TOP_TYPES)]
             _, t_mesh = load_or_generate_garment(t_type, profile)
             t_tex = load_or_build_texture(top_preset_tex)
