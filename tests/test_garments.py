@@ -6,7 +6,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from tryon.body import LEFT_ELBOW, LEFT_SHOULDER, LEFT_WRIST, BodyProfile, BodyState
+from tryon.body import (
+    LEFT_ANKLE,
+    LEFT_ELBOW,
+    LEFT_HIP,
+    LEFT_KNEE,
+    LEFT_SHOULDER,
+    LEFT_WRIST,
+    BodyProfile,
+    BodyState,
+)
 from tryon.garments import (
     MAX_GARMENT_VERTICES,
     NUM_BONES,
@@ -120,6 +129,9 @@ def test_glb_longsleeve_loads_within_budget_and_renders():
     has_l_forearm = np.any((mesh.bone_ids == 4) & (mesh.bone_weights > 0.1))
     has_r_forearm = np.any((mesh.bone_ids == 6) & (mesh.bone_weights > 0.1))
     assert has_l_forearm and has_r_forearm
+    # Fitted long-sleeve cuffs must end near the bind wrist (not 15 cm past fingers).
+    bind_wr_x = float(build_bind_joints(profile, arm_angle_deg=spec.bind_arm_angle_deg)[LEFT_WRIST, 0])
+    assert abs(float(mesh.positions[:, 0].max()) - bind_wr_x) < 0.04
 
     w, h = 480, 360
     bg = np.full((h, w, 3), 235, dtype=np.uint8)
@@ -164,6 +176,23 @@ def test_low_vis_elbows_fall_back_to_natural_hang():
     assert np.all(np.isfinite(skin))
     # Upper arm rotation should stay close to identity (relaxed hanging), not flipped upward.
     assert float(skin[3, 1, 1]) > 0.95
+
+
+def test_low_vis_or_upward_knees_fall_back_to_natural_downward_legs():
+    profile = default_body_profile()
+    rig = GarmentRig(profile)
+    wild = rig.bind_joints.copy()
+    # Hallucinated off-screen knee & ankle shooting above the head.
+    wild[LEFT_KNEE] = wild[LEFT_HIP] + np.array([0.05, 0.85, 0.0], dtype=np.float32)
+    wild[LEFT_ANKLE] = wild[LEFT_KNEE] + np.array([0.02, 0.45, 0.0], dtype=np.float32)
+    vis = np.full((NUM_LANDMARKS,), 0.95, dtype=np.float32)
+    vis[LEFT_KNEE] = 0.10
+    vis[LEFT_ANKLE] = 0.10
+    skin = rig.compute_skin_matrices(wild, visibility=vis)
+    assert np.all(np.isfinite(skin))
+    # Thigh (bone 7) and shin (bone 8) must stay pointing downward (near identity), not flipped up.
+    assert float(skin[7, 1, 1]) > 0.95
+    assert float(skin[8, 1, 1]) > 0.95
 
 
 def test_garment_scales_with_body_measurements():

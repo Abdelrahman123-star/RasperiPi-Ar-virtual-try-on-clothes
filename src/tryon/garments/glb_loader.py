@@ -16,7 +16,15 @@ from typing import Any
 
 import numpy as np
 
-from tryon.body import LEFT_ELBOW, LEFT_SHOULDER, RIGHT_ELBOW, RIGHT_SHOULDER, BodyProfile
+from tryon.body import (
+    LEFT_ELBOW,
+    LEFT_SHOULDER,
+    LEFT_WRIST,
+    RIGHT_ELBOW,
+    RIGHT_SHOULDER,
+    RIGHT_WRIST,
+    BodyProfile,
+)
 from tryon.garments.mesh import MAX_GARMENT_VERTICES, GarmentMesh, GarmentSpec
 from tryon.garments.skeleton import (
     BONE_L_FOREARM,
@@ -352,7 +360,57 @@ def _fit_parts_to_profile(
         p[:, 0] *= belly_scale
         p[:, 2] *= np.where(torso_mask, 1.0 + 0.14 * belly_t, 1.0)
 
+        # For single-mesh long-sleeve garments, fit sleeves cleanly to the bind arm axis so
+        # cuffs end at the wrist (not past fingers) and sleeves stay centered on the arm bone.
+        if not body_parts and spec.bind_arm_angle_deg >= 30.0:
+            _align_long_sleeves_to_arms(p, target_half_w, profile, spec.bind_arm_angle_deg)
+
     return target_half_w, profile.torso_length_m
+
+
+def _align_long_sleeves_to_arms(
+    positions: np.ndarray,
+    torso_half_w: float,
+    profile: BodyProfile,
+    bind_arm_angle_deg: float,
+) -> None:
+    """Smoothly fit outstretched long sleeves to shoulder->wrist length, axis, and natural width."""
+    joints = build_bind_joints(profile, arm_angle_deg=bind_arm_angle_deg)
+    target_arm_len = 0.94 * (profile.upper_arm_m + profile.forearm_m)
+    max_sleeve_r = 0.064  # ~12.8 cm diameter (realistic regular-fit shirt sleeve)
+
+    for is_left in (True, False):
+        side_x = positions[:, 0] if is_left else -positions[:, 0]
+        sleeve_mask = side_x > torso_half_w * 1.15
+        if int(np.sum(sleeve_mask)) < 30:
+            continue
+        sh = joints[LEFT_SHOULDER if is_left else RIGHT_SHOULDER]
+        wr = joints[LEFT_WRIST if is_left else RIGHT_WRIST]
+        arm_vec = wr - sh
+        arm_dir = arm_vec / max(float(np.linalg.norm(arm_vec)), 1e-4)
+
+        rel = positions - sh[None, :]
+        s = np.sum(rel * arm_dir[None, :], axis=1)
+        src_max_s = float(np.percentile(s[sleeve_mask], 99))
+        if src_max_s < 0.12:
+            continue
+        len_scale = target_arm_len / src_max_s
+
+        perp = rel - s[:, None] * arm_dir[None, :]
+        mid_mask = sleeve_mask & (s > 0.10)
+        if not np.any(mid_mask):
+            mid_mask = sleeve_mask
+        mean_perp = np.mean(perp[mid_mask], axis=0).astype(np.float32)
+        perp_centered = perp - mean_perp[None, :]
+        cur_r = float(np.percentile(np.linalg.norm(perp_centered[mid_mask], axis=1), 90))
+        r_scale = min(1.0, max_sleeve_r / max(cur_r, 1e-3))
+
+        s_new = s * len_scale
+        perp_new = perp_centered * r_scale
+        target_pos = sh[None, :] + s_new[:, None] * arm_dir[None, :] + perp_new
+
+        w = _smoothstep_arr(torso_half_w * 0.92, torso_half_w * 1.35, side_x)[:, None]
+        positions[:] = (1.0 - w) * positions + w * target_pos
 
 
 def _smoothstep_arr(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
@@ -502,6 +560,12 @@ def load_glb_garment(glb_path: Path, spec: GarmentSpec, profile: BodyProfile) ->
     torso_half_w, sh_y = _fit_parts_to_profile(raw_parts, spec, profile)
     merged = _weld_parts(raw_parts)
     decimated = _decimate_to_budget([merged], target_vertices=spec.target_vertices)[0]
+    decimated = _RawPart(
+        decimated.role,
+        decimated.positions,
+        _recompute_normals(decimated.positions, decimated.indices, decimated.normals),
+        decimated.indices,
+    )
     bids, bwts = _auto_skin_continuous(decimated.positions, torso_half_w, profile, spec.bind_arm_angle_deg)
     ao = _bake_cloth_ao(decimated.positions, decimated.normals, decimated.indices, torso_half_w, sh_y)
 

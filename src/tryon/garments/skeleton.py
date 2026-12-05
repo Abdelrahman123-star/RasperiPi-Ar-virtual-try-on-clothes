@@ -238,7 +238,7 @@ class GarmentRig:
         )
 
     def _sanitize_low_vis_limbs(self, joints_cam: np.ndarray, visibility: np.ndarray | None) -> np.ndarray:
-        """Keep off-screen/low-visibility elbows in a natural hanging pose instead of flaring out."""
+        """Keep off-screen/low-visibility limbs in a natural hanging pose instead of spiking."""
         if visibility is None:
             return joints_cam
         out = joints_cam.copy()
@@ -253,12 +253,29 @@ class GarmentRig:
             (LEFT_SHOULDER, LEFT_ELBOW, LEFT_WRIST, 1.0),
             (RIGHT_SHOULDER, RIGHT_ELBOW, RIGHT_WRIST, -1.0),
         ):
+            hang_dir = _safe_unit(sign * sa * right - ca * up, np.array([0.0, -1.0, 0.0], dtype=np.float32))
             if float(visibility[el_i]) < 0.45:
-                hang_dir = _safe_unit(
-                    sign * sa * right - ca * up, np.array([0.0, -1.0, 0.0], dtype=np.float32)
-                )
                 out[el_i] = out[sh_i] + float(self.profile.upper_arm_m) * hang_dir
                 out[wr_i] = out[el_i] + float(self.profile.forearm_m) * hang_dir
+            elif float(visibility[wr_i]) < 0.45:
+                arm_dir = _safe_unit(out[el_i] - out[sh_i], hang_dir)
+                out[wr_i] = out[el_i] + float(self.profile.forearm_m) * arm_dir
+
+        # Keep off-screen knees/ankles hanging naturally downward so pants never spike upward.
+        for hip_i, kn_i, an_i, sign in (
+            (LEFT_HIP, LEFT_KNEE, LEFT_ANKLE, 1.0),
+            (RIGHT_HIP, RIGHT_KNEE, RIGHT_ANKLE, -1.0),
+        ):
+            leg_dir = _safe_unit(sign * 0.04 * right - up, np.array([0.0, -1.0, 0.0], dtype=np.float32))
+            knee_above_hip = float(np.dot(out[kn_i] - out[hip_i], up)) > 0.05
+            if float(visibility[kn_i]) < 0.50 or knee_above_hip:
+                out[kn_i] = out[hip_i] + float(self.profile.thigh_m) * leg_dir
+                out[an_i] = out[kn_i] + float(self.profile.shin_m) * leg_dir
+            else:
+                ankle_above_knee = float(np.dot(out[an_i] - out[kn_i], up)) > 0.05
+                if float(visibility[an_i]) < 0.50 or ankle_above_knee:
+                    thigh_dir = _safe_unit(out[kn_i] - out[hip_i], leg_dir)
+                    out[an_i] = out[kn_i] + float(self.profile.shin_m) * thigh_dir
         return out
 
     def compute_skin_matrices(

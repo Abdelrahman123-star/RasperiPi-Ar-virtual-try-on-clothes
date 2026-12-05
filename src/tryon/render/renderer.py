@@ -357,8 +357,12 @@ class ModernGLRenderer:
                     self._joint_pos_for_occluder(h_i, joints_cam, img_px, frame_w, frame_h) for h_i in valid_h
                 ]
                 p_hand = np.mean(h_pts, axis=0).astype(np.float32)
-                # Extend slightly from wrist through palm center to cover fingertips.
-                p_tip = p_wr + 1.35 * (p_hand - p_wr)
+                # Extend from wrist through palm to fingertips (clamped to human hand length).
+                h_vec = 1.35 * (p_hand - p_wr)
+                h_len = float(np.linalg.norm(h_vec))
+                if h_len > 0.18:
+                    h_vec = h_vec * (0.18 / h_len)
+                p_tip = p_wr + h_vec
             else:
                 p_tip = p_wr + 0.32 * (p_wr - p_el)
             h_mat = segment_transform_matrix(p_wr, p_tip, hand_r)

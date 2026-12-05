@@ -8,7 +8,15 @@ from pathlib import Path
 import moderngl
 import numpy as np
 
-from tryon.body import LEFT_HIP, LEFT_SHOULDER, RIGHT_HIP, RIGHT_SHOULDER, BodyProfile
+from tryon.body import (
+    LEFT_HIP,
+    LEFT_KNEE,
+    LEFT_SHOULDER,
+    RIGHT_HIP,
+    RIGHT_KNEE,
+    RIGHT_SHOULDER,
+    BodyProfile,
+)
 from tryon.garments.mesh import GarmentMesh
 from tryon.garments.skeleton import MAX_SHADER_BONES, GarmentRig, default_body_profile
 from tryon.render.camera_math import to_gl_matrix_array
@@ -93,7 +101,9 @@ class GarmentRenderPass:
 
     def _should_draw(self, garment_type: str, vis: np.ndarray) -> bool:
         if garment_type == "pants":
-            return min(float(vis[LEFT_HIP]), float(vis[RIGHT_HIP])) >= _MIN_VIS
+            hips_ok = min(float(vis[LEFT_HIP]), float(vis[RIGHT_HIP])) >= 0.45
+            knees_ok = max(float(vis[LEFT_KNEE]), float(vis[RIGHT_KNEE])) >= 0.35
+            return hips_ok and knees_ok
         return min(float(vis[LEFT_SHOULDER]), float(vis[RIGHT_SHOULDER])) >= _MIN_VIS
 
     def _upload_mask(self, mask: np.ndarray | None) -> bool:
