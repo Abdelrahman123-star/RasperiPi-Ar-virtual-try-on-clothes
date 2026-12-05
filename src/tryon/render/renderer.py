@@ -333,16 +333,28 @@ class ModernGLRenderer:
         # Pixel-exact forearm + real hand landmarks (pinky/index/thumb) so raised arms/hands
         # cleanly occlude the shirt without carving holes beside the arm.
         arm_chains = (
-            (LEFT_ELBOW, LEFT_WRIST, (LEFT_PINKY, LEFT_INDEX, LEFT_THUMB)),
-            (RIGHT_ELBOW, RIGHT_WRIST, (RIGHT_PINKY, RIGHT_INDEX, RIGHT_THUMB)),
+            (LEFT_SHOULDER, LEFT_ELBOW, LEFT_WRIST, (LEFT_PINKY, LEFT_INDEX, LEFT_THUMB)),
+            (RIGHT_SHOULDER, RIGHT_ELBOW, RIGHT_WRIST, (RIGHT_PINKY, RIGHT_INDEX, RIGHT_THUMB)),
         )
+        bicep_r = self.config.radii.upper_arm * 0.85
         forearm_r = self.config.radii.forearm * 0.90
         hand_r = self.config.radii.forearm * 1.05
         skip_forearm = self._garment_pass.has_long_sleeves
-        for el_i, wr_i, hand_ids in arm_chains:
-            if vis[el_i] < _MIN_JOINT_VIS or vis[wr_i] < _MIN_JOINT_VIS:
+        for sh_i, el_i, wr_i, hand_ids in arm_chains:
+            if vis[el_i] < _MIN_JOINT_VIS:
                 continue
             p_el = self._joint_pos_for_occluder(el_i, joints_cam, img_px, frame_w, frame_h)
+            if not skip_forearm and vis[sh_i] >= _MIN_JOINT_VIS:
+                # Bare lower upper-arm (below short-sleeve cuff to elbow) so in 90 deg side views
+                # the real arm exits the short sleeve in front of the torso without piercing the sleeve.
+                p_sh = self._joint_pos_for_occluder(sh_i, joints_cam, img_px, frame_w, frame_h)
+                p_cuff = p_sh + 0.62 * (p_el - p_sh)
+                b_mat = segment_transform_matrix(p_cuff, p_el, bicep_r)
+                if b_mat is not None:
+                    self._occ_prog["u_model"].write(to_gl_matrix(b_mat))
+                    self._capsule_occ_vao.render()
+            if vis[wr_i] < _MIN_JOINT_VIS:
+                continue
             p_wr = self._joint_pos_for_occluder(wr_i, joints_cam, img_px, frame_w, frame_h)
             if not skip_forearm:
                 mat = segment_transform_matrix(p_el, p_wr, forearm_r)
