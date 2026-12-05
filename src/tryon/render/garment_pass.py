@@ -262,17 +262,7 @@ class GarmentRenderPass:
             self._prog["u_hem_y_bounds"].value = (item.y_min, item.y_max)
             self._prog["u_use_cloth"].value = 1.0 if item.mesh.layer > 0 else 0.0
 
-            # Pre-pass: subtle soft contact shadow around collar, cuffs, and hem (depth-write OFF).
-            if item.mesh.layer > 0:
-                self._ctx.screen.depth_mask = False
-                self._ctx.screen.use()
-                self._prog["u_shadow_pass"].value = 1.0
-                self._prog["u_normal_offset"].value = float(item.mesh.normal_offset_m) + 0.006
-                item.vao.render()
-                self._ctx.screen.depth_mask = True
-                self._ctx.screen.use()
-
-            # Main PBR garment pass.
+            # Main PBR garment pass (no expanded-silhouette halo onto background walls).
             self._prog["u_shadow_pass"].value = 0.0
             self._prog["u_normal_offset"].value = float(item.mesh.normal_offset_m)
             if item.tex is not None:

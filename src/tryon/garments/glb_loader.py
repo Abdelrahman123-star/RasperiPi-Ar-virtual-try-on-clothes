@@ -412,18 +412,18 @@ def _fit_parts_to_profile(
     y_sh_src = float(np.percentile(outer_upper[:, 1], 95)) if len(outer_upper) > 20 else y_max
     src_h_sh = max(y_sh_src - y_min, 1e-3)
 
-    # Fit torso half-width to actual shoulder span * chest ratio + ease (prevents wing-like sleeves).
-    target_half_w = 0.50 * profile.shoulder_width_m * profile.chest_width_ratio + spec.ease_m
+    # Fit torso half-width to actual shoulder span * chest ratio + ease + shoulder coverage margin.
+    target_half_w = 0.52 * profile.shoulder_width_m * profile.chest_width_ratio + spec.ease_m
     target_y_bot = -spec.hem_drop_m
-    # Shoulder seam sits ~3.8 cm above MediaPipe shoulder joint centers (top of deltoid/trapezius).
-    target_y_sh = profile.torso_length_m + 0.038
+    # Shoulder seam sits ~5.2 cm above MediaPipe shoulder joint centers so it covers the full deltoid.
+    target_y_sh = profile.torso_length_m + 0.052
     target_h_sh = max(target_y_sh - target_y_bot, 0.25)
     target_d = 2.0 * (0.31 * profile.shoulder_width_m + spec.ease_m)
 
     sx = target_half_w / src_half_w
     sy = target_h_sh / src_h_sh
-    # Keep tall stand-up collars (e.g. track jackets) below the chin (<= +9.5 cm above shoulder joint).
-    max_top_y = profile.torso_length_m + 0.095
+    # Keep tall stand-up collars (e.g. track jackets) below the chin (<= +10.0 cm above shoulder joint).
+    max_top_y = profile.torso_length_m + 0.100
     if (y_max - y_min) * sy + target_y_bot > max_top_y:
         sy = max((max_top_y - target_y_bot) / max(y_max - y_min, 1e-3), 0.25)
     sz = float(np.clip(target_d / src_d, sx * 0.78, sx * 1.18))
@@ -527,16 +527,21 @@ def _auto_skin_continuous(
     bids[:, 0], bids[:, 1] = BONE_PELVIS, BONE_SPINE
     bwts[:, 0], bwts[:, 1] = 1.0 - w_spine, w_spine
 
-    # Smooth sleeve transition anchored to the anatomical shoulder joint (not inflated by outer ease).
+    # Smooth sleeve transition anchored to the shoulder joint without grabbing waist/ribcage vertices.
     sh_x = float(abs(joints[LEFT_SHOULDER, 0]))
     sh_y = float(joints[LEFT_SHOULDER, 1])
-    armhole_x = min(sh_x * 0.80, torso_half_w * 0.88)
-    # Long sleeves drop well below sh_y - 0.28, so only gate Y near the torso boundary.
-    near_body_y_mask = _smoothstep_arr(sh_y - 0.28, sh_y - 0.08, y)
+    if bind_arm_angle_deg < 30.0:
+        # Short-sleeve tees hang close to the torso: keep armhole strictly above the armpit.
+        armhole_x = torso_half_w * 0.92
+        near_body_y_mask = _smoothstep_arr(sh_y - 0.16, sh_y - 0.04, y)
+    else:
+        # Outstretched A-pose long-sleeve / jacket: smooth shoulder-cap blend from anatomical shoulder.
+        armhole_x = min(sh_x * 0.82, torso_half_w * 0.88)
+        near_body_y_mask = _smoothstep_arr(sh_y - 0.22, sh_y - 0.06, y)
 
     for is_left in (True, False):
         side_x = x if is_left else -x
-        far_out = _smoothstep_arr(torso_half_w * 1.22, torso_half_w * 1.40, side_x)
+        far_out = _smoothstep_arr(torso_half_w * 1.24, torso_half_w * 1.42, side_x)
         y_gate = np.maximum(near_body_y_mask, far_out)
         w_arm = _smoothstep_arr(armhole_x, armhole_x + 0.12, side_x) * y_gate
         mask = w_arm > 1e-3

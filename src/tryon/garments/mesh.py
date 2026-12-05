@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 MAX_GARMENT_VERTICES = 20_000
 GARMENT_CONFIG_DIR = PROJECT_ROOT / "config" / "garments"
 DEFAULT_CACHE_DIR = PROJECT_ROOT / "data" / "cache" / "garments"
-CACHE_SCHEMA_VERSION = 14
+CACHE_SCHEMA_VERSION = 15
 
 
 @dataclass(frozen=True)
