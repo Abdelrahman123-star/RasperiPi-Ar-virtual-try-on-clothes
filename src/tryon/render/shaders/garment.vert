@@ -3,8 +3,9 @@
 uniform mat4 u_proj;
 uniform mat4 u_bones[16];
 uniform float u_normal_offset;
-uniform vec3 u_sway_vec;
 uniform vec2 u_hem_y_bounds;
+uniform sampler2D u_cloth_tex;
+uniform float u_use_cloth;
 
 in vec3 in_pos;
 in vec3 in_normal;
@@ -18,6 +19,8 @@ out vec3 v_view_pos;
 out vec4 v_clip_pos;
 out vec2 v_uv;
 out float v_ao;
+out vec3 v_bind_pos;
+out vec4 v_crease_weights;  // (l_elbow, r_elbow, l_armpit, r_armpit)
 
 // Convert pure orthonormal 3x3 rotation matrix to unit quaternion (x, y, z, w).
 vec4 mat3_to_quat(mat3 m) {
@@ -101,15 +104,34 @@ void main() {
     vec3 world_norm = normalize(quat_rotate(q_r, in_normal));
     vec3 pos_cam = quat_rotate(q_r, in_pos) + t_blend + world_norm * u_normal_offset;
 
-    // Gentle spring-damper inertia sway on the lower hem (0 on chest/shoulders).
-    float y_mid = mix(u_hem_y_bounds.x, u_hem_y_bounds.y, 0.42);
-    float hem_t = 1.0 - smoothstep(u_hem_y_bounds.x, max(y_mid, u_hem_y_bounds.x + 1e-3), in_pos.y);
-    pos_cam += u_sway_vec * (hem_t * hem_t);
+    // Verlet proxy-cage cloth deformation (sampled from 12x8 RGB32F displacement texture).
+    if (u_use_cloth > 0.5) {
+        float theta = atan(in_pos.z, -in_pos.x);
+        float u_cyl = fract(theta / 6.2831853 + 1.0);
+        float v_cyl = clamp(
+            (in_pos.y - u_hem_y_bounds.x) / max(u_hem_y_bounds.y - u_hem_y_bounds.x, 1e-3),
+            0.0,
+            1.0
+        );
+        // Keep outstretched sleeves anchored to arms; let torso/waist/hem flow with cloth cage.
+        float torso_fade = 1.0 - smoothstep(0.18, 0.28, abs(in_pos.x));
+        vec3 cloth_disp = texture(u_cloth_tex, vec2(u_cyl, v_cyl)).xyz;
+        pos_cam += cloth_disp * torso_fade;
+    }
+
+    // Dynamic crease masks peak at joint blend zones (4 * w0 * w1 == 1.0 at exact 50/50 joint).
+    float joint_peak = clamp(4.0 * w0 * w1, 0.0, 1.0);
+    float l_elbow = ((b0 == 3 && b1 == 4) || (b0 == 4 && b1 == 3)) ? joint_peak : 0.0;
+    float r_elbow = ((b0 == 5 && b1 == 6) || (b0 == 6 && b1 == 5)) ? joint_peak : 0.0;
+    float l_pit = ((b0 == 1 && b1 == 3) || (b0 == 3 && b1 == 1)) ? joint_peak : 0.0;
+    float r_pit = ((b0 == 1 && b1 == 5) || (b0 == 5 && b1 == 1)) ? joint_peak : 0.0;
 
     v_normal = world_norm;
     v_view_pos = pos_cam;
     v_uv = in_uv;
     v_ao = in_ao;
+    v_bind_pos = in_pos;
+    v_crease_weights = vec4(l_elbow, r_elbow, l_pit, r_pit);
     vec4 clip = u_proj * vec4(pos_cam, 1.0);
     v_clip_pos = clip;
     gl_Position = clip;

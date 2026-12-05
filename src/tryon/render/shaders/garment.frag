@@ -13,15 +13,21 @@ uniform sampler2D u_normal_tex;
 uniform float u_has_normal;
 uniform sampler2D u_orm_tex;
 uniform float u_has_orm;
+uniform sampler2D u_env_tex;
+uniform float u_has_env;
 uniform float u_black_floor;
 uniform float u_white_ceil;
 uniform float u_frame_seed;
+uniform vec4 u_bend_factors;  // (l_elbow_bend, r_elbow_bend, l_armpit_fold, r_armpit_fold)
+uniform float u_shadow_pass;
 
 in vec3 v_normal;
 in vec3 v_view_pos;
 in vec4 v_clip_pos;
 in vec2 v_uv;
 in float v_ao;
+in vec3 v_bind_pos;
+in vec4 v_crease_weights;
 
 out vec4 frag_color;
 
@@ -42,6 +48,19 @@ vec3 perturb_normal(vec3 geom_n, vec3 view_dir, vec2 uv) {
 }
 
 void main() {
+    // Soft skin contact-shadow pre-pass: casts a gentle dark rim around collar, cuffs, and hem.
+    if (u_shadow_pass > 0.5) {
+        vec3 gn = normalize(gl_FrontFacing ? v_normal : -v_normal);
+        vec3 vd = normalize(-v_view_pos);
+        float rim = 1.0 - clamp(dot(gn, vd), 0.0, 1.0);
+        float shadow_a = smoothstep(0.25, 0.85, rim) * 0.26 * u_alpha;
+        if (shadow_a < 0.01) {
+            discard;
+        }
+        frag_color = vec4(0.02, 0.02, 0.03, shadow_a);
+        return;
+    }
+
     // Optional soft person-mask silhouette clipping (prevents garment spill outside the body).
     float mask_alpha = 1.0;
     if (u_use_mask > 0.5) {
@@ -72,20 +91,35 @@ void main() {
         roughness = clamp(orm.g, 0.20, 0.96);
         metallic = clamp(orm.b, 0.0, 1.0);
     }
-    float ao = v_ao * tex_ao;
 
-    // Room-direction key light + opposite soft fill + hemisphere sky/floor bounce.
+    // Dynamic bend-driven wrinkle occlusion at elbows and armpits.
+    float bend_amt = dot(v_crease_weights, u_bend_factors);
+    float crease_wave = 0.5 + 0.5 * sin(v_bind_pos.y * 85.0 + v_bind_pos.x * 45.0);
+    float dynamic_wrinkle_ao = 1.0 - clamp(bend_amt * (0.14 + 0.16 * crease_wave), 0.0, 0.32);
+    float ao = v_ao * tex_ao * dynamic_wrinkle_ao;
+
+    // Room-direction key light + opposite soft fill + live 16x9 webcam environment IBL bounce.
     float ndotl = max(dot(n, key_dir), 0.0);
     float wrap = clamp((dot(n, key_dir) + 0.25) / 1.25, 0.0, 1.0);
     float fill = max(dot(n, fill_dir), 0.0) * 0.22;
     float hemi = mix(0.76, 1.12, n.y * 0.5 + 0.5);
+
+    vec3 env_bounce = u_ambient_tint;
+    if (u_has_env > 0.5) {
+        vec2 env_uv = vec2(clamp(n.x * 0.45 + 0.5, 0.05, 0.95), clamp(0.5 - n.y * 0.45, 0.05, 0.95));
+        vec3 env_sample = texture(u_env_tex, env_uv).rgb;
+        float env_lum = max(dot(env_sample, vec3(0.299, 0.587, 0.114)), 0.08);
+        // Normalize brightness while preserving real room color tint across shoulders/sides.
+        vec3 env_norm = clamp(env_sample / env_lum, 0.65, 1.35);
+        env_bounce = mix(u_ambient_tint, env_norm, 0.45);
+    }
 
     // Roughness-driven specular highlight (matte cotton vs satin/nylon/zippers) + cloth Fresnel sheen.
     vec3 half_v = normalize(key_dir + view_dir);
     float spec_pow = mix(96.0, 6.0, roughness * roughness);
     float spec_strength = mix(0.22, 0.02, roughness) + 0.32 * metallic;
     float spec = pow(max(dot(n, half_v), 0.0), spec_pow) * spec_strength * ao;
-    vec3 spec_tint = mix(vec3(1.0), albedo, metallic);
+    vec3 spec_tint = mix(env_bounce, albedo, metallic);
 
     float ndotv = clamp(dot(geom_n, view_dir), 0.0, 1.0);
     float sheen = pow(1.0 - ndotv, 2.8) * (0.04 + 0.05 * roughness) * ao;
@@ -100,7 +134,7 @@ void main() {
     vec3 diffuse_col = albedo * (1.0 - 0.55 * metallic) * diffuse_energy;
     vec3 spec_col = spec_tint * (spec + sheen) * back_tint;
 
-    vec3 lit = (diffuse_col + spec_col) * u_ambient_tint * exposure;
+    vec3 lit = (diffuse_col + spec_col) * env_bounce * exposure;
 
     // Match the webcam's real lifted shadow floor, highlight ceiling, and subtle sensor grain
     // so the 3D garment blends into live video instead of popping out like sterile CGI.

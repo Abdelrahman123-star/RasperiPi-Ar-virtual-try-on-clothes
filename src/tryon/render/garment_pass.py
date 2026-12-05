@@ -19,6 +19,7 @@ from tryon.body import (
     RIGHT_SHOULDER,
     BodyProfile,
 )
+from tryon.garments.cloth_sim import CLOTH_RINGS, CLOTH_SEGS, ClothProxySim, compute_arm_bend_factors
 from tryon.garments.mesh import GarmentMesh
 from tryon.garments.skeleton import MAX_SHADER_BONES, GarmentRig, default_body_profile
 from tryon.garments.textures import MAX_TEXTURE_SIZE, GarmentTexture
@@ -75,11 +76,13 @@ class GarmentRenderPass:
         self._mask_tex: moderngl.Texture | None = None
         self._mask_size: tuple[int, int] = (0, 0)
         self._last_mask_id: int = -1
-        # Lightweight 3D spring-damper for natural cloth hem inertia (<0.01 ms/frame).
-        self._sway_pos = np.zeros(3, dtype=np.float32)
-        self._sway_vel = np.zeros(3, dtype=np.float32)
-        self._prev_hip: np.ndarray | None = None
-        self._prev_sway_t: float | None = None
+        # Lightweight 8x12 Verlet proxy-cage cloth simulator uploaded as a tiny 12x8 RGB32F texture.
+        self._cloth_sim = ClothProxySim(rings=CLOTH_RINGS, segs=CLOTH_SEGS)
+        self._cloth_tex = ctx.texture((CLOTH_SEGS, CLOTH_RINGS), 3, dtype="f4")
+        self._cloth_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+        self._cloth_tex.repeat_x = True
+        self._cloth_tex.repeat_y = False
+        self._cloth_tex.write(self._cloth_sim.disp.tobytes())
 
     @property
     def garment_count(self) -> int:
@@ -200,29 +203,6 @@ class GarmentRenderPass:
             self._last_mask_id = mid
         return True
 
-    def _update_cloth_sway(self, joints_cam: np.ndarray) -> tuple[float, float, float]:
-        """Integrate a tiny damped harmonic spring driven by torso motion for hem inertia."""
-        now = time.perf_counter()
-        hip_c = 0.5 * (joints_cam[LEFT_HIP] + joints_cam[RIGHT_HIP])
-        if self._prev_hip is None or self._prev_sway_t is None:
-            self._prev_hip = hip_c.copy()
-            self._prev_sway_t = now
-            return (0.0, 0.0, 0.0)
-        dt = float(np.clip(now - self._prev_sway_t, 0.004, 0.05))
-        disp = hip_c - self._prev_hip
-        self._prev_hip = hip_c.copy()
-        self._prev_sway_t = now
-
-        # Clamp sudden tracking jumps so the hem never slingshots.
-        disp = np.clip(disp, -0.04, 0.04)
-        # Hem lags gently opposite to body motion, then settles via damped spring.
-        self._sway_pos -= disp * 0.55
-        accel = -58.0 * self._sway_pos - 11.5 * self._sway_vel
-        self._sway_vel += accel * dt
-        self._sway_pos += self._sway_vel * dt
-        self._sway_pos = np.clip(self._sway_pos, -0.032, 0.032)
-        return (float(self._sway_pos[0]), float(self._sway_pos[1] * 0.35), float(self._sway_pos[2]))
-
     def render(
         self,
         proj_bytes: bytes,
@@ -237,8 +217,9 @@ class GarmentRenderPass:
         black_floor: float = 0.05,
         white_ceil: float = 0.96,
         frame_seed: float = 0.0,
+        env_tex: moderngl.Texture | None = None,
     ) -> None:
-        """Compute LBS bone matrices and draw all active garments in layer order."""
+        """Step cloth proxy cage, compute DQS bone matrices, and draw contact shadows + garments."""
         if not self._items:
             return
         has_mask = use_mask_clipping and self._upload_mask(person_mask)
@@ -249,6 +230,19 @@ class GarmentRenderPass:
         else:
             self._prog["u_use_mask"].value = 0.0
 
+        # Step 96-particle Verlet cloth cage (<0.5 ms) and upload tiny 1.1 KB displacement grid.
+        cloth_disp = self._cloth_sim.step(joints_cam, time.perf_counter())
+        self._cloth_tex.write(np.ascontiguousarray(cloth_disp, dtype=np.float32).tobytes())
+        self._cloth_tex.use(location=5)
+        self._prog["u_cloth_tex"].value = 5
+
+        if env_tex is not None:
+            env_tex.use(location=6)
+            self._prog["u_env_tex"].value = 6
+            self._prog["u_has_env"].value = 1.0
+        else:
+            self._prog["u_has_env"].value = 0.0
+
         self._prog["u_proj"].write(proj_bytes)
         self._prog["u_brightness"].value = float(brightness)
         self._prog["u_ambient_tint"].value = ambient_tint
@@ -257,17 +251,30 @@ class GarmentRenderPass:
         self._prog["u_black_floor"].value = float(black_floor)
         self._prog["u_white_ceil"].value = float(white_ceil)
         self._prog["u_frame_seed"].value = float(frame_seed)
+        self._prog["u_bend_factors"].value = compute_arm_bend_factors(joints_cam, vis)
 
-        sway_vec = self._update_cloth_sway(joints_cam)
         for item in self._items:
             if not self._should_draw(item.mesh.garment_type, vis):
                 continue
             skin_mats = item.rig.compute_skin_matrices(joints_cam, visibility=vis)
             self._prog["u_bones"].write(to_gl_matrix_array(skin_mats, pad_to=MAX_SHADER_BONES))
             self._prog["u_color"].value = item.color
-            self._prog["u_normal_offset"].value = float(item.mesh.normal_offset_m)
-            self._prog["u_sway_vec"].value = sway_vec if item.mesh.layer > 0 else (0.0, 0.0, 0.0)
             self._prog["u_hem_y_bounds"].value = (item.y_min, item.y_max)
+            self._prog["u_use_cloth"].value = 1.0 if item.mesh.layer > 0 else 0.0
+
+            # Pre-pass: subtle soft contact shadow around collar, cuffs, and hem (depth-write OFF).
+            if item.mesh.layer > 0:
+                self._ctx.screen.depth_mask = False
+                self._ctx.screen.use()
+                self._prog["u_shadow_pass"].value = 1.0
+                self._prog["u_normal_offset"].value = float(item.mesh.normal_offset_m) + 0.006
+                item.vao.render()
+                self._ctx.screen.depth_mask = True
+                self._ctx.screen.use()
+
+            # Main PBR garment pass.
+            self._prog["u_shadow_pass"].value = 0.0
+            self._prog["u_normal_offset"].value = float(item.mesh.normal_offset_m)
             if item.tex is not None:
                 item.tex.use(location=2)
                 self._prog["u_albedo_tex"].value = 2
@@ -293,4 +300,5 @@ class GarmentRenderPass:
         if self._mask_tex is not None:
             self._mask_tex.release()
             self._mask_tex = None
+        self._cloth_tex.release()
         self._prog.release()

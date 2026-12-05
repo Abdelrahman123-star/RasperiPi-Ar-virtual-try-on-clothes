@@ -157,6 +157,7 @@ class ModernGLRenderer:
         self._last_levels = (0.05, 0.96)
         self._video_tex: moderngl.Texture | None = None
         self._video_size: tuple[int, int] = (0, 0)
+        self._env_tex: moderngl.Texture | None = None
         self._closed = False
 
         self._window = self._create_window(config)
@@ -279,6 +280,15 @@ class ModernGLRenderer:
         if frame_id != self._last_frame_id:
             rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
             self._video_tex.write(rgb.tobytes())
+            # Tiny 16x9 blurred room environment map for live IBL bounce (<0.05 ms).
+            env_small = cv2.resize(rgb, (16, 9), interpolation=cv2.INTER_AREA)
+            env_blur = cv2.GaussianBlur(env_small, (5, 5), 1.8)
+            if self._env_tex is None:
+                self._env_tex = self._ctx.texture((16, 9), 3)
+                self._env_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+                self._env_tex.repeat_x = False
+                self._env_tex.repeat_y = False
+            self._env_tex.write(np.ascontiguousarray(env_blur, dtype=np.uint8).tobytes())
             self._last_luminance = compute_frame_luminance(frame_bgr)
             self._last_ambient_tint = compute_frame_ambient_rgb(frame_bgr)
             ld = compute_frame_light_dir(frame_bgr)
@@ -557,6 +567,7 @@ class ModernGLRenderer:
                     black_floor=self._last_levels[0],
                     white_ceil=self._last_levels[1],
                     frame_seed=float(frame_id % 1000),
+                    env_tex=self._env_tex,
                 )
             else:
                 self._render_debug_meshes(proj_bytes, joints_cam, state.visibility, state.tracking_confidence)
@@ -593,6 +604,9 @@ class ModernGLRenderer:
         if self._video_tex is not None:
             self._video_tex.release()
             self._video_tex = None
+        if self._env_tex is not None:
+            self._env_tex.release()
+            self._env_tex = None
         self._ctx.release()
         glfw.destroy_window(self._window)
         glfw.terminate()
