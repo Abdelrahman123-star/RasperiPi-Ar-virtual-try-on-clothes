@@ -43,6 +43,9 @@ class GarmentRenderPass:
         )
         self._items: list[_GpuGarment] = []
         self._rig = GarmentRig(default_body_profile())
+        self._mask_tex: moderngl.Texture | None = None
+        self._mask_size: tuple[int, int] = (0, 0)
+        self._last_mask_id: int = -1
 
     @property
     def garment_count(self) -> int:
@@ -87,6 +90,24 @@ class GarmentRenderPass:
             return min(float(vis[LEFT_HIP]), float(vis[RIGHT_HIP])) >= _MIN_VIS
         return min(float(vis[LEFT_SHOULDER]), float(vis[RIGHT_SHOULDER])) >= _MIN_VIS
 
+    def _upload_mask(self, mask: np.ndarray | None) -> bool:
+        if mask is None or mask.ndim != 2 or mask.size == 0:
+            return False
+        mh, mw = mask.shape
+        if self._mask_tex is None or self._mask_size != (mw, mh):
+            if self._mask_tex is not None:
+                self._mask_tex.release()
+            self._mask_tex = self._ctx.texture((mw, mh), 1)
+            self._mask_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+            self._mask_size = (mw, mh)
+            self._last_mask_id = -1
+        mid = id(mask)
+        if mid != self._last_mask_id:
+            arr = np.ascontiguousarray(mask, dtype=np.uint8)
+            self._mask_tex.write(arr.tobytes())
+            self._last_mask_id = mid
+        return True
+
     def render(
         self,
         proj_bytes: bytes,
@@ -95,12 +116,22 @@ class GarmentRenderPass:
         brightness: float,
         ambient_tint: tuple[float, float, float],
         confidence: float,
+        person_mask: np.ndarray | None = None,
+        use_mask_clipping: bool = False,
     ) -> None:
         """Compute LBS bone matrices and draw all active garments in layer order."""
         if not self._items:
             return
         skin_mats = self._rig.compute_skin_matrices(joints_cam, visibility=vis)
         bones_bytes = to_gl_matrix_array(skin_mats, pad_to=MAX_SHADER_BONES)
+
+        has_mask = use_mask_clipping and self._upload_mask(person_mask)
+        if has_mask and self._mask_tex is not None:
+            self._mask_tex.use(location=1)
+            self._prog["u_person_mask"].value = 1
+            self._prog["u_use_mask"].value = 1.0
+        else:
+            self._prog["u_use_mask"].value = 0.0
 
         self._prog["u_proj"].write(proj_bytes)
         self._prog["u_bones"].write(bones_bytes)
@@ -118,4 +149,7 @@ class GarmentRenderPass:
 
     def close(self) -> None:
         self.clear()
+        if self._mask_tex is not None:
+            self._mask_tex.release()
+            self._mask_tex = None
         self._prog.release()

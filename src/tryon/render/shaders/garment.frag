@@ -5,15 +5,30 @@ uniform float u_alpha;
 uniform float u_brightness;
 uniform vec3 u_ambient_tint;
 uniform vec3 u_light_dir;
+uniform sampler2D u_person_mask;
+uniform float u_use_mask;
 
 in vec3 v_normal;
 in vec3 v_view_pos;
+in vec4 v_clip_pos;
 in vec2 v_uv;
 in float v_ao;
 
 out vec4 frag_color;
 
 void main() {
+    // Optional soft person-mask silhouette clipping (prevents garment spill outside the body).
+    float mask_alpha = 1.0;
+    if (u_use_mask > 0.5) {
+        vec2 ndc = v_clip_pos.xy / max(v_clip_pos.w, 1e-5);
+        vec2 screen_uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+        float person_m = texture(u_person_mask, screen_uv).r;
+        mask_alpha = smoothstep(0.15, 0.52, person_m);
+        if (mask_alpha < 0.02) {
+            discard;
+        }
+    }
+
     // Flip normal on interior back-faces (visible inside open collars, cuffs, and hems).
     vec3 n = normalize(gl_FrontFacing ? v_normal : -v_normal);
     vec3 view_dir = normalize(-v_view_pos);
@@ -40,5 +55,5 @@ void main() {
 
     // Gentle silhouette edge feathering so the garment blends softly into the webcam video.
     float edge_soft = smoothstep(0.0, 0.18, ndotv);
-    frag_color = vec4(clamp(lit, 0.0, 1.0), u_alpha * (0.25 + 0.75 * edge_soft));
+    frag_color = vec4(clamp(lit, 0.0, 1.0), u_alpha * mask_alpha * (0.25 + 0.75 * edge_soft));
 }

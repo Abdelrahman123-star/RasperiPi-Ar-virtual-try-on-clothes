@@ -128,6 +128,9 @@ def main(argv: list[str] | None = None) -> int:
     black_bg = np.zeros((h, w, 3), dtype=np.uint8)
 
     overlaps, spills, sh_errs, centers_x, centers_y, infer_ms = [], [], [], [], [], []
+    facing_flags: list[bool] = []
+    dropouts = 0
+    seen_first = False
     frame_source.start()
     t0 = time.perf_counter()
     fid = 0
@@ -146,8 +149,14 @@ def main(argv: list[str] | None = None) -> int:
             pose = tracker.process(rgb, int(now * 1000.0))
             dt_ms = (time.perf_counter() - ti) * 1000.0
             state = body.update(pose, bgr.shape[1], bgr.shape[0], now)
-            if now < args.warmup or state is None or state.mask is None:
+            if now < args.warmup:
                 continue
+            if state is None or state.mask is None:
+                if seen_first:
+                    dropouts += 1
+                continue
+            seen_first = True
+            facing_flags.append(state.facing_front)
 
             fid += 1
             renderer.render_frame(fid, black_bg, state, swap_buffers=False)
@@ -171,22 +180,22 @@ def main(argv: list[str] | None = None) -> int:
         print("No tracked frames with person mask captured. Stand in view of the webcam and retry.")
         return 1
 
-    jitter = (
-        math.hypot(
-            statistics.stdev(np.diff(centers_x).tolist()), statistics.stdev(np.diff(centers_y).tolist())
-        )
-        if len(centers_x) >= 3
-        else 0.0
-    )
+    step_dists = [
+        math.hypot(centers_x[i] - centers_x[i - 1], centers_y[i] - centers_y[i - 1])
+        for i in range(1, len(centers_x))
+    ]
+    jitter = statistics.fmean(step_dists) if step_dists else 0.0
+    p95_jitter = sorted(step_dists)[int(0.95 * (len(step_dists) - 1))] if step_dists else 0.0
+    facing_flips = sum(1 for i in range(1, len(facing_flags)) if facing_flags[i] != facing_flags[i - 1])
     ms_s = sorted(infer_ms)
     p95 = ms_s[int(0.95 * (len(ms_s) - 1))]
     print(f"Machine          : {machine_name()}")
-    print(f"Frames evaluated : {len(overlaps)}")
+    print(f"Frames evaluated : {len(overlaps)} (dropouts={dropouts}, facing_flips={facing_flips})")
     print(f"Torso overlap    : {statistics.fmean(overlaps):.1f}% (higher = better coverage)")
     print(f"Spill outside    : {statistics.fmean(spills):.1f}% (lower = less oversized/shifted)")
     if sh_errs:
         print(f"Shoulder err     : {statistics.fmean(sh_errs):.1f} px (lower = tighter shoulder fit)")
-    print(f"Frame jitter     : {jitter:.2f} px")
+    print(f"Frame jitter     : mean {jitter:.2f} px | p95 {p95_jitter:.2f} px")
     print(f"Pose inference   : p50 {statistics.median(infer_ms):.1f} ms | p95 {p95:.1f} ms")
     return 0
 

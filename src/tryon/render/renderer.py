@@ -90,6 +90,7 @@ class RenderConfig:
     fov_horizontal_deg: float = 70.0
     near_m: float = 0.1
     far_m: float = 20.0
+    mask_clipping: bool = True
     occluder_scale: float = 0.92
     radii: CapsuleRadii = CapsuleRadii()
     visible: bool = True
@@ -137,6 +138,7 @@ class ModernGLRenderer:
     def __init__(self, config: RenderConfig) -> None:
         self.config = config
         self.occluders_enabled = True
+        self.mask_clipping = config.mask_clipping
         self.view_mode = "garments"
         self._actions: list[str] = []
         self._last_frame_id = -1
@@ -232,6 +234,9 @@ class ModernGLRenderer:
         elif key == glfw.KEY_O:
             self.occluders_enabled = not self.occluders_enabled
             log.info("Depth-only occluders: %s", "ON" if self.occluders_enabled else "OFF")
+        elif key == glfw.KEY_K:
+            self.mask_clipping = not self.mask_clipping
+            log.info("Person-mask silhouette clipping: %s", "ON" if self.mask_clipping else "OFF")
         elif key == glfw.KEY_M:
             idx = (_VIEW_MODES.index(self.view_mode) + 1) % len(_VIEW_MODES)
             self.view_mode = _VIEW_MODES[idx]
@@ -318,6 +323,10 @@ class ModernGLRenderer:
                 if mat is not None:
                     self._occ_prog["u_model"].write(to_gl_matrix(mat))
                     self._capsule_occ_vao.render()
+                # Hand sphere at extended wrist prevents garment showing through open palm/fingers.
+                hand_mat = sphere_transform_matrix(p_b_ext, self.config.radii.forearm * 1.25)
+                self._occ_prog["u_model"].write(to_gl_matrix(hand_mat))
+                self._sphere_occ_vao.render()
 
             # Neck cylinder hides the back collar behind the real neck while keeping the front collar visible.
             if min(vis[LEFT_SHOULDER], vis[RIGHT_SHOULDER], vis[NOSE]) >= _MIN_JOINT_VIS:
@@ -436,6 +445,8 @@ class ModernGLRenderer:
                     self._last_luminance,
                     self._last_ambient_tint,
                     state.tracking_confidence,
+                    person_mask=state.mask,
+                    use_mask_clipping=self.mask_clipping,
                 )
             else:
                 self._render_debug_meshes(proj_bytes, joints_cam, state.visibility, state.tracking_confidence)
@@ -493,6 +504,7 @@ def create_renderer(
         fov_horizontal_deg=float(cfg["camera"]["fov_horizontal_deg"]),
         near_m=float(r["near_m"]),
         far_m=float(r["far_m"]),
+        mask_clipping=bool(r.get("mask_clipping", True)),
         occluder_scale=float(r["occluder_scale"]),
         radii=CapsuleRadii(
             torso_x=float(rad["torso_x"]),

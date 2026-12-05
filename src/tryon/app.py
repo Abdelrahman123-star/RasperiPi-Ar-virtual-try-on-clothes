@@ -317,15 +317,20 @@ def _format_gl_title(
 ) -> str:
     mode = renderer.view_mode.capitalize()
     occ = "ON" if renderer.occluders_enabled else "OFF"
-    pose_txt = f"Yaw {math.degrees(state.yaw):+5.1f}d | Z {state.depth_m:.2f}m" if state else "No pose"
+    msk = "ON" if renderer.mask_clipping else "OFF"
+    if state is not None:
+        face = "F" if state.facing_front else "B"
+        pose_txt = f"Yaw {math.degrees(state.yaw):+5.1f}d({face}) Z {state.depth_m:.2f}m"
+    else:
+        pose_txt = "No pose"
     cal_txt = (
         f"Cal {int(calibrator.progress(now_s) * 100)}%"
         if calibrator.active
-        else "[G]outfit [M]ode [O]cc [C]al [Q]uit"
+        else "[G]outfit [M]ode [O]cc [K]mask [C]al [Q]uit"
     )
     return (
         f"AR Mirror | R:{r_fps:4.1f} P:{pose_fps:4.1f} | {pose_txt} | "
-        f"{mode}({outfit_label}) Occ:{occ} | {cal_txt}"
+        f"{mode}({outfit_label}) Occ:{occ} Mask:{msk} | {cal_txt}"
     )
 
 

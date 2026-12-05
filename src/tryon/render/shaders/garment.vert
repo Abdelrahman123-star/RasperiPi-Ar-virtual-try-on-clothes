@@ -13,6 +13,7 @@ in float in_ao;
 
 out vec3 v_normal;
 out vec3 v_view_pos;
+out vec4 v_clip_pos;
 out vec2 v_uv;
 out float v_ao;
 
@@ -28,5 +29,7 @@ void main() {
     v_view_pos = skinned_pos.xyz;
     v_uv = in_uv;
     v_ao = in_ao;
-    gl_Position = u_proj * skinned_pos;
+    vec4 clip = u_proj * skinned_pos;
+    v_clip_pos = clip;
+    gl_Position = clip;
 }
