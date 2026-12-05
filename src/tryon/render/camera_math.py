@@ -90,6 +90,26 @@ def body_root_world_pos(
     return np.array([x_m, y_m, -depth_m], dtype=np.float32)
 
 
+def unproject_joint_at_depth(
+    px: np.ndarray,
+    z_cam: float,
+    frame_w: int,
+    frame_h: int,
+    fov_horizontal_deg: float,
+) -> np.ndarray:
+    """Unproject a 2D pixel (u, v) into OpenGL camera space at exact camera depth `z_cam` (< 0)."""
+    focal_px = compute_focal_px(frame_w, fov_horizontal_deg)
+    d = max(-float(z_cam), 0.25)
+    return np.array(
+        [
+            (float(px[0]) - frame_w * 0.5) * d / focal_px,
+            -(float(px[1]) - frame_h * 0.5) * d / focal_px,
+            float(z_cam),
+        ],
+        dtype=np.float32,
+    )
+
+
 def _image_matched_depth(
     state: BodyState,
     frame_w: int,

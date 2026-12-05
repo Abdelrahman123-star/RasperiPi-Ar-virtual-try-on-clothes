@@ -24,6 +24,7 @@ from tryon.render.camera_math import (
     segment_transform_matrix,
     sphere_transform_matrix,
     to_gl_matrix,
+    unproject_joint_at_depth,
 )
 from tryon.render.primitives import build_capsule_mesh, build_fullscreen_quad, build_sphere_mesh
 from tryon.render.renderer import CapsuleRadii, ModernGLRenderer, RenderConfig
@@ -75,6 +76,19 @@ def test_body_root_unprojection_round_trips_to_screen_pixel():
     v_px = (0.5 - ndc[1] * 0.5) * h
     assert abs(u_px - target_px[0]) < 0.1
     assert abs(v_px - target_px[1]) < 0.1
+
+
+def test_unproject_joint_at_depth_hits_exact_pixel():
+    w, h, fov = 1280, 720, 70.0
+    px = np.array([910.0, 480.0], dtype=np.float32)
+    pt = unproject_joint_at_depth(px, z_cam=-1.35, frame_w=w, frame_h=h, fov_horizontal_deg=fov)
+    p = perspective_matrix(fov, w / h, 0.1, 20.0)
+    clip = p @ np.array([pt[0], pt[1], pt[2], 1.0], dtype=np.float32)
+    ndc = clip[:3] / clip[3]
+    u_px = (ndc[0] * 0.5 + 0.5) * w
+    v_px = (0.5 - ndc[1] * 0.5) * h
+    assert abs(u_px - 910.0) < 0.1
+    assert abs(v_px - 480.0) < 0.1
 
 
 def test_place_body_joints_aligns_shoulders_even_when_hips_offscreen():
