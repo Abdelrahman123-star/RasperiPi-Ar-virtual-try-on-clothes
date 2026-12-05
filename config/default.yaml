@@ -44,7 +44,7 @@ render:
   target_fps: 30
   near_m: 0.1
   far_m: 20.0
-  mask_clipping: true      # soft person-mask silhouette clipping in garment shader ([K] toggles)
+  mask_clipping: false     # disabled for loose garments (prevents mask-edge wobble; [K] toggles)
   occluder_scale: 0.92     # slightly tighter than debug capsules so all-limbs mode avoids z-fighting
   capsule_radii_m:
     torso_x: 0.17          # minimum half-width (meters; scales up with tracked shoulders)

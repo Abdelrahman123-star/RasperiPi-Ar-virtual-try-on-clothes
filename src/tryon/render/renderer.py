@@ -97,7 +97,7 @@ class RenderConfig:
     fov_horizontal_deg: float = 70.0
     near_m: float = 0.1
     far_m: float = 20.0
-    mask_clipping: bool = True
+    mask_clipping: bool = False
     occluder_scale: float = 0.92
     radii: CapsuleRadii = CapsuleRadii()
     visible: bool = True
@@ -563,7 +563,7 @@ def create_renderer(
         fov_horizontal_deg=float(cfg["camera"]["fov_horizontal_deg"]),
         near_m=float(r["near_m"]),
         far_m=float(r["far_m"]),
-        mask_clipping=bool(r.get("mask_clipping", True)),
+        mask_clipping=bool(r.get("mask_clipping", False)),
         occluder_scale=float(r["occluder_scale"]),
         radii=CapsuleRadii(
             torso_x=float(rad["torso_x"]),

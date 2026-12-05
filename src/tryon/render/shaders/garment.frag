@@ -53,7 +53,7 @@ void main() {
 
     vec3 lit = (u_color * diffuse + vec3(sheen * back_tint)) * u_ambient_tint * exposure;
 
-    // Gentle silhouette edge feathering so the garment blends softly into the webcam video.
-    float edge_soft = smoothstep(0.0, 0.18, ndotv);
-    frag_color = vec4(clamp(lit, 0.0, 1.0), u_alpha * mask_alpha * (0.25 + 0.75 * edge_soft));
+    // Subtle silhouette anti-aliasing without making shirt edges look transparent.
+    float edge_soft = smoothstep(0.0, 0.12, ndotv);
+    frag_color = vec4(clamp(lit, 0.0, 1.0), u_alpha * mask_alpha * (0.78 + 0.22 * edge_soft));
 }
