@@ -308,11 +308,87 @@ def _recompute_normals(positions: np.ndarray, indices: np.ndarray, ref_normals: 
     # Keep orientation consistent with averaged source normals.
     flip = np.sum(normals * ref_normals, axis=1) < 0.0
     normals[flip] = -normals[flip]
+
+    # Weld normals across duplicate UV-seam vertices sharing the same 3D position (<= 0.5 mm)
+    # so shoulder/sleeve UV borders never show hard lighting crease lines.
+    if len(positions) > 0:
+        origin = positions.min(axis=0)
+        q = np.round((positions - origin) / 0.0005).astype(np.int64)
+        packed = (q[:, 0] << 40) ^ (q[:, 1] << 20) ^ q[:, 2]
+        _, inv = np.unique(packed, return_inverse=True)
+        n_grp = int(inv.max()) + 1
+        if n_grp < len(positions):
+            welded = np.zeros((n_grp, 3), dtype=np.float32)
+            for c in range(3):
+                welded[:, c] = np.bincount(inv, weights=normals[:, c], minlength=n_grp)
+            normals = welded[inv]
+
     norms = np.linalg.norm(normals, axis=1, keepdims=True)
     safe = np.where(norms > 1e-6, norms, 1.0)
     out = normals / safe
     out[norms[:, 0] <= 1e-6] = ref_normals[norms[:, 0] <= 1e-6]
     return out.astype(np.float32)
+
+
+def _subdivide_phong_once(part: _RawPart) -> _RawPart:
+    """1-to-4 Phong midpoint subdivision for low-poly .glb meshes (<= 4500 verts -> ~15k verts).
+
+    Curves blocky 5-6 cm sleeve polygons into smooth cylinders while keeping UV seams crack-free
+    because normals are pre-welded across identical 3D positions.
+    """
+    n_v = len(part.positions)
+    tris = part.indices.reshape(-1, 3)
+    n_t = len(tris)
+    if n_v > 4500 or n_t > 8500 or n_t < 10:
+        return part
+
+    # Build unique undirected edges (min_id, max_id) preserving UV-seam splits cleanly.
+    e01 = np.sort(tris[:, [0, 1]], axis=1)
+    e12 = np.sort(tris[:, [1, 2]], axis=1)
+    e20 = np.sort(tris[:, [2, 0]], axis=1)
+    all_edges = np.vstack([e01, e12, e20]).astype(np.int64)
+    edge_keys = (all_edges[:, 0] << 32) | all_edges[:, 1]
+    uniq_keys, first_idx, inv = np.unique(edge_keys, return_index=True, return_inverse=True)
+    n_e = len(uniq_keys)
+    if n_v + n_e > MAX_GARMENT_VERTICES:
+        return part
+
+    u_edges = all_edges[first_idx]
+    ia, ib = u_edges[:, 0], u_edges[:, 1]
+    pa, pb = part.positions[ia], part.positions[ib]
+    na, nb = part.normals[ia], part.normals[ib]
+
+    # Phong tessellation midpoint: project linear midpoint gently onto endpoint tangent planes.
+    mid = 0.5 * (pa + pb)
+    proj_a = mid - np.sum((mid - pa) * na, axis=1, keepdims=True) * na
+    proj_b = mid - np.sum((mid - pb) * nb, axis=1, keepdims=True) * nb
+    mid_pos = (0.65 * mid + 0.35 * 0.5 * (proj_a + proj_b)).astype(np.float32)
+
+    mid_nrm = na + nb
+    n_len = np.linalg.norm(mid_nrm, axis=1, keepdims=True)
+    mid_nrm = np.where(n_len > 1e-6, mid_nrm / np.maximum(n_len, 1e-6), na).astype(np.float32)
+
+    new_pos = np.vstack([part.positions, mid_pos]).astype(np.float32)
+    new_nrm = np.vstack([part.normals, mid_nrm]).astype(np.float32)
+    new_uvs: np.ndarray | None = None
+    if part.uvs is not None:
+        mid_uv = (0.5 * (part.uvs[ia] + part.uvs[ib])).astype(np.float32)
+        new_uvs = np.vstack([part.uvs, mid_uv]).astype(np.float32)
+
+    m01 = (inv[:n_t] + n_v).astype(np.uint32)
+    m12 = (inv[n_t : 2 * n_t] + n_v).astype(np.uint32)
+    m20 = (inv[2 * n_t :] + n_v).astype(np.uint32)
+    v0, v1, v2 = tris[:, 0], tris[:, 1], tris[:, 2]
+    new_tris = np.vstack(
+        [
+            np.stack([v0, m01, m20], axis=1),
+            np.stack([v1, m12, m01], axis=1),
+            np.stack([v2, m20, m12], axis=1),
+            np.stack([m01, m12, m20], axis=1),
+        ]
+    ).astype(np.uint32)
+    final_nrm = _recompute_normals(new_pos, new_tris.reshape(-1), new_nrm)
+    return _RawPart(part.role, new_pos, final_nrm, new_tris.reshape(-1), uvs=new_uvs)
 
 
 def _decimate_part(part: _RawPart, cell_size_m: float) -> _RawPart:
@@ -897,6 +973,8 @@ def load_glb_garment(glb_path: Path, spec: GarmentSpec, profile: BodyProfile) ->
         decimated.indices,
         uvs=decimated.uvs,
     )
+    # Smoothly subdivide low-poly .glb meshes (< 4.5k verts) so sleeves & elbows curve naturally.
+    decimated = _subdivide_phong_once(decimated)
     bids, bwts = _auto_skin_continuous(decimated.positions, torso_half_w, profile, spec.bind_arm_angle_deg)
     ao = _bake_cloth_ao(decimated.positions, decimated.normals, decimated.indices, torso_half_w, sh_y)
     # Preserve native .glb TEXCOORD_0 when an embedded texture exists; else use cylindrical front/back UVs.

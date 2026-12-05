@@ -211,9 +211,14 @@ class ModernGLRenderer:
         glfw.window_hint(glfw.CONTEXT_VERSION_MINOR, 3)
         glfw.window_hint(glfw.OPENGL_PROFILE, glfw.OPENGL_CORE_PROFILE)
         glfw.window_hint(glfw.DEPTH_BITS, 24)
+        glfw.window_hint(glfw.SAMPLES, 4)
         glfw.window_hint(glfw.VISIBLE, glfw.TRUE if cfg.visible else glfw.FALSE)
         monitor = glfw.get_primary_monitor() if (cfg.fullscreen and cfg.visible) else None
         window = glfw.create_window(cfg.width, cfg.height, cfg.title, monitor, None)
+        if not window:
+            # Graceful fallback if a driver/headless surface rejects 4x MSAA.
+            glfw.window_hint(glfw.SAMPLES, 0)
+            window = glfw.create_window(cfg.width, cfg.height, cfg.title, monitor, None)
         if not window:
             glfw.terminate()
             raise RuntimeError("glfw.create_window() failed for OpenGL 3.3 core context")

@@ -83,13 +83,14 @@ void main() {
     // Sample PBR albedo, AO, roughness, and metallic maps when present.
     vec3 albedo = (u_has_tex > 0.5) ? texture(u_albedo_tex, v_uv).rgb : u_color;
     float tex_ao = 1.0;
-    float roughness = 0.84;
+    float roughness = 0.86;
     float metallic = 0.0;
     if (u_has_orm > 0.5) {
         vec3 orm = texture(u_orm_tex, v_uv).rgb;
-        tex_ao = mix(1.0, clamp(orm.r, 0.25, 1.0), 0.75);
-        roughness = clamp(orm.g, 0.20, 0.96);
-        metallic = clamp(orm.b, 0.0, 1.0);
+        tex_ao = mix(1.0, clamp(orm.r, 0.30, 1.0), 0.72);
+        // Real fabric rarely drops below ~0.52 roughness (prevents wet-plastic specular blobs).
+        roughness = clamp(mix(0.52, 0.96, orm.g), 0.52, 0.96);
+        metallic = clamp(orm.b * 0.75, 0.0, 0.75);
     }
 
     // Dynamic bend-driven wrinkle occlusion at elbows and armpits.
@@ -100,9 +101,9 @@ void main() {
 
     // Room-direction key light + opposite soft fill + live 16x9 webcam environment IBL bounce.
     float ndotl = max(dot(n, key_dir), 0.0);
-    float wrap = clamp((dot(n, key_dir) + 0.25) / 1.25, 0.0, 1.0);
-    float fill = max(dot(n, fill_dir), 0.0) * 0.22;
-    float hemi = mix(0.76, 1.12, n.y * 0.5 + 0.5);
+    float wrap = clamp((dot(n, key_dir) + 0.30) / 1.30, 0.0, 1.0);
+    float fill = max(dot(n, fill_dir), 0.0) * 0.24;
+    float hemi = mix(0.78, 1.10, n.y * 0.5 + 0.5);
 
     vec3 env_bounce = u_ambient_tint;
     if (u_has_env > 0.5) {
@@ -114,35 +115,37 @@ void main() {
         env_bounce = mix(u_ambient_tint, env_norm, 0.45);
     }
 
-    // Roughness-driven specular highlight (matte cotton vs satin/nylon/zippers) + cloth Fresnel sheen.
+    // Cloth-calibrated specular (subtle soft fabric sheen, never wet-plastic blobs).
     vec3 half_v = normalize(key_dir + view_dir);
-    float spec_pow = mix(96.0, 6.0, roughness * roughness);
-    float spec_strength = mix(0.22, 0.02, roughness) + 0.32 * metallic;
+    float spec_pow = mix(36.0, 6.0, roughness * roughness);
+    float spec_strength = mix(0.10, 0.015, roughness) + 0.22 * metallic;
     float spec = pow(max(dot(n, half_v), 0.0), spec_pow) * spec_strength * ao;
     vec3 spec_tint = mix(env_bounce, albedo, metallic);
 
     float ndotv = clamp(dot(geom_n, view_dir), 0.0, 1.0);
-    float sheen = pow(1.0 - ndotv, 2.8) * (0.04 + 0.05 * roughness) * ao;
+    float sheen = pow(1.0 - ndotv, 3.0) * (0.03 + 0.04 * roughness) * ao;
 
     // Fine non-repeating micro-grain (kept subtle when normal map already supplies weave detail).
     float grain_amt = (u_has_normal > 0.5) ? 0.004 : 0.012;
     float grain = (1.0 - grain_amt) + grain_amt * fract(sin(dot(floor(v_uv * 260.0), vec2(12.9898, 78.233))) * 43758.5453);
 
     float back_tint = gl_FrontFacing ? 1.0 : 0.76;
-    float exposure = clamp(0.54 + 0.78 * u_brightness, 0.42, 1.22);
-    float diffuse_energy = (0.22 + 0.52 * ndotl + 0.20 * wrap + fill) * hemi * ao * back_tint * grain;
-    vec3 diffuse_col = albedo * (1.0 - 0.55 * metallic) * diffuse_energy;
+    float exposure = clamp(0.56 + 0.76 * u_brightness, 0.44, 1.18);
+    float diffuse_energy = (0.24 + 0.50 * ndotl + 0.20 * wrap + fill) * hemi * ao * back_tint * grain;
+    vec3 diffuse_col = albedo * (1.0 - 0.50 * metallic) * diffuse_energy;
     vec3 spec_col = spec_tint * (spec + sheen) * back_tint;
 
     vec3 lit = (diffuse_col + spec_col) * env_bounce * exposure;
+    // Soft ACES filmic highlight rolloff so bright folds look natural like a real camera.
+    lit = (lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14);
 
     // Match the webcam's real lifted shadow floor, highlight ceiling, and subtle sensor grain
     // so the 3D garment blends into live video instead of popping out like sterile CGI.
     lit = mix(vec3(u_black_floor), vec3(u_white_ceil), clamp(lit, 0.0, 1.0));
     float cam_noise = fract(sin(dot(gl_FragCoord.xy + vec2(u_frame_seed * 17.3, u_frame_seed * 31.7), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-    lit = clamp(lit + vec3(cam_noise * 0.022), 0.0, 1.0);
+    lit = clamp(lit + vec3(cam_noise * 0.020), 0.0, 1.0);
 
     // Soft silhouette edge blending to match natural webcam softness.
-    float edge_soft = smoothstep(0.0, 0.16, ndotv);
-    frag_color = vec4(lit, u_alpha * mask_alpha * (0.68 + 0.32 * edge_soft));
+    float edge_soft = smoothstep(0.0, 0.18, ndotv);
+    frag_color = vec4(lit, u_alpha * mask_alpha * (0.72 + 0.28 * edge_soft));
 }
