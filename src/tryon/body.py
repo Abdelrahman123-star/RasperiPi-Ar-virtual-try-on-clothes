@@ -460,10 +460,13 @@ class BodyModel:
         max_depth_m: float = 6.0,
         facing_enter_vis: float = 0.60,
         facing_exit_vis: float = 0.40,
+        facing_back_yaw_deg: float = 105.0,
+        facing_front_yaw_deg: float = 80.0,
         max_yaw_rate_rad_s: float = 6.0,
-        hip_blend_width_m: float = 0.12,
+        hip_blend_width_m: float = 0.09,
         hold_timeout_s: float = 0.30,
         fade_duration_s: float = 0.30,
+        fade_in_duration_s: float = 0.20,
         profile: BodyProfile | None = None,
     ) -> None:
         self.fov_horizontal_deg = fov_horizontal_deg
@@ -472,10 +475,13 @@ class BodyModel:
         self.max_depth_m = max_depth_m
         self.facing_enter_vis = facing_enter_vis
         self.facing_exit_vis = facing_exit_vis
+        self.facing_back_yaw_deg = facing_back_yaw_deg
+        self.facing_front_yaw_deg = facing_front_yaw_deg
         self.max_yaw_rate_rad_s = max_yaw_rate_rad_s
         self.hip_blend_width_m = hip_blend_width_m
         self.hold_timeout_s = hold_timeout_s
         self.fade_duration_s = fade_duration_s
+        self.fade_in_duration_s = fade_in_duration_s
         self.profile = profile
 
         self._joints_filter = OneEuroFilter(min_cutoff, beta, d_cutoff)
@@ -487,6 +493,8 @@ class BodyModel:
         self._last_yaw: float | None = None
         self._last_t: float | None = None
         self._last_state: BodyState | None = None
+        self._was_lost = False
+        self._reacquire_start_t: float | None = None
 
     def reset(self) -> None:
         """Reset smoothing filters and temporal tracking state."""
@@ -498,12 +506,23 @@ class BodyModel:
         self._last_yaw = None
         self._last_t = None
         self._last_state = None
+        self._was_lost = False
+        self._reacquire_start_t = None
 
-    def _update_facing(self, visibility: np.ndarray) -> bool:
+    def _update_facing(self, joints_m: np.ndarray, visibility: np.ndarray, yaw_rad: float) -> bool:
         face_vis = float(np.mean(visibility[[NOSE, LEFT_EYE, RIGHT_EYE]]))
-        if self._facing_front and face_vis < self.facing_exit_vis:
-            self._facing_front = False
-        elif not self._facing_front and face_vis > self.facing_enter_vis:
+        abs_yaw_deg = abs(math.degrees(math.atan2(math.sin(yaw_rad), math.cos(yaw_rad))))
+        sh_c = 0.5 * (joints_m[LEFT_SHOULDER] + joints_m[RIGHT_SHOULDER])
+        nose_behind = float(joints_m[NOSE, 2] - sh_c[2]) < -0.02
+
+        if self._facing_front:
+            if (
+                face_vis < self.facing_exit_vis
+                or abs_yaw_deg > self.facing_back_yaw_deg
+                or (abs_yaw_deg > 85.0 and nose_behind)
+            ):
+                self._facing_front = False
+        elif face_vis > self.facing_enter_vis and abs_yaw_deg < self.facing_front_yaw_deg and not nose_behind:
             self._facing_front = True
         return self._facing_front
 
@@ -527,6 +546,8 @@ class BodyModel:
         if elapsed <= self.hold_timeout_s:
             return self._last_state
         if self.fade_duration_s <= 0 or elapsed >= self.hold_timeout_s + self.fade_duration_s:
+            self._was_lost = True
+            self._reacquire_start_t = None
             return None
         conf = 1.0 - (elapsed - self.hold_timeout_s) / self.fade_duration_s
         s = self._last_state
@@ -567,7 +588,18 @@ class BodyModel:
         img_px_smooth = self._img_filter(img_px, t_s)
 
         yaw = self._update_yaw(joints, pose.visibility, t_s)
-        facing_front = self._update_facing(pose.visibility)
+        facing_front = self._update_facing(joints, pose.visibility, yaw)
+
+        if self._was_lost:
+            self._was_lost = False
+            self._reacquire_start_t = t_s if self.fade_in_duration_s > 0 else None
+        if self._reacquire_start_t is not None:
+            elapsed_in = max(0.0, t_s - self._reacquire_start_t)
+            conf = float(np.clip(0.05 + 0.95 * (elapsed_in / max(self.fade_in_duration_s, 1e-3)), 0.05, 1.0))
+            if conf >= 0.999:
+                self._reacquire_start_t = None
+        else:
+            conf = 1.0
 
         focal_px = compute_focal_px(frame_width_px, self.fov_horizontal_deg)
         raw_depth = estimate_depth_from_segments(
@@ -612,7 +644,7 @@ class BodyModel:
             shoulder_center=sh_c,
             neck=neck,
             spine=spine,
-            tracking_confidence=1.0,
+            tracking_confidence=conf,
         )
         self._last_t = t_s
         self._last_state = state
@@ -632,10 +664,13 @@ def create_body_model(cfg: dict[str, Any], profile: BodyProfile | None = None) -
         max_depth_m=float(bd["max_depth_m"]),
         facing_enter_vis=float(bd["facing_enter_vis"]),
         facing_exit_vis=float(bd["facing_exit_vis"]),
+        facing_back_yaw_deg=float(bd.get("facing_back_yaw_deg", 105.0)),
+        facing_front_yaw_deg=float(bd.get("facing_front_yaw_deg", 80.0)),
         max_yaw_rate_rad_s=float(bd["max_yaw_rate_rad_s"]),
         hip_blend_width_m=float(bd["hip_blend_width_m"]),
         hold_timeout_s=float(bd["hold_timeout_s"]),
         fade_duration_s=float(bd["fade_duration_s"]),
+        fade_in_duration_s=float(bd.get("fade_in_duration_s", 0.20)),
         profile=profile,
     )
 
