@@ -1,8 +1,8 @@
 # PROGRESS (agent updates this at the end of every task)
 
 ## Current status
-- Phase: 5 (Textures and patterns — implemented & unit/GL tested, awaiting user live check & approval)
-- Last approved phase: 4 (Occlusion, facing logic and stability)
+- Phase: 5 (approved — ready for Phase 6: Wardrobe integration and outfits)
+- Last approved phase: 5 (Textures and patterns)
 
 ## Benchmarks (measured; append rows, never edit old ones)
 | Date | Machine | Source | Resolution | Pose model | Pose FPS | p50 ms | p95 ms | Render FPS | Temp | Notes |
