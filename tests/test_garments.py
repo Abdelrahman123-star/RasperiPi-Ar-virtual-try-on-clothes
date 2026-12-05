@@ -18,13 +18,18 @@ from tryon.body import (
 )
 from tryon.garments import (
     MAX_GARMENT_VERTICES,
+    MAX_TEXTURE_SIZE,
     NUM_BONES,
     GarmentRig,
     build_bind_joints,
     default_body_profile,
+    discover_glb_garments,
+    extract_glb_embedded_texture,
     generate_garment,
+    infer_glb_spec,
     load_garment_spec,
     load_or_generate_garment,
+    load_or_generate_glb_garment,
 )
 from tryon.pose import NUM_LANDMARKS
 from tryon.render.camera_math import to_gl_matrix_array
@@ -162,6 +167,34 @@ def test_glb_longsleeve_loads_within_budget_and_renders():
         assert int(np.sum(non_bg)) > 1500
     finally:
         renderer.close()
+
+
+def test_universal_glb_discovery_embedded_texture_and_zero_yaml_inference(tmp_path: Path):
+    glbs = discover_glb_garments()
+    names = [p.name for p in glbs]
+    assert "tshirt.glb" in names and "longsleeve.glb" in names
+
+    ls_path = next(p for p in glbs if p.name == "longsleeve.glb")
+    ts_path = next(p for p in glbs if p.name == "tshirt.glb")
+
+    # Embedded PBR baseColorTexture extracted & clamped <= 1024x1024 for textured .glb, None for untextured.
+    ls_tex = extract_glb_embedded_texture(ls_path, cache_dir=tmp_path / "tex")
+    assert ls_tex is not None
+    assert ls_tex.width <= MAX_TEXTURE_SIZE and ls_tex.height <= MAX_TEXTURE_SIZE
+    assert extract_glb_embedded_texture(ts_path, cache_dir=tmp_path / "tex") is None
+
+    # Zero-YAML auto-inference (empty config_dir) must still detect longsleeve + A-pose arm angle.
+    inferred = infer_glb_spec(ls_path, config_dir=tmp_path / "empty_cfg")
+    assert inferred.garment_type == "longsleeve"
+    assert 35.0 <= inferred.bind_arm_angle_deg <= 75.0
+
+    # End-to-end load_or_generate_glb_garment returns mesh + embedded texture.
+    profile = default_body_profile()
+    _, mesh, tex = load_or_generate_glb_garment(
+        ls_path, profile, cache_dir=tmp_path / "mesh", texture_cache_dir=tmp_path / "tex"
+    )
+    assert mesh.vertex_count <= MAX_GARMENT_VERTICES
+    assert tex is not None and tex.cache_path is not None and tex.cache_path.exists()
 
 
 def test_low_vis_elbows_fall_back_to_natural_hang():

@@ -6,15 +6,19 @@ plugs directly into the .npz disk cache and our 11-bone GPU vertex-shader skinni
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import logging
 import math
 import struct
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+from PIL import Image
 
 from tryon.body import (
     LEFT_ELBOW,
@@ -25,7 +29,13 @@ from tryon.body import (
     RIGHT_WRIST,
     BodyProfile,
 )
-from tryon.garments.mesh import MAX_GARMENT_VERTICES, GarmentMesh, GarmentSpec
+from tryon.config import PROJECT_ROOT
+from tryon.garments.mesh import (
+    MAX_GARMENT_VERTICES,
+    GarmentMesh,
+    GarmentSpec,
+    load_garment_spec,
+)
 from tryon.garments.skeleton import (
     BONE_L_FOREARM,
     BONE_L_UPPER_ARM,
@@ -34,6 +44,11 @@ from tryon.garments.skeleton import (
     BONE_R_UPPER_ARM,
     BONE_SPINE,
     build_bind_joints,
+)
+from tryon.garments.textures import (
+    DEFAULT_TEXTURE_CACHE_DIR,
+    MAX_TEXTURE_SIZE,
+    GarmentTexture,
 )
 
 log = logging.getLogger(__name__)
@@ -58,6 +73,7 @@ class _RawPart:
     positions: np.ndarray  # (V, 3) float32
     normals: np.ndarray  # (V, 3) float32
     indices: np.ndarray  # (T*3,) uint32
+    uvs: np.ndarray | None = None  # (V, 2) float32 (OpenGL v=1 top)
 
 
 def _parse_glb(path: Path) -> tuple[dict[str, Any], memoryview]:
@@ -120,51 +136,93 @@ def _infer_role(node_path: str, positions: np.ndarray) -> str:
     return "generic"
 
 
-def _walk_mesh_nodes(gltf: dict[str, Any]) -> list[tuple[int, str]]:
-    """Return (mesh_index, ancestor_name_path) for every mesh node in the glTF scene."""
+def _node_local_matrix(node: dict[str, Any]) -> np.ndarray:
+    """Build 4x4 row-major transform matrix from glTF node `matrix` or TRS properties."""
+    if "matrix" in node:
+        # glTF stores 4x4 matrices column-major; transpose to row-major.
+        return np.asarray(node["matrix"], dtype=np.float32).reshape((4, 4)).T.copy()
+    m = np.eye(4, dtype=np.float32)
+    s = node.get("scale", [1.0, 1.0, 1.0])
+    r = node.get("rotation", [0.0, 0.0, 0.0, 1.0])
+    t = node.get("translation", [0.0, 0.0, 0.0])
+    qx, qy, qz, qw = float(r[0]), float(r[1]), float(r[2]), float(r[3])
+    rot = np.array(
+        [
+            [1.0 - 2.0 * (qy * qy + qz * qz), 2.0 * (qx * qy - qz * qw), 2.0 * (qx * qz + qy * qw)],
+            [2.0 * (qx * qy + qz * qw), 1.0 - 2.0 * (qx * qx + qz * qz), 2.0 * (qy * qz - qx * qw)],
+            [2.0 * (qx * qz - qy * qw), 2.0 * (qy * qz + qx * qw), 1.0 - 2.0 * (qx * qx + qy * qy)],
+        ],
+        dtype=np.float32,
+    )
+    rot[:, 0] *= float(s[0])
+    rot[:, 1] *= float(s[1])
+    rot[:, 2] *= float(s[2])
+    m[:3, :3] = rot
+    m[:3, 3] = [float(t[0]), float(t[1]), float(t[2])]
+    return m
+
+
+def _walk_mesh_nodes(gltf: dict[str, Any]) -> list[tuple[int, str, np.ndarray]]:
+    """Return (mesh_index, ancestor_name_path, world_4x4) for every mesh node in the glTF scene."""
     nodes = gltf.get("nodes", [])
+    ident = np.eye(4, dtype=np.float32)
     if not nodes:
-        return [(i, m.get("name", "")) for i, m in enumerate(gltf.get("meshes", []))]
+        return [(i, m.get("name", ""), ident) for i, m in enumerate(gltf.get("meshes", []))]
 
     has_parent: set[int] = set()
     for n in nodes:
         has_parent.update(n.get("children", []))
     roots = [i for i in range(len(nodes)) if i not in has_parent]
 
-    found: list[tuple[int, str]] = []
+    found: list[tuple[int, str, np.ndarray]] = []
 
-    def _visit(idx: int, path: str) -> None:
+    def _visit(idx: int, path: str, parent_mat: np.ndarray) -> None:
         node = nodes[idx]
         cur = f"{path}/{node.get('name', '')}"
+        world_mat = (parent_mat @ _node_local_matrix(node)).astype(np.float32)
         if "mesh" in node:
-            found.append((int(node["mesh"]), cur))
+            found.append((int(node["mesh"]), cur, world_mat))
         for child in node.get("children", []):
-            _visit(int(child), cur)
+            _visit(int(child), cur, world_mat)
 
     for r in roots:
-        _visit(r, "")
+        _visit(r, "", ident)
     return found
 
 
 def _extract_raw_parts(gltf: dict[str, Any], blob: memoryview) -> list[_RawPart]:
-    """Read all primitives and drop inner-shell duplicates (same centroid, opposite normals)."""
+    """Read all primitives (applying node transforms & TEXCOORD_0) and drop inner-shell dupes."""
     candidates: list[_RawPart] = []
-    for mesh_idx, path in _walk_mesh_nodes(gltf):
+    for mesh_idx, path, world_mat in _walk_mesh_nodes(gltf):
         mesh_def = gltf["meshes"][mesh_idx]
+        rot_scale = world_mat[:3, :3]
+        trans = world_mat[:3, 3]
         for prim in mesh_def.get("primitives", []):
             attrs = prim["attributes"]
             if "POSITION" not in attrs:
                 continue
-            pos = _read_accessor(gltf, blob, attrs["POSITION"]).astype(np.float32)
+            pos_raw = _read_accessor(gltf, blob, attrs["POSITION"]).astype(np.float32)
+            pos = (pos_raw @ rot_scale.T + trans[None, :]).astype(np.float32)
             if "NORMAL" in attrs:
-                nrm = _read_accessor(gltf, blob, attrs["NORMAL"]).astype(np.float32)
+                nrm_raw = _read_accessor(gltf, blob, attrs["NORMAL"]).astype(np.float32)
+                nrm = (nrm_raw @ rot_scale.T).astype(np.float32)
+                n_len = np.linalg.norm(nrm, axis=1, keepdims=True)
+                nrm = np.where(
+                    n_len > 1e-6, nrm / np.maximum(n_len, 1e-6), np.array([0.0, 0.0, 1.0], np.float32)
+                )
             else:
                 nrm = np.tile(np.array([0.0, 0.0, 1.0], dtype=np.float32), (len(pos), 1))
+            uvs: np.ndarray | None = None
+            if "TEXCOORD_0" in attrs:
+                uv_raw = _read_accessor(gltf, blob, attrs["TEXCOORD_0"]).astype(np.float32)
+                if uv_raw.ndim == 2 and uv_raw.shape[1] >= 2:
+                    # glTF uses v=0 at top; flip to OpenGL v=1 at top to match GarmentRenderPass.
+                    uvs = np.stack([uv_raw[:, 0], 1.0 - uv_raw[:, 1]], axis=1).astype(np.float32)
             if "indices" in prim:
                 idx = _read_accessor(gltf, blob, prim["indices"]).astype(np.uint32).reshape(-1)
             else:
                 idx = np.arange(len(pos), dtype=np.uint32)
-            candidates.append(_RawPart(_infer_role(path, pos), pos, nrm, idx))
+            candidates.append(_RawPart(_infer_role(path, pos), pos, nrm, idx, uvs=uvs))
 
     kept: list[_RawPart] = []
     for part in candidates:
@@ -230,6 +288,7 @@ def _strip_inner_lining_triangles(part: _RawPart) -> _RawPart:
         positions=part.positions[used].copy(),
         normals=part.normals[used].copy(),
         indices=inv.astype(np.uint32),
+        uvs=part.uvs[used].copy() if part.uvs is not None else None,
     )
 
 
@@ -269,6 +328,12 @@ def _decimate_part(part: _RawPart, cell_size_m: float) -> _RawPart:
         new_pos[:, c] = np.bincount(inverse, weights=part.positions[:, c], minlength=n_new)
         new_nrm[:, c] = np.bincount(inverse, weights=part.normals[:, c], minlength=n_new)
     new_pos /= np.maximum(counts, 1.0)
+    new_uvs: np.ndarray | None = None
+    if part.uvs is not None:
+        new_uvs = np.zeros((n_new, 2), dtype=np.float32)
+        for c in range(2):
+            new_uvs[:, c] = np.bincount(inverse, weights=part.uvs[:, c], minlength=n_new)
+        new_uvs /= np.maximum(counts, 1.0)
     n_len = np.linalg.norm(new_nrm, axis=1, keepdims=True)
     new_nrm = np.where(n_len > 1e-6, new_nrm / np.maximum(n_len, 1e-6), np.array([0.0, 0.0, 1.0], np.float32))
 
@@ -278,7 +343,7 @@ def _decimate_part(part: _RawPart, cell_size_m: float) -> _RawPart:
     if len(new_idx) == 0:
         return part
     final_nrm = _recompute_normals(new_pos, new_idx, new_nrm.astype(np.float32))
-    return _RawPart(part.role, new_pos, final_nrm, new_idx)
+    return _RawPart(part.role, new_pos, final_nrm, new_idx, uvs=new_uvs)
 
 
 def _decimate_to_budget(parts: list[_RawPart], target_vertices: int) -> list[_RawPart]:
@@ -485,18 +550,22 @@ def _auto_skin_continuous(
 
 def _weld_parts(parts: list[_RawPart]) -> _RawPart:
     """Merge all raw parts into one single mesh before decimation so seams weld cleanly."""
-    all_pos, all_nrm, all_idx = [], [], []
+    all_pos, all_nrm, all_idx, all_uvs = [], [], [], []
+    has_uvs = all(p.uvs is not None for p in parts)
     offset = 0
     for p in parts:
         all_pos.append(p.positions)
         all_nrm.append(p.normals)
         all_idx.append(p.indices + np.uint32(offset))
+        if has_uvs and p.uvs is not None:
+            all_uvs.append(p.uvs)
         offset += len(p.positions)
     return _RawPart(
         role="merged",
         positions=np.concatenate(all_pos, axis=0),
         normals=np.concatenate(all_nrm, axis=0),
         indices=np.concatenate(all_idx, axis=0),
+        uvs=np.concatenate(all_uvs, axis=0) if has_uvs else None,
     )
 
 
@@ -547,11 +616,186 @@ def _bake_cloth_ao(
     return np.clip(fold_ao * armpit_ao, 0.52, 1.0).astype(np.float32)
 
 
+def _find_base_color_image_and_factor(
+    gltf: dict[str, Any],
+) -> tuple[dict[str, Any] | None, tuple[float, float, float] | None]:
+    """Locate the first PBR `baseColorTexture` image dict (and optional `baseColorFactor`)."""
+    textures = gltf.get("textures", [])
+    images = gltf.get("images", [])
+    for mat in gltf.get("materials", []):
+        pbr = mat.get("pbrMetallicRoughness", {})
+        bc_tex = pbr.get("baseColorTexture")
+        if bc_tex is None:
+            continue
+        tex_idx = int(bc_tex.get("index", -1))
+        if 0 <= tex_idx < len(textures):
+            src_idx = textures[tex_idx].get("source")
+            if src_idx is not None and 0 <= int(src_idx) < len(images):
+                factor_raw = pbr.get("baseColorFactor")
+                factor = (
+                    (float(factor_raw[0]), float(factor_raw[1]), float(factor_raw[2]))
+                    if isinstance(factor_raw, list) and len(factor_raw) >= 3
+                    else None
+                )
+                return images[int(src_idx)], factor
+    return None, None
+
+
+def extract_glb_embedded_texture(
+    glb_path: Path,
+    cache_dir: Path | None = None,
+) -> GarmentTexture | None:
+    """Extract & cache (<= 1024x1024 PNG) the embedded PBR `baseColorTexture` from a `.glb`, if any."""
+    if not glb_path.exists():
+        return None
+    st = glb_path.stat()
+    cdir = cache_dir or DEFAULT_TEXTURE_CACHE_DIR
+    cdir.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(f"{glb_path.resolve()}:{st.st_size}:{st.st_mtime_ns}".encode()).hexdigest()[:16]
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in glb_path.stem)
+    png_path = cdir / f"glb_{safe}_{key}.png"
+    none_marker = cdir / f"glb_{safe}_{key}.notex"
+    if none_marker.exists():
+        return None
+    if png_path.exists():
+        rgb = np.asarray(Image.open(png_path).convert("RGB"), dtype=np.uint8)
+        med = np.median(rgb.reshape(-1, 3), axis=0) / 255.0
+        return GarmentTexture(
+            name=glb_path.stem,
+            pattern="glb_embedded",
+            rgb=rgb,
+            dominant_color=(float(med[0]), float(med[1]), float(med[2])),
+            cache_path=png_path,
+        )
+
+    gltf, blob = _parse_glb(glb_path)
+    img_def, factor = _find_base_color_image_and_factor(gltf)
+    if img_def is None:
+        none_marker.write_text("none", encoding="utf-8")
+        return None
+
+    img_bytes: bytes | None = None
+    if "bufferView" in img_def:
+        bv = gltf["bufferViews"][int(img_def["bufferView"])]
+        off = int(bv.get("byteOffset", 0))
+        ln = int(bv["byteLength"])
+        img_bytes = bytes(blob[off : off + ln])
+    elif isinstance(img_def.get("uri"), str) and "base64," in img_def["uri"]:
+        img_bytes = base64.b64decode(img_def["uri"].split("base64,", 1)[1])
+    if not img_bytes:
+        none_marker.write_text("none", encoding="utf-8")
+        return None
+
+    pil_img = Image.open(BytesIO(img_bytes)).convert("RGB")
+    if max(pil_img.size) > MAX_TEXTURE_SIZE:
+        pil_img.thumbnail((MAX_TEXTURE_SIZE, MAX_TEXTURE_SIZE), Image.Resampling.LANCZOS)
+    rgb = np.asarray(pil_img, dtype=np.uint8)
+    if factor is not None:
+        rgb = np.clip(rgb.astype(np.float32) * np.asarray(factor, dtype=np.float32), 0, 255).astype(np.uint8)
+
+    Image.fromarray(rgb, mode="RGB").save(png_path, format="PNG")
+    med = np.median(rgb.reshape(-1, 3), axis=0) / 255.0
+    dom = (float(med[0]), float(med[1]), float(med[2]))
+    log.info(
+        "Extracted embedded .glb texture for %s (%dx%d, %.2f MB) -> %s",
+        glb_path.name,
+        rgb.shape[1],
+        rgb.shape[0],
+        rgb.nbytes / (1024 * 1024),
+        png_path.name,
+    )
+    return GarmentTexture(
+        name=glb_path.stem,
+        pattern="glb_embedded",
+        rgb=rgb,
+        dominant_color=dom,
+        cache_path=png_path,
+    )
+
+
+def discover_glb_garments(garments_dir: Path | None = None) -> list[Path]:
+    """Return all `.glb` files in `assets/garments/` (keeping `tshirt.glb`/`longsleeve.glb` first)."""
+    gdir = garments_dir or (PROJECT_ROOT / "assets" / "garments")
+    if not gdir.exists():
+        return []
+    found = sorted(gdir.glob("*.glb"), key=lambda p: p.name.lower())
+    priority = {"tshirt.glb": 0, "longsleeve.glb": 1}
+    found.sort(key=lambda p: (priority.get(p.name.lower(), 10), p.name.lower()))
+    return found
+
+
+def infer_glb_spec(glb_path: Path, config_dir: Path | None = None) -> GarmentSpec:
+    """Return matching YAML `GarmentSpec` if present, else auto-detect sleeve angle & type from `.glb`."""
+    cdir = config_dir or (PROJECT_ROOT / "config" / "garments")
+    yaml_path = cdir / f"{glb_path.stem}.yaml"
+    if yaml_path.exists():
+        return load_garment_spec(glb_path.stem, config_dir=cdir)
+
+    gltf, blob = _parse_glb(glb_path)
+    parts = _extract_raw_parts(gltf, blob)
+    if not parts:
+        raise ValueError(f"No valid mesh primitives found in {glb_path}")
+    all_pos = np.concatenate([p.positions for p in parts], axis=0)
+    y_min, y_max = float(all_pos[:, 1].min()), float(all_pos[:, 1].max())
+    y_span = max(y_max - y_min, 1e-3)
+    lower = all_pos[all_pos[:, 1] <= y_min + 0.22 * y_span]
+    torso_w = max(float(lower[:, 0].max() - lower[:, 0].min()), 1e-3)
+    total_w = float(all_pos[:, 0].max() - all_pos[:, 0].min())
+    x_center = 0.5 * float(all_pos[:, 0].min() + all_pos[:, 0].max())
+
+    lower_name = glb_path.stem.lower()
+    is_outer = any(k in lower_name for k in ("jacket", "coat", "blazer", "hoodie", "parka", "cardigan"))
+    is_long = total_w > 2.0 * torso_w or any(
+        k in lower_name for k in ("long", "sleeve", "sweater", "hoodie", "jacket", "coat", "shirt")
+    )
+
+    arm_angle = 17.5
+    if total_w > 2.0 * torso_w:
+        # Auto-estimate A-pose / T-pose sleeve angle from outer sleeve vertices.
+        right_arm = all_pos[all_pos[:, 0] > x_center + 0.65 * torso_w]
+        if len(right_arm) > 20:
+            x_hi = float(np.percentile(right_arm[:, 0], 92))
+            x_lo = float(np.percentile(right_arm[:, 0], 15))
+            near_cuff = right_arm[right_arm[:, 0] >= x_hi - 0.10 * (x_hi - x_lo)]
+            near_sh = right_arm[right_arm[:, 0] <= x_lo + 0.15 * (x_hi - x_lo)]
+            if len(near_cuff) > 0 and len(near_sh) > 0:
+                dx = max(float(near_cuff[:, 0].mean() - near_sh[:, 0].mean()), 1e-3)
+                dy = max(float(near_sh[:, 1].mean() - near_cuff[:, 1].mean()), 1e-3)
+                arm_angle = float(np.clip(math.degrees(math.atan2(dx, dy)), 18.0, 82.0))
+        else:
+            arm_angle = 50.0
+
+    gtype = "jacket" if is_outer else ("longsleeve" if is_long else "tshirt")
+    layer = 3 if is_outer else 1
+    ease = 0.045 if is_outer else 0.020
+    offset = 0.010 if is_outer else 0.004
+    log.info(
+        "Auto-inferred spec for %s -> type=%s, layer=%d, bind_arm_angle=%.1f deg",
+        glb_path.name,
+        gtype,
+        layer,
+        arm_angle,
+    )
+    return GarmentSpec(
+        name=glb_path.stem,
+        garment_type=gtype,
+        layer=layer,
+        ease_m=ease,
+        normal_offset_m=offset,
+        sleeve_length=1.0 if is_long else 0.36,
+        hem_drop_m=0.12 if is_outer else 0.10,
+        mesh_file=str(glb_path),
+        target_vertices=12000,
+        bind_arm_angle_deg=arm_angle,
+    )
+
+
 def load_glb_garment(glb_path: Path, spec: GarmentSpec, profile: BodyProfile) -> GarmentMesh:
     """Load, strip inner lining, weld, decimate (<=20k verts), fit, bake AO, and auto-skin."""
     if not glb_path.exists():
         raise FileNotFoundError(f"GLB garment asset not found: {glb_path}")
     gltf, blob = _parse_glb(glb_path)
+    has_embedded_tex = _find_base_color_image_and_factor(gltf)[0] is not None
     raw_parts = [_strip_inner_lining_triangles(p) for p in _extract_raw_parts(gltf, blob)]
     if not raw_parts:
         raise ValueError(f"No valid mesh primitives found in {glb_path}")
@@ -565,9 +809,16 @@ def load_glb_garment(glb_path: Path, spec: GarmentSpec, profile: BodyProfile) ->
         decimated.positions,
         _recompute_normals(decimated.positions, decimated.indices, decimated.normals),
         decimated.indices,
+        uvs=decimated.uvs,
     )
     bids, bwts = _auto_skin_continuous(decimated.positions, torso_half_w, profile, spec.bind_arm_angle_deg)
     ao = _bake_cloth_ao(decimated.positions, decimated.normals, decimated.indices, torso_half_w, sh_y)
+    # Preserve native .glb TEXCOORD_0 when an embedded texture exists; else use cylindrical front/back UVs.
+    final_uvs = (
+        decimated.uvs
+        if (has_embedded_tex and decimated.uvs is not None)
+        else _compute_front_back_uvs(decimated.positions)
+    )
 
     mesh = GarmentMesh(
         name=spec.name,
@@ -576,7 +827,7 @@ def load_glb_garment(glb_path: Path, spec: GarmentSpec, profile: BodyProfile) ->
         normal_offset_m=spec.normal_offset_m,
         positions=decimated.positions,
         normals=decimated.normals,
-        uvs=_compute_front_back_uvs(decimated.positions),
+        uvs=final_uvs,
         bone_ids=bids,
         bone_weights=bwts,
         indices=decimated.indices,
@@ -586,10 +837,11 @@ def load_glb_garment(glb_path: Path, spec: GarmentSpec, profile: BodyProfile) ->
     if mesh.vertex_count > MAX_GARMENT_VERTICES:
         raise ValueError(f"GLB garment exceeded vertex budget: {mesh.vertex_count} > {MAX_GARMENT_VERTICES}")
     log.info(
-        "Loaded GLB garment %s (%d verts, %d tris) from %s",
+        "Loaded GLB garment %s (%d verts, %d tris, native_uv=%s) from %s",
         spec.name,
         mesh.vertex_count,
         mesh.triangle_count,
+        has_embedded_tex and decimated.uvs is not None,
         glb_path,
     )
     return mesh

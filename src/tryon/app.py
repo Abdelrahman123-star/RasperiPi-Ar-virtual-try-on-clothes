@@ -37,8 +37,10 @@ from tryon.garments import (
     TextureSpec,
     default_body_profile,
     default_phase5_presets,
+    discover_glb_garments,
     load_or_build_texture,
     load_or_generate_garment,
+    load_or_generate_glb_garment,
     resolve_garment_mapping,
     texture_spec_from_item,
 )
@@ -360,7 +362,7 @@ def _load_outfit(
         b_tex = load_or_build_texture(bot_preset_tex)
         layers.append((b_mesh, b_tex.dominant_color, b_tex))
 
-    # Layer 1: Top (wardrobe top or built-in tshirt/longsleeve + Phase 5 style preset).
+    # Layer 1: Top (wardrobe top OR any auto-discovered .glb in assets/garments/ with embedded texture).
     if use_wardrobe and tops:
         t_item = tops[top_idx % len(tops)]
         t_type = resolve_garment_mapping(t_item.category, t_item.subtype).garment_type
@@ -369,11 +371,23 @@ def _load_outfit(
         layers.append((t_mesh, t_tex.dominant_color, t_tex))
         parts_label.append(t_item.name)
     else:
-        t_type = _TOP_TYPES[top_idx % len(_TOP_TYPES)]
-        _, t_mesh = load_or_generate_garment(t_type, profile)
-        t_tex = load_or_build_texture(top_preset_tex)
-        layers.append((t_mesh, t_tex.dominant_color, t_tex))
-        parts_label.append(f"{t_type}:{preset_label}")
+        glb_files = discover_glb_garments()
+        if glb_files:
+            glb_path = glb_files[top_idx % len(glb_files)]
+            _, t_mesh, embedded_tex = load_or_generate_glb_garment(glb_path, profile)
+            if embedded_tex is not None:
+                layers.append((t_mesh, embedded_tex.dominant_color, embedded_tex))
+                parts_label.append(f"{glb_path.stem}(glb)")
+            else:
+                t_tex = load_or_build_texture(top_preset_tex)
+                layers.append((t_mesh, t_tex.dominant_color, t_tex))
+                parts_label.append(f"{glb_path.stem}:{preset_label}")
+        else:
+            t_type = _TOP_TYPES[top_idx % len(_TOP_TYPES)]
+            _, t_mesh = load_or_generate_garment(t_type, profile)
+            t_tex = load_or_build_texture(top_preset_tex)
+            layers.append((t_mesh, t_tex.dominant_color, t_tex))
+            parts_label.append(f"{t_type}:{preset_label}")
 
     # Layer 3: Optional Outer layer (0 = none; 1..N = wardrobe outers or demo charcoal jacket).
     if outer_idx > 0:
@@ -447,7 +461,7 @@ def _run_gl_loop(
     top_idx = 0
     bottom_idx = 0
     outer_idx = 0
-    use_wardrobe = True
+    use_wardrobe = False
     w_items, last_w_ver, w_status = sync_worker.snapshot()
     outfit_label = _load_outfit(
         renderer, active_profile, preset_idx, top_idx, w_items, bottom_idx, outer_idx, use_wardrobe
@@ -543,7 +557,8 @@ def _run_gl_loop(
                     )
                 elif action == "next_top":
                     use_wardrobe = False
-                    top_idx = (top_idx + 1) % len(_TOP_TYPES)
+                    n_tops = max(len(discover_glb_garments()), len(_TOP_TYPES))
+                    top_idx = (top_idx + 1) % n_tops
                     outfit_label = _load_outfit(
                         renderer,
                         active_profile,
