@@ -93,4 +93,3 @@ class WardrobeSyncWorker:
         while not self._stop.is_set():
             self.sync_once()
             self._stop.wait(self._sync_interval_s)
-

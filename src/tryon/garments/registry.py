@@ -83,4 +83,3 @@ def texture_spec_from_item(item: WardrobeItem) -> TextureSpec:
         tile_repeat=(4, 4),
         size=512,
     )
-

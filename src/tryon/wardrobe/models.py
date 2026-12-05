@@ -180,4 +180,3 @@ def parse_supabase_row(
         image_path=image_path,
         updated_at=updated_at,
     )
-

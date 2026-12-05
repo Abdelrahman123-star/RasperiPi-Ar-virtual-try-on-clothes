@@ -24,7 +24,7 @@ def download_model(variant: str) -> Path:
     dest = MODELS_DIR / f"pose_landmarker_{variant}.task"
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
-        print(f"Already present: {dest} ({dest.stat().st_size / 1e6:.1f} MB)")
+        print(f"Already presXbox One Kinect v2ent: {dest} ({dest.stat().st_size / 1e6:.1f} MB)")
         return dest
     print(f"Downloading {url}\n -> {dest}")
     urllib.request.urlretrieve(url, dest)  # noqa: S310 - fixed trusted URL

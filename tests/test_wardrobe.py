@@ -256,4 +256,3 @@ def test_offscreen_gl_renders_three_layer_wardrobe_outfit(tmp_path: Path):
         assert int(np.sum(non_bg)) > 2000
     finally:
         renderer.close()
-
