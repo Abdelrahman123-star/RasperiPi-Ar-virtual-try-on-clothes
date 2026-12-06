@@ -197,6 +197,19 @@ def test_universal_glb_discovery_embedded_texture_and_zero_yaml_inference(tmp_pa
     )
     assert mesh.vertex_count <= MAX_GARMENT_VERTICES
     assert tex is not None and tex.cache_path is not None and tex.cache_path.exists()
+    assert mesh.metadata.category == "longsleeve"
+    assert mesh.metadata.source_vertex_count > 0
+    assert mesh.metadata.calibration_status in {"calibrated", "fallback-review"}
+
+
+def test_all_discovered_glbs_have_bounded_metadata_and_meshes():
+    profile = default_body_profile()
+    for glb_path in discover_glb_garments():
+        _, mesh, _ = load_or_generate_glb_garment(glb_path, profile, cache_dir=Path("data/cache/garments"))
+        assert mesh.vertex_count <= MAX_GARMENT_VERTICES
+        assert mesh.metadata.source_vertex_count > 0
+        assert mesh.metadata.source_triangle_count > 0
+        assert len(mesh.metadata.source_bounds_m) == 6
 
 
 def test_low_vis_elbows_fall_back_to_natural_hang():

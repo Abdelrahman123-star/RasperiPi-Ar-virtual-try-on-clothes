@@ -1,5 +1,6 @@
 name: shorts
 garment_type: shorts
+fit_category: shorts
 layer: 0                     # 0=bottom (innermost layer)
 ease_m: 0.018                # relaxed shorts ease (meters)
 normal_offset_m: 0.000

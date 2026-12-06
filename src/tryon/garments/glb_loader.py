@@ -30,6 +30,7 @@ from tryon.body import (
     BodyProfile,
 )
 from tryon.config import PROJECT_ROOT
+from tryon.garments.fitting import metadata_from_regions
 from tryon.garments.mesh import (
     MAX_GARMENT_VERTICES,
     GarmentMesh,
@@ -961,6 +962,27 @@ def load_glb_garment(glb_path: Path, spec: GarmentSpec, profile: BodyProfile) ->
     raw_parts = [_strip_inner_lining_triangles(p) for p in _extract_raw_parts(gltf, blob)]
     if not raw_parts:
         raise ValueError(f"No valid mesh primitives found in {glb_path}")
+    source_positions = np.concatenate([p.positions for p in raw_parts], axis=0)
+    source_vertices = len(source_positions)
+    source_triangles = sum(len(p.indices) // 3 for p in raw_parts)
+    explicit_regions = {p.role for p in raw_parts if p.role != "generic"}
+    if explicit_regions:
+        regions = {
+            "torso" if x in {"body_front", "body_back"} else "neckline" if x == "collar" else x
+            for x in explicit_regions
+        }
+        if "torso" in regions:
+            regions.add("shoulders")
+        semantic_source = "mesh-names"
+    else:
+        # Generic meshes are supported conservatively: record the fallback and require
+        # calibration review instead of silently claiming semantic certainty.
+        regions = {"torso", "shoulders", "hem"}
+        if spec.garment_type in ("tshirt", "longsleeve", "hoodie", "jacket", "coat"):
+            regions |= {"left_sleeve", "right_sleeve"}
+        if spec.garment_type in ("pants", "shorts", "skirt"):
+            regions |= {"hips", "thighs"}
+        semantic_source = "geometry-fallback"
 
     # Fit first so decimation cell size and continuous armhole skinning operate in real meters.
     torso_half_w, sh_y = _fit_parts_to_profile(raw_parts, spec, profile)
@@ -997,6 +1019,14 @@ def load_glb_garment(glb_path: Path, spec: GarmentSpec, profile: BodyProfile) ->
         indices=decimated.indices,
         ao=ao,
         bind_arm_angle_deg=spec.bind_arm_angle_deg,
+        metadata=metadata_from_regions(
+            spec.garment_type,
+            semantic_source,
+            regions,
+            source_positions,
+            source_vertices,
+            source_triangles,
+        ),
     )
     if mesh.vertex_count > MAX_GARMENT_VERTICES:
         raise ValueError(f"GLB garment exceeded vertex budget: {mesh.vertex_count} > {MAX_GARMENT_VERTICES}")

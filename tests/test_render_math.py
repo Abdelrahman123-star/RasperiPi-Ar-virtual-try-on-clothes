@@ -18,6 +18,7 @@ from tryon.body import (
 from tryon.pose import NUM_LANDMARKS
 from tryon.render.camera_math import (
     body_root_world_pos,
+    compute_frame_ambient_rgb,
     compute_frame_black_white_levels,
     compute_frame_light_dir,
     compute_frame_luminance,
@@ -188,6 +189,18 @@ def test_compute_frame_light_dir_tracks_room_side():
     left_lit[:, :64] = 220
     ld_l = compute_frame_light_dir(left_lit)
     assert ld_l[0] < -0.3
+
+
+def test_compute_frame_ambient_rgb_prefers_person_region():
+    frame = np.zeros((32, 32, 3), dtype=np.uint8)
+    frame[:, :16] = (20, 20, 20)
+    frame[:, 16:] = (80, 160, 220)
+    mask = np.zeros((8, 8), dtype=np.uint8)
+    mask[:, 4:] = 255
+
+    ambient = compute_frame_ambient_rgb(frame, mask)
+
+    assert ambient[0] > ambient[2]
 
 
 def test_compute_frame_black_white_levels_and_pixel_exact_arm_snap():

@@ -30,6 +30,9 @@ body:
   hold_timeout_s: 0.30     # hold last pose on tracking loss (seconds)
   fade_duration_s: 0.30    # fade confidence to 0 after hold timeout (seconds)
   fade_in_duration_s: 0.20 # smooth fade-in duration when re-acquiring after loss (seconds)
+  observation_max_world_step_m: 0.35 # reject implausible single-frame metric jumps
+  observation_max_image_step_px: 180.0 # reject implausible single-frame pixel jumps
+  low_visibility_hold: 0.28 # hold the last stable landmark below this visibility
 calibration:
   duration_s: 3.0          # seconds of front-facing pose needed for calibration
   min_samples: 20          # minimum valid frames required to complete calibration
@@ -44,7 +47,7 @@ render:
   target_fps: 30
   near_m: 0.1
   far_m: 20.0
-  mask_clipping: false     # disabled for loose garments (prevents mask-edge wobble; [K] toggles)
+  mask_clipping: true      # soft person silhouette clipping; [K] toggles for diagnostics
   occluder_scale: 0.92     # slightly tighter than debug capsules so all-limbs mode avoids z-fighting
   capsule_radii_m:
     torso_x: 0.17          # minimum half-width (meters; scales up with tracked shoulders)

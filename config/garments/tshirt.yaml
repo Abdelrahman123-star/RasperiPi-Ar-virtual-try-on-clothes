@@ -1,5 +1,6 @@
 name: tshirt
 garment_type: tshirt
+fit_category: tshirt
 mesh_file: assets/garments/tshirt.glb
 target_vertices: 12000       # decimation ceiling (<= 20,000 budget)
 layer: 1                     # 0=bottom, 1=top, 2=dress, 3=outer

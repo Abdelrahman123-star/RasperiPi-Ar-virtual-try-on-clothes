@@ -1,5 +1,6 @@
 name: pants
 garment_type: pants
+fit_category: trousers
 layer: 0                     # 0=bottom (innermost layer)
 ease_m: 0.016                # extra radius around pelvis/legs (meters)
 normal_offset_m: 0.000

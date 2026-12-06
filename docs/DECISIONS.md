@@ -52,3 +52,23 @@ Alternatives: Separate front/back textures (doubles bindings/draw complexity); 2
 Decision: Read `public.wardrobe_items` directly via read-only `SupabaseWardrobe` (anon key + user auth, refusing `service_role`), decode inline `crop_base64` cutouts once to `data/cache/images/`, persist `data/cache/items.json`, and map DeepFashion2 categories + Fashion-CLIP subtypes/patterns to 3 layers (`bottom=0`, `top=1`, `outer=3`).
 Why: Matches the real phone-app schema in `docs/SCHEMA_NOTES.md` without modifying the phone-app repo, starts instantaneously offline from cache, and keeps all network/disk I/O off the render thread via `WardrobeSyncWorker`.
 Alternatives: Fetching images per frame (breaks offline & performance rules); inventing a separate storage bucket (does not exist in the phone-app schema).
+
+## D-012 Stage 0 baseline evidence before visual changes (2026-12-06)
+Decision: Freeze the current Windows webcam, OpenGL, pose, fit, render, and motion-recording measurements before Stage 1; do not install missing development tools or change runtime code during baseline capture.
+Why: The current fit run measured 26.8% torso overlap, 37.7% spill, and 133.1 px shoulder error, which differs materially from the previous run and must be reproducible before visual changes are judged.
+Evidence: `docs/BASELINE_STAGE0_2026-12-06.md` and the gitignored `data/recordings/stage0_webcam_motion_20261206.*` files.
+
+## D-013 Bounded visual corrections after Stage 0 (2026-12-06)
+Decision: Add confidence-weighted body-shape scaling, observation jump rejection, person-region ambient sampling, and labelled recording evaluation while retaining the existing pose tracker, garment generation, occluders, mask clipping, wardrobe cache, and OpenGL interfaces.
+Why: These are bounded changes at existing pipeline boundaries, so they address attachment, proportion, jitter, and lighting mismatch without introducing a new runtime dependency or changing the Phase 6 data contract.
+Evidence: `docs/VISUAL_IMPROVEMENTS_PHASE7.md`; 100 tests passed; latest live smoke test completed at 144.0 FPS render / 20.3 FPS pose.
+
+## D-014 Audit before universal fitting engine (2026-12-06)
+Decision: Keep the existing T-key, wardrobe repository, procedural generator, GLB loader, and OpenGL interfaces stable while introducing universal fitting through metadata, semantic regions, stabilized measurements, and category-aware deformation layers.
+Why: The audit found 13 cached wardrobe records and five GLBs with materially different mesh structures; dresses and skirts are currently mapped to unrelated fallback types, and several GLBs have only generic semantic parts. A universal metadata boundary is safer than garment-specific patches.
+Evidence: `docs/UNIVERSAL_FITTING_AUDIT_2026-12-06.md`; no runtime source changes were made during the audit.
+
+## D-015 Standalone fitting boundary and explicit fallback status (2026-12-06)
+Decision: Add an explicit `--standalone` runtime mode, persist fitting metadata with every mesh cache, and mark generic GLBs `fallback-review` until semantic regions are verified.
+Why: The current milestone excludes mobile, Supabase, authentication, and backend work. Generic GLBs cannot safely be treated as fully calibrated from geometry alone; an explicit status prevents unsupported garments from receiving fabricated success claims.
+Evidence: `scripts/evaluate_garments.py` rendered all five GLBs across 18 cases each; only `tshirt.glb` had mesh-name semantic calibration. The standalone live smoke test completed at 144.3 FPS but had no tracked person.

@@ -126,6 +126,36 @@ class BodyProfile:
 
 
 @dataclass(frozen=True)
+class BodyShape:
+    """Confidence-weighted live garment-fit scales derived from the tracked body."""
+
+    chest_scale: float = 1.0
+    waist_scale: float = 1.0
+    hip_scale: float = 1.0
+    shoulder_scale: float = 1.0
+    confidence: float = 0.0
+    arm_scale: float = 1.0
+    leg_scale: float = 1.0
+
+
+@dataclass(frozen=True)
+class BodyMeasurements:
+    """Confidence-weighted live body measurements in meters."""
+
+    shoulder_width_m: float = 0.40
+    chest_width_m: float = 0.44
+    waist_width_m: float = 0.36
+    hip_width_m: float = 0.30
+    upper_arm_width_m: float = 0.11
+    forearm_width_m: float = 0.09
+    arm_length_m: float = 0.55
+    thigh_width_m: float = 0.18
+    calf_width_m: float = 0.12
+    leg_length_m: float = 0.85
+    confidence: float = 0.0
+
+
+@dataclass(frozen=True)
 class BodyState:
     """Smoothed, metric body state in project coordinates."""
 
@@ -143,6 +173,8 @@ class BodyState:
     neck: np.ndarray  # (3,) float32 meters
     spine: np.ndarray  # (3,) float32 meters
     tracking_confidence: float = 1.0  # 1.0 tracked/held, fades to 0.0 on loss
+    shape: BodyShape = BodyShape()
+    measurements: BodyMeasurements = BodyMeasurements()
 
 
 def mp_world_to_project(world_landmarks: np.ndarray) -> np.ndarray:
@@ -321,6 +353,96 @@ def _measure_mask_chest_ratio(state: BodyState) -> float | None:
     return float(np.clip(mask_w_px / sh_span_px, 0.85, 1.35))
 
 
+def _mask_width_px_at_y(mask: np.ndarray, y_px: float, frame_w: int, frame_h: int) -> float | None:
+    """Return the widest person-mask span at a full-frame y coordinate, in pixels."""
+    if mask.ndim != 2 or mask.size == 0 or frame_w <= 0 or frame_h <= 0:
+        return None
+    mh, mw = mask.shape
+    row = int(np.clip(round(y_px * mh / frame_h), 0, mh - 1))
+    rows = mask[max(0, row - 1) : min(mh, row + 2)] > 127
+    widths: list[float] = []
+    for row_mask in rows:
+        cols = np.flatnonzero(row_mask)
+        if len(cols) >= 8:
+            widths.append(float(cols[-1] - cols[0]) * frame_w / max(mw - 1, 1))
+    return float(np.median(widths)) if widths else None
+
+
+def estimate_body_shape(
+    joints_m: np.ndarray,
+    image_joints_px: np.ndarray,
+    mask: np.ndarray | None,
+    depth_m: float,
+    frame_width_px: int,
+    frame_height_px: int,
+    focal_px: float,
+    profile: BodyProfile | None,
+) -> BodyShape:
+    """Estimate live torso width scales without changing the cached garment mesh."""
+    if profile is None:
+        profile = BodyProfile(0.40, 0.30, 0.55, 0.30, 0.25, 0.40, 0.40)
+    shoulder_m = float(np.linalg.norm(joints_m[LEFT_SHOULDER] - joints_m[RIGHT_SHOULDER]))
+    hip_m = float(np.linalg.norm(joints_m[LEFT_HIP] - joints_m[RIGHT_HIP]))
+    shoulder_scale = float(np.clip(shoulder_m / max(profile.shoulder_width_m, 1e-3), 0.75, 1.35))
+    hip_scale = float(np.clip(hip_m / max(profile.hip_width_m, 1e-3), 0.75, 1.35))
+    arm_scale = float(
+        np.clip(
+            0.5
+            * (
+                np.linalg.norm(joints_m[LEFT_SHOULDER] - joints_m[LEFT_WRIST])
+                + np.linalg.norm(joints_m[RIGHT_SHOULDER] - joints_m[RIGHT_WRIST])
+            )
+            / max(profile.upper_arm_m + profile.forearm_m, 1e-3),
+            0.80,
+            1.25,
+        )
+    )
+    leg_scale = float(
+        np.clip(
+            0.5
+            * (
+                np.linalg.norm(joints_m[LEFT_HIP] - joints_m[LEFT_ANKLE])
+                + np.linalg.norm(joints_m[RIGHT_HIP] - joints_m[RIGHT_ANKLE])
+            )
+            / max(profile.thigh_m + profile.shin_m, 1e-3),
+            0.80,
+            1.25,
+        )
+    )
+    fallback = BodyShape(
+        chest_scale=shoulder_scale,
+        waist_scale=0.5 * (shoulder_scale + hip_scale),
+        hip_scale=hip_scale,
+        shoulder_scale=shoulder_scale,
+        confidence=0.25,
+        arm_scale=arm_scale,
+        leg_scale=leg_scale,
+    )
+    if mask is None or image_joints_px.shape[0] <= RIGHT_HIP or depth_m <= 0.0:
+        return fallback
+
+    sh_y = float(0.5 * (image_joints_px[LEFT_SHOULDER, 1] + image_joints_px[RIGHT_SHOULDER, 1]))
+    hip_y = float(0.5 * (image_joints_px[LEFT_HIP, 1] + image_joints_px[RIGHT_HIP, 1]))
+    torso_px = max(hip_y - sh_y, 30.0)
+    widths_px = [
+        _mask_width_px_at_y(mask, sh_y + torso_px * 0.30, frame_width_px, frame_height_px),
+        _mask_width_px_at_y(mask, sh_y + torso_px * 0.55, frame_width_px, frame_height_px),
+        _mask_width_px_at_y(mask, sh_y + torso_px * 0.82, frame_width_px, frame_height_px),
+    ]
+    if any(width is None or width < 12.0 for width in widths_px):
+        return fallback
+    chest_m, waist_m, hip_mask_m = [float(width) * depth_m / max(focal_px, 1e-3) for width in widths_px]
+    return BodyShape(
+        chest_scale=float(np.clip(chest_m / max(1.12 * profile.shoulder_width_m, 1e-3), 0.75, 1.35)),
+        waist_scale=float(np.clip(waist_m / max(0.94 * profile.hip_width_m, 1e-3), 0.75, 1.35)),
+        hip_scale=float(np.clip(hip_mask_m / max(profile.hip_width_m, 1e-3), 0.75, 1.35)),
+        shoulder_scale=shoulder_scale,
+        confidence=0.85,
+        arm_scale=arm_scale,
+        leg_scale=leg_scale,
+    )
+
+
 def predict_body_state(
     prev: BodyState | None,
     cur: BodyState | None,
@@ -359,6 +481,8 @@ def predict_body_state(
         neck=neck,
         spine=spine,
         tracking_confidence=cur.tracking_confidence,
+        shape=cur.shape,
+        measurements=cur.measurements,
     )
 
 
@@ -390,6 +514,8 @@ def blend_body_states(
         neck=neck,
         spine=spine,
         tracking_confidence=(1.0 - a) * displayed.tracking_confidence + a * target.tracking_confidence,
+        shape=target.shape,
+        measurements=target.measurements,
     )
 
 
@@ -417,6 +543,55 @@ def measure_sample(joints_m: np.ndarray) -> dict[str, float]:
         "shin_m": 0.5
         * (_segment_len(joints_m, LEFT_KNEE, LEFT_ANKLE) + _segment_len(joints_m, RIGHT_KNEE, RIGHT_ANKLE)),
     }
+
+
+def estimate_body_measurements(
+    joints_m: np.ndarray,
+    visibility: np.ndarray,
+    profile: BodyProfile | None = None,
+    chest_width_ratio: float = 1.10,
+) -> BodyMeasurements:
+    """Estimate width and segment measurements for category-aware garment fitting."""
+    p = profile or BodyProfile(0.40, 0.30, 0.55, 0.30, 0.25, 0.40, 0.40)
+    sample = measure_sample(joints_m)
+    groups = (
+        (LEFT_SHOULDER, RIGHT_SHOULDER),
+        (LEFT_HIP, RIGHT_HIP),
+        (LEFT_SHOULDER, LEFT_ELBOW, RIGHT_SHOULDER, RIGHT_ELBOW),
+        (LEFT_ELBOW, LEFT_WRIST, RIGHT_ELBOW, RIGHT_WRIST),
+        (LEFT_HIP, LEFT_KNEE, RIGHT_HIP, RIGHT_KNEE),
+        (LEFT_KNEE, LEFT_ANKLE, RIGHT_KNEE, RIGHT_ANKLE),
+    )
+    confidence = float(np.clip(np.mean([float(np.min(visibility[list(g)])) for g in groups]), 0.0, 1.0))
+    shoulder_ratio = sample["shoulder_width_m"] / max(p.shoulder_width_m, 1e-3)
+    hip_ratio = sample["hip_width_m"] / max(p.hip_width_m, 1e-3)
+    return BodyMeasurements(
+        shoulder_width_m=sample["shoulder_width_m"],
+        chest_width_m=chest_width_ratio * p.shoulder_width_m * shoulder_ratio,
+        waist_width_m=0.5 * (p.shoulder_width_m * shoulder_ratio + p.hip_width_m * hip_ratio),
+        hip_width_m=sample["hip_width_m"],
+        upper_arm_width_m=0.18 * sample["upper_arm_m"],
+        forearm_width_m=0.16 * sample["forearm_m"],
+        arm_length_m=sample["upper_arm_m"] + sample["forearm_m"],
+        thigh_width_m=0.46 * sample["hip_width_m"],
+        calf_width_m=0.31 * sample["hip_width_m"],
+        leg_length_m=sample["thigh_m"] + sample["shin_m"],
+        confidence=confidence,
+    )
+
+
+def smooth_body_measurements(
+    previous: BodyMeasurements | None, current: BodyMeasurements, alpha: float = 0.22
+) -> BodyMeasurements:
+    """Temporally smooth measurements independently from pose-joint filtering."""
+    if previous is None:
+        return current
+    a = float(np.clip(alpha, 0.02, 1.0))
+    values = {
+        name: (1.0 - a) * float(getattr(previous, name)) + a * float(getattr(current, name))
+        for name in BodyMeasurements.__dataclass_fields__
+    }
+    return BodyMeasurements(**values)
 
 
 class BodyCalibrator:
@@ -504,6 +679,9 @@ class BodyModel:
         hold_timeout_s: float = 0.30,
         fade_duration_s: float = 0.30,
         fade_in_duration_s: float = 0.20,
+        observation_max_world_step_m: float = 0.35,
+        observation_max_image_step_px: float = 180.0,
+        low_visibility_hold: float = 0.28,
         profile: BodyProfile | None = None,
     ) -> None:
         self.fov_horizontal_deg = fov_horizontal_deg
@@ -519,6 +697,9 @@ class BodyModel:
         self.hold_timeout_s = hold_timeout_s
         self.fade_duration_s = fade_duration_s
         self.fade_in_duration_s = fade_in_duration_s
+        self.observation_max_world_step_m = observation_max_world_step_m
+        self.observation_max_image_step_px = observation_max_image_step_px
+        self.low_visibility_hold = low_visibility_hold
         self.profile = profile
 
         self._joints_filter = OneEuroFilter(min_cutoff, beta, d_cutoff)
@@ -576,6 +757,36 @@ class BodyModel:
         self._last_yaw = smoothed
         return smoothed
 
+    def _stabilize_observation(
+        self,
+        joints_m: np.ndarray,
+        img_px: np.ndarray,
+        visibility: np.ndarray,
+        t_s: float,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Limit implausible single-frame landmark jumps before temporal filtering."""
+        if self._last_state is None or self._last_t is None:
+            return joints_m, img_px
+        dt = float(np.clip(t_s - self._last_t, 1e-3, 0.25))
+        world_limit = max(self.observation_max_world_step_m, 0.01) * max(1.0, dt * 30.0)
+        image_limit = max(self.observation_max_image_step_px, 1.0) * max(1.0, dt * 30.0)
+        joints = joints_m.copy()
+        pixels = img_px.copy()
+        for idx, vis in enumerate(visibility):
+            if float(vis) < self.low_visibility_hold:
+                joints[idx] = self._last_state.joints[idx]
+                pixels[idx] = self._last_state.image_joints_px[idx]
+                continue
+            world_delta = joints[idx] - self._last_state.joints[idx]
+            world_len = float(np.linalg.norm(world_delta))
+            if world_len > world_limit:
+                joints[idx] = self._last_state.joints[idx] + world_delta * (world_limit / world_len)
+            image_delta = pixels[idx] - self._last_state.image_joints_px[idx]
+            image_len = float(np.linalg.norm(image_delta))
+            if image_len > image_limit:
+                pixels[idx] = self._last_state.image_joints_px[idx] + image_delta * (image_limit / image_len)
+        return joints, pixels
+
     def _handle_missing(self, t_s: float) -> BodyState | None:
         if self._last_state is None or self._last_t is None:
             return None
@@ -603,6 +814,8 @@ class BodyModel:
             neck=s.neck,
             spine=s.spine,
             tracking_confidence=float(np.clip(conf, 0.0, 1.0)),
+            shape=s.shape,
+            measurements=s.measurements,
         )
 
     def update(
@@ -617,11 +830,12 @@ class BodyModel:
             return self._handle_missing(t_s)
 
         world_proj = mp_world_to_project(pose.world_landmarks)
-        joints = self._joints_filter(world_proj, t_s)
 
         img_px = np.empty((pose.image_landmarks.shape[0], 2), dtype=np.float32)
         img_px[:, 0] = pose.image_landmarks[:, 0] * float(frame_width_px)
         img_px[:, 1] = pose.image_landmarks[:, 1] * float(frame_height_px)
+        world_proj, img_px = self._stabilize_observation(world_proj, img_px, pose.visibility, t_s)
+        joints = self._joints_filter(world_proj, t_s)
         img_px_smooth = self._img_filter(img_px, t_s)
 
         yaw = self._update_yaw(joints, pose.visibility, t_s)
@@ -667,6 +881,15 @@ class BodyModel:
 
         hip_c, sh_c, neck, spine = _derived_joints(joints)
         root_px_arr = 0.5 * (img_px_smooth[LEFT_HIP] + img_px_smooth[RIGHT_HIP])
+        measurements = smooth_body_measurements(
+            self._last_state.measurements if self._last_state is not None else None,
+            estimate_body_measurements(
+                joints,
+                pose.visibility,
+                self.profile,
+                chest_width_ratio=(self.profile.chest_width_ratio if self.profile else 1.10),
+            ),
+        )
         state = BodyState(
             t=t_s,
             joints=joints,
@@ -682,6 +905,33 @@ class BodyModel:
             neck=neck,
             spine=spine,
             tracking_confidence=conf,
+        )
+        state = BodyState(
+            t=state.t,
+            joints=state.joints,
+            visibility=state.visibility,
+            yaw=state.yaw,
+            facing_front=state.facing_front,
+            root_screen_px=state.root_screen_px,
+            depth_m=state.depth_m,
+            mask=state.mask,
+            image_joints_px=state.image_joints_px,
+            hip_center=state.hip_center,
+            shoulder_center=state.shoulder_center,
+            neck=state.neck,
+            spine=state.spine,
+            tracking_confidence=state.tracking_confidence,
+            shape=estimate_body_shape(
+                joints,
+                img_px_smooth,
+                pose.segmentation_mask,
+                depth_m,
+                frame_width_px,
+                frame_height_px,
+                focal_px,
+                self.profile,
+            ),
+            measurements=measurements,
         )
         self._last_t = t_s
         self._last_state = state
@@ -708,6 +958,9 @@ def create_body_model(cfg: dict[str, Any], profile: BodyProfile | None = None) -
         hold_timeout_s=float(bd["hold_timeout_s"]),
         fade_duration_s=float(bd["fade_duration_s"]),
         fade_in_duration_s=float(bd.get("fade_in_duration_s", 0.20)),
+        observation_max_world_step_m=float(bd.get("observation_max_world_step_m", 0.35)),
+        observation_max_image_step_px=float(bd.get("observation_max_image_step_px", 180.0)),
+        low_visibility_hold=float(bd.get("low_visibility_hold", 0.28)),
         profile=profile,
     )
 

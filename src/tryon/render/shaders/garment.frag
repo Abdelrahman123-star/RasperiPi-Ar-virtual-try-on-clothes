@@ -145,7 +145,9 @@ void main() {
     float cam_noise = fract(sin(dot(gl_FragCoord.xy + vec2(u_frame_seed * 17.3, u_frame_seed * 31.7), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
     lit = clamp(lit + vec3(cam_noise * 0.020), 0.0, 1.0);
 
-    // Soft silhouette edge blending to match natural webcam softness.
-    float edge_soft = smoothstep(0.0, 0.18, ndotv);
-    frag_color = vec4(lit, u_alpha * mask_alpha * (0.72 + 0.28 * edge_soft));
+    // Opaque garment materials must remain opaque. Earlier versions applied a
+    // permanent 0.72 alpha floor, making every jacket and shirt translucent when
+    // blending over the camera. Only tracking fade and person-mask clipping may
+    // reduce opacity now.
+    frag_color = vec4(lit, u_alpha * mask_alpha);
 }

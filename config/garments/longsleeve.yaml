@@ -1,5 +1,6 @@
 name: longsleeve
 garment_type: longsleeve
+fit_category: longsleeve
 mesh_file: assets/garments/longsleeve.glb
 target_vertices: 12000
 bind_arm_angle_deg: 52.0     # native A-pose sleeve angle of longsleeve.glb

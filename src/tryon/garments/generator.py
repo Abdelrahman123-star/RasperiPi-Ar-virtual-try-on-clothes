@@ -29,6 +29,7 @@ from tryon.body import (
     BodyProfile,
 )
 from tryon.config import PROJECT_ROOT
+from tryon.garments.fitting import metadata_from_regions
 from tryon.garments.glb_loader import (
     extract_glb_embedded_texture,
     infer_glb_spec,
@@ -193,6 +194,20 @@ def _merge_parts(spec: GarmentSpec, parts: list[_TubePart]) -> GarmentMesh:
         bone_ids=np.concatenate([p.bone_ids for p in parts], axis=0),
         bone_weights=np.concatenate([p.bone_weights for p in parts], axis=0),
         indices=np.concatenate(idx_arrays, axis=0),
+        metadata=metadata_from_regions(
+            spec.garment_type,
+            "procedural",
+            {"torso", "shoulders", "hem", "neckline"}
+            | (
+                {"left_sleeve", "right_sleeve"}
+                if spec.garment_type in ("tshirt", "longsleeve", "hoodie", "jacket")
+                else set()
+            )
+            | ({"hips", "thighs", "calves"} if spec.garment_type in ("pants", "shorts") else set()),
+            np.concatenate([p.positions for p in parts], axis=0),
+            sum(len(p.positions) for p in parts),
+            sum(len(p.indices) // 3 for p in parts),
+        ),
     )
     if mesh.vertex_count > MAX_GARMENT_VERTICES:
         raise ValueError(

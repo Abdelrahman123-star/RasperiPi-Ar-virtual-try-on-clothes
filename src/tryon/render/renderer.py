@@ -273,7 +273,9 @@ class ModernGLRenderer:
         elif key == glfw.KEY_3:
             self._actions.append("next_outer_item")
 
-    def _upload_video_if_new(self, frame_id: int, frame_bgr: np.ndarray) -> None:
+    def _upload_video_if_new(
+        self, frame_id: int, frame_bgr: np.ndarray, person_mask: np.ndarray | None = None
+    ) -> None:
         h, w = frame_bgr.shape[:2]
         if self._video_tex is None or self._video_size != (w, h):
             if self._video_tex is not None:
@@ -295,7 +297,7 @@ class ModernGLRenderer:
                 self._env_tex.repeat_y = False
             self._env_tex.write(np.ascontiguousarray(env_blur, dtype=np.uint8).tobytes())
             self._last_luminance = compute_frame_luminance(frame_bgr)
-            self._last_ambient_tint = compute_frame_ambient_rgb(frame_bgr)
+            self._last_ambient_tint = compute_frame_ambient_rgb(frame_bgr, person_mask)
             ld = compute_frame_light_dir(frame_bgr)
             a = 0.12
             px, py, pz = self._last_light_dir
@@ -528,7 +530,7 @@ class ModernGLRenderer:
         self._ctx.screen.clear(0.0, 0.0, 0.0, 1.0, depth=1.0)
 
         # Pass 1: Video background (depth write OFF).
-        self._upload_video_if_new(frame_id, frame_bgr)
+        self._upload_video_if_new(frame_id, frame_bgr, state.mask if state is not None else None)
         assert self._video_tex is not None
         self._ctx.disable(moderngl.DEPTH_TEST)
         self._ctx.disable(moderngl.BLEND)
@@ -573,6 +575,7 @@ class ModernGLRenderer:
                     white_ceil=self._last_levels[1],
                     frame_seed=float(frame_id % 1000),
                     env_tex=self._env_tex,
+                    body_shape=state.shape,
                 )
             else:
                 self._render_debug_meshes(proj_bytes, joints_cam, state.visibility, state.tracking_confidence)

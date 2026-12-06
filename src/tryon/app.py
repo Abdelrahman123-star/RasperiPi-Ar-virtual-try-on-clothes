@@ -450,11 +450,12 @@ def _run_gl_loop(
     calibrator: BodyCalibrator,
     profile_path: Path,
     duration_s: float,
+    enable_remote_sync: bool = True,
 ) -> collections.deque[float]:
     renderer = create_renderer(cfg)
     active_profile = BodyProfile.load(profile_path) or default_body_profile()
     wardrobe_cache_dir = _resolve_wardrobe_cache_dir(cfg)
-    remote_repo = create_supabase_repository_from_env()
+    remote_repo = create_supabase_repository_from_env() if enable_remote_sync else None
     sync_worker = WardrobeSyncWorker(
         cache_dir=wardrobe_cache_dir,
         remote=remote_repo,
@@ -676,6 +677,7 @@ def run_app(
     source_override: str | None = None,
     duration_s: float = 0.0,
     mode: str = "gl",
+    enable_remote_sync: bool = True,
 ) -> int:
     """Start capture + inference threads and run the selected display loop ('gl' or 'cv2')."""
     frame_source, tracker, worker, calibrator, profile_path = _setup_pipeline(cfg, source_override)
@@ -686,7 +688,9 @@ def run_app(
         if mode == "cv2":
             render_times = _run_cv2_loop(cfg, frame_source, worker, calibrator, profile_path, duration_s)
         else:
-            render_times = _run_gl_loop(cfg, frame_source, worker, calibrator, profile_path, duration_s)
+            render_times = _run_gl_loop(
+                cfg, frame_source, worker, calibrator, profile_path, duration_s, enable_remote_sync
+            )
     finally:
         _, pose_fps, p50_ms, p95_ms = worker.latest()
         log.info(
@@ -709,6 +713,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--source", default=None, help="Override camera.source (webcam index, URL, or video)")
     ap.add_argument("--mode", choices=("gl", "cv2"), default="gl", help="Renderer mode: gl (3D) or cv2 (2D)")
     ap.add_argument("--duration", type=float, default=0.0, help="Auto-exit after N seconds (0 = manual)")
+    ap.add_argument(
+        "--standalone",
+        action="store_true",
+        help="Run local standalone AR mode without Supabase construction or network synchronization",
+    )
     args = ap.parse_args(argv)
 
     cfg = load_config(args.profile)
@@ -716,7 +725,13 @@ def main(argv: list[str] | None = None) -> int:
         level=getattr(logging, str(cfg["logging"]["level"]).upper(), logging.INFO),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    return run_app(cfg, source_override=args.source, duration_s=args.duration, mode=args.mode)
+    return run_app(
+        cfg,
+        source_override=args.source,
+        duration_s=args.duration,
+        mode=args.mode,
+        enable_remote_sync=not args.standalone,
+    )
 
 
 if __name__ == "__main__":

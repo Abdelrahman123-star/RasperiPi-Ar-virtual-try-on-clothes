@@ -21,6 +21,7 @@ class GarmentMapping:
 
     slot: str
     garment_type: str
+    fit_category: str = "top"
 
 
 def resolve_garment_mapping(category: str, subtype: str | None = None) -> GarmentMapping:
@@ -30,30 +31,40 @@ def resolve_garment_mapping(category: str, subtype: str | None = None) -> Garmen
 
     # Outer layers (layer 3)
     if any(k in cat for k in ("outwear", "outer", "jacket", "coat", "blazer", "cardigan")):
-        return GarmentMapping(slot="outer", garment_type="jacket")
+        return GarmentMapping(
+            slot="outer", garment_type="jacket", fit_category="coat" if "coat" in cat else "jacket"
+        )
     if any(k in sub for k in ("jacket", "coat", "blazer", "cardigan", "windbreaker")):
-        return GarmentMapping(slot="outer", garment_type="jacket")
+        return GarmentMapping(slot="outer", garment_type="jacket", fit_category="jacket")
 
     # Bottom layers (layer 0) — check "shorts" carefully so "short_sleeved_shirt" does not match!
     if cat == "shorts" or "short" in sub.split() or "shorts" in cat.split("_") or "shorts" in sub:
-        return GarmentMapping(slot="bottom", garment_type="shorts")
+        return GarmentMapping(slot="bottom", garment_type="shorts", fit_category="shorts")
     if any(k in cat for k in ("trouser", "pant", "jean", "skirt", "bottom", "chino", "jogger")):
-        return GarmentMapping(slot="bottom", garment_type="pants")
+        return GarmentMapping(
+            slot="bottom", garment_type="pants", fit_category="skirt" if "skirt" in cat else "trousers"
+        )
     if any(k in sub for k in ("jean", "trouser", "pant", "chino", "jogger", "sweatpant")):
-        return GarmentMapping(slot="bottom", garment_type="pants")
+        return GarmentMapping(slot="bottom", garment_type="pants", fit_category="trousers")
 
     # Long-sleeve tops (layer 1)
     if "long_sleeved" in cat or any(k in cat for k in ("longsleeve", "sweater", "hoodie", "sweatshirt")):
-        return GarmentMapping(slot="top", garment_type="longsleeve")
+        return GarmentMapping(
+            slot="top", garment_type="longsleeve", fit_category="hoodie" if "hoodie" in cat else "longsleeve"
+        )
     if any(k in sub for k in ("sweater", "hoodie", "sweatshirt", "button-up", "long")):
-        return GarmentMapping(slot="top", garment_type="longsleeve")
+        return GarmentMapping(
+            slot="top", garment_type="longsleeve", fit_category="shirt" if "button" in sub else "longsleeve"
+        )
 
     # Short-sleeve tops (layer 1)
     if any(k in cat for k in ("shirt", "tee", "top", "vest", "sling", "polo", "dress")):
-        return GarmentMapping(slot="top", garment_type="tshirt")
+        if "dress" in cat or "dress" in sub:
+            return GarmentMapping(slot="top", garment_type="tshirt", fit_category="dress")
+        return GarmentMapping(slot="top", garment_type="tshirt", fit_category="tshirt")
 
     log.warning("Unknown wardrobe category %r (subtype=%r); falling back to top/tshirt", category, subtype)
-    return GarmentMapping(slot="top", garment_type="tshirt")
+    return GarmentMapping(slot="top", garment_type="tshirt", fit_category="top")
 
 
 def map_pattern_label(pattern: str | None) -> str:

@@ -77,6 +77,8 @@ def test_parse_supabase_row_decodes_crop_colors_and_attributes(tmp_path: Path):
         ("outwear", "denim jacket", "outer", "jacket"),
         ("trousers", "straight-leg denim jeans", "bottom", "pants"),
         ("shorts", "chino shorts", "bottom", "shorts"),
+        ("long_sleeved_dress", "casual summer sundress", "top", "tshirt"),
+        ("skirt", "pleated skirt", "bottom", "pants"),
         ("unknown_mystery_item", None, "top", "tshirt"),
     ],
 )
@@ -86,6 +88,12 @@ def test_category_registry_maps_phone_app_taxonomy(
     m = resolve_garment_mapping(category, subtype)
     assert m.slot == expected_slot
     assert m.garment_type == expected_type
+
+
+def test_category_registry_exposes_distinct_fitting_profiles():
+    assert resolve_garment_mapping("long_sleeved_dress", "casual summer sundress").fit_category == "dress"
+    assert resolve_garment_mapping("skirt", "pleated skirt").fit_category == "skirt"
+    assert resolve_garment_mapping("long_sleeved_outwear", "winter coat").fit_category == "coat"
 
 
 @pytest.mark.parametrize(

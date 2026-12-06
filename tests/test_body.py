@@ -22,11 +22,15 @@ from tryon.body import (
     RIGHT_SHOULDER,
     RIGHT_WRIST,
     BodyCalibrator,
+    BodyMeasurements,
     BodyModel,
     BodyProfile,
+    BodyShape,
     blend_body_states,
     compute_focal_px,
     compute_raw_yaw,
+    estimate_body_measurements,
+    estimate_body_shape,
     estimate_depth_m,
     mp_world_to_project,
     predict_body_state,
@@ -297,3 +301,40 @@ def test_blend_body_states_glides_smoothly():
     assert s0.yaw < mid.yaw < s1.yaw
     assert blend_body_states(None, s1, alpha=0.5) is s1
     assert blend_body_states(s0, None, alpha=0.5) is None
+
+
+def test_estimate_body_shape_uses_person_mask_and_has_bounded_scales():
+    profile = BodyProfile(0.40, 0.30, 0.55, 0.30, 0.25, 0.40, 0.40)
+    joints = np.zeros((NUM_LANDMARKS, 3), dtype=np.float32)
+    joints[LEFT_SHOULDER] = [0.20, 0.55, 0.0]
+    joints[RIGHT_SHOULDER] = [-0.20, 0.55, 0.0]
+    joints[LEFT_HIP] = [0.15, 0.0, 0.0]
+    joints[RIGHT_HIP] = [-0.15, 0.0, 0.0]
+    image_px = np.zeros((NUM_LANDMARKS, 2), dtype=np.float32)
+    image_px[LEFT_SHOULDER] = [760.0, 220.0]
+    image_px[RIGHT_SHOULDER] = [520.0, 220.0]
+    image_px[LEFT_HIP] = [700.0, 520.0]
+    image_px[RIGHT_HIP] = [580.0, 520.0]
+    mask = np.zeros((120, 200), dtype=np.uint8)
+    mask[36:90, 45:155] = 255
+
+    shape = estimate_body_shape(joints, image_px, mask, 2.0, 1280, 720, 914.0, profile)
+
+    assert isinstance(shape, BodyShape)
+    assert shape.confidence == 0.85
+    assert 0.75 <= shape.chest_scale <= 1.35
+    assert 0.75 <= shape.waist_scale <= 1.35
+    assert 0.75 <= shape.hip_scale <= 1.35
+
+
+def test_body_measurements_are_confidence_weighted_and_plausible():
+    profile = BodyProfile(0.40, 0.30, 0.55, 0.30, 0.25, 0.40, 0.40)
+    pose = _synthetic_pose(shoulder_width_m=0.46, hip_width_m=0.34)
+    joints = mp_world_to_project(pose.world_landmarks)
+    measurements = estimate_body_measurements(joints, pose.visibility, profile)
+
+    assert isinstance(measurements, BodyMeasurements)
+    assert measurements.confidence > 0.9
+    assert math.isclose(measurements.shoulder_width_m, 0.46, abs_tol=0.01)
+    assert math.isclose(measurements.hip_width_m, 0.34, abs_tol=0.01)
+    assert measurements.chest_width_m > measurements.waist_width_m

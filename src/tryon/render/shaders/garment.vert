@@ -6,6 +6,7 @@ uniform float u_normal_offset;
 uniform vec2 u_hem_y_bounds;
 uniform sampler2D u_cloth_tex;
 uniform float u_use_cloth;
+uniform vec4 u_shape;  // chest, waist, hip width scales and confidence
 
 in vec3 in_pos;
 in vec3 in_normal;
@@ -73,6 +74,12 @@ vec3 quat_rotate(vec4 q, vec3 v) {
 }
 
 void main() {
+    float shape_t = clamp((in_pos.y - u_hem_y_bounds.x) / max(u_hem_y_bounds.y - u_hem_y_bounds.x, 1e-3), 0.0, 1.0);
+    float lower_scale = mix(u_shape.z, u_shape.y, smoothstep(0.10, 0.55, shape_t));
+    float width_scale = mix(lower_scale, u_shape.x, smoothstep(0.55, 0.86, shape_t));
+    width_scale = mix(1.0, width_scale, clamp(u_shape.w, 0.0, 1.0));
+    vec3 fit_pos = in_pos;
+    fit_pos.xz *= width_scale;
     int b0 = clamp(int(floor(in_bone_ids.x + 0.5)), 0, 15);
     int b1 = clamp(int(floor(in_bone_ids.y + 0.5)), 0, 15);
     float w0 = in_bone_weights.x;
@@ -90,8 +97,8 @@ void main() {
         q1 = -q1;
     }
 
-    vec3 t0 = (m0 * vec4(in_pos, 1.0)).xyz - r0 * in_pos;
-    vec3 t1 = (m1 * vec4(in_pos, 1.0)).xyz - r1 * in_pos;
+    vec3 t0 = (m0 * vec4(fit_pos, 1.0)).xyz - r0 * fit_pos;
+    vec3 t1 = (m1 * vec4(fit_pos, 1.0)).xyz - r1 * fit_pos;
     vec4 d0 = 0.5 * quat_mul(vec4(t0, 0.0), q0);
     vec4 d1 = 0.5 * quat_mul(vec4(t1, 0.0), q1);
 
@@ -102,19 +109,19 @@ void main() {
 
     vec3 t_blend = 2.0 * (q_r.w * q_d.xyz - q_d.w * q_r.xyz + cross(q_r.xyz, q_d.xyz));
     vec3 world_norm = normalize(quat_rotate(q_r, in_normal));
-    vec3 pos_cam = quat_rotate(q_r, in_pos) + t_blend + world_norm * u_normal_offset;
+    vec3 pos_cam = quat_rotate(q_r, fit_pos) + t_blend + world_norm * u_normal_offset;
 
     // Verlet proxy-cage cloth deformation (sampled from 12x8 RGB32F displacement texture).
     if (u_use_cloth > 0.5) {
-        float theta = atan(in_pos.z, -in_pos.x);
+        float theta = atan(fit_pos.z, -fit_pos.x);
         float u_cyl = fract(theta / 6.2831853 + 1.0);
         float v_cyl = clamp(
-            (in_pos.y - u_hem_y_bounds.x) / max(u_hem_y_bounds.y - u_hem_y_bounds.x, 1e-3),
+            (fit_pos.y - u_hem_y_bounds.x) / max(u_hem_y_bounds.y - u_hem_y_bounds.x, 1e-3),
             0.0,
             1.0
         );
         // Keep outstretched sleeves anchored to arms; let torso/waist/hem flow with cloth cage.
-        float torso_fade = 1.0 - smoothstep(0.18, 0.28, abs(in_pos.x));
+        float torso_fade = 1.0 - smoothstep(0.18, 0.28, abs(fit_pos.x));
         vec3 cloth_disp = texture(u_cloth_tex, vec2(u_cyl, v_cyl)).xyz;
         pos_cam += cloth_disp * torso_fade;
     }

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 
+import cv2
 import numpy as np
 
 from tryon.body import (
@@ -308,14 +309,16 @@ def compute_frame_luminance(frame_bgr: np.ndarray) -> float:
     return float(np.clip(float(np.mean(lum)) / 255.0, 0.0, 1.0))
 
 
-def compute_frame_ambient_rgb(frame_bgr: np.ndarray) -> tuple[float, float, float]:
+def compute_frame_ambient_rgb(
+    frame_bgr: np.ndarray, person_mask: np.ndarray | None = None
+) -> tuple[float, float, float]:
     """Estimate subtle room light RGB tint (normalized around 1.0) via 16x subsampling."""
     if frame_bgr.size == 0:
         return (1.0, 1.0, 1.0)
-    sub = frame_bgr[::16, ::16]
-    b = float(np.mean(sub[:, :, 0]))
-    g = float(np.mean(sub[:, :, 1]))
-    r = float(np.mean(sub[:, :, 2]))
+    sub = _lighting_subsample(frame_bgr, person_mask)
+    b = float(np.mean(sub[:, 0]))
+    g = float(np.mean(sub[:, 1]))
+    r = float(np.mean(sub[:, 2]))
     avg = max((r + g + b) / 3.0, 1.0)
     # Blend 35% toward the room's color cast so garments match warm/cool lighting naturally.
     return (
@@ -323,6 +326,16 @@ def compute_frame_ambient_rgb(frame_bgr: np.ndarray) -> tuple[float, float, floa
         float(np.clip(0.65 + 0.35 * (g / avg), 0.80, 1.20)),
         float(np.clip(0.65 + 0.35 * (b / avg), 0.80, 1.20)),
     )
+
+
+def _lighting_subsample(frame_bgr: np.ndarray, person_mask: np.ndarray | None) -> np.ndarray:
+    """Return a tiny lighting sample, preferring visible person pixels when available."""
+    sub = frame_bgr[::16, ::16]
+    if person_mask is None or person_mask.ndim != 2 or person_mask.size == 0:
+        return sub.reshape(-1, 3)
+    small_mask = cv2.resize(person_mask, (sub.shape[1], sub.shape[0]), interpolation=cv2.INTER_AREA) > 127
+    pixels = sub[small_mask]
+    return pixels if len(pixels) >= 8 else sub.reshape(-1, 3)
 
 
 def compute_frame_light_dir(frame_bgr: np.ndarray) -> tuple[float, float, float]:

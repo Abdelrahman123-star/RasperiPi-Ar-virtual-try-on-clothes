@@ -19,6 +19,7 @@ from tryon.body import (
     RIGHT_KNEE,
     RIGHT_SHOULDER,
     BodyProfile,
+    BodyShape,
 )
 from tryon.garments.cloth_sim import CLOTH_RINGS, CLOTH_SEGS, ClothProxySim, compute_arm_bend_factors
 from tryon.garments.mesh import GarmentMesh
@@ -230,6 +231,7 @@ class GarmentRenderPass:
         white_ceil: float = 0.96,
         frame_seed: float = 0.0,
         env_tex: moderngl.Texture | None = None,
+        body_shape: BodyShape | None = None,
     ) -> None:
         """Step cloth proxy cage, compute DQS bone matrices, and draw contact shadows + garments."""
         if not self._items:
@@ -273,6 +275,15 @@ class GarmentRenderPass:
             self._prog["u_color"].value = item.color
             self._prog["u_hem_y_bounds"].value = (item.y_min, item.y_max)
             self._prog["u_use_cloth"].value = 1.0 if item.mesh.layer > 0 else 0.0
+            if body_shape is not None and item.mesh.garment_type not in ("pants", "shorts"):
+                self._prog["u_shape"].value = (
+                    body_shape.chest_scale,
+                    body_shape.waist_scale,
+                    body_shape.hip_scale,
+                    body_shape.confidence,
+                )
+            else:
+                self._prog["u_shape"].value = (1.0, 1.0, 1.0, 0.0)
 
             # Main PBR garment pass (no expanded-silhouette halo onto background walls).
             self._prog["u_shadow_pass"].value = 0.0

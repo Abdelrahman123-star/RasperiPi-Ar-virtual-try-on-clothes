@@ -20,7 +20,25 @@ log = logging.getLogger(__name__)
 MAX_GARMENT_VERTICES = 20_000
 GARMENT_CONFIG_DIR = PROJECT_ROOT / "config" / "garments"
 DEFAULT_CACHE_DIR = PROJECT_ROOT / "data" / "cache" / "garments"
-CACHE_SCHEMA_VERSION = 16
+CACHE_SCHEMA_VERSION = 17
+
+
+@dataclass(frozen=True)
+class GarmentMetadata:
+    """Preprocessed fitting facts shared by procedural and imported garments."""
+
+    category: str = "unknown"
+    semantic_source: str = "fallback"
+    calibration_status: str = "unverified"
+    regions: tuple[str, ...] = ()
+    has_left_sleeve: bool = False
+    has_right_sleeve: bool = False
+    has_lower_body: bool = False
+    has_hem: bool = False
+    has_neckline: bool = False
+    source_vertex_count: int = 0
+    source_triangle_count: int = 0
+    source_bounds_m: tuple[float, float, float, float, float, float] = ()
 
 
 @dataclass(frozen=True)
@@ -29,6 +47,7 @@ class GarmentSpec:
 
     name: str
     garment_type: str
+    fit_category: str | None = None
     mesh_file: str | None = None
     target_vertices: int = 12_000
     bind_arm_angle_deg: float = 17.5
@@ -69,6 +88,7 @@ class GarmentMesh:
     indices: np.ndarray  # (T*3,) uint32 triangle indices
     ao: np.ndarray | None = None  # (V,) float32 baked ambient occlusion in [0.4..1.0]
     bind_arm_angle_deg: float = 17.5  # native bind-pose arm angle (deg out from vertical)
+    metadata: GarmentMetadata = GarmentMetadata()
 
     @property
     def vertex_count(self) -> int:
@@ -147,6 +167,7 @@ def save_garment_cache(mesh: GarmentMesh, path: Path) -> None:
             else np.ones((mesh.vertex_count,), dtype=np.float32)
         ),
         bind_arm_angle_deg=np.array(mesh.bind_arm_angle_deg, dtype=np.float32),
+        metadata_json=np.array(json.dumps(asdict(mesh.metadata), sort_keys=True)),
     )
 
 
@@ -158,6 +179,23 @@ def load_garment_cache(path: Path) -> GarmentMesh | None:
         with np.load(path, allow_pickle=False) as data:
             ao = data["ao"].astype(np.float32) if "ao" in data else None
             arm_deg = float(data["bind_arm_angle_deg"].item()) if "bind_arm_angle_deg" in data else 17.5
+            metadata = GarmentMetadata()
+            if "metadata_json" in data:
+                raw_meta = json.loads(str(data["metadata_json"].item()))
+                metadata = GarmentMetadata(
+                    category=str(raw_meta.get("category", "unknown")),
+                    semantic_source=str(raw_meta.get("semantic_source", "fallback")),
+                    calibration_status=str(raw_meta.get("calibration_status", "unverified")),
+                    regions=tuple(str(x) for x in raw_meta.get("regions", [])),
+                    has_left_sleeve=bool(raw_meta.get("has_left_sleeve", False)),
+                    has_right_sleeve=bool(raw_meta.get("has_right_sleeve", False)),
+                    has_lower_body=bool(raw_meta.get("has_lower_body", False)),
+                    has_hem=bool(raw_meta.get("has_hem", False)),
+                    has_neckline=bool(raw_meta.get("has_neckline", False)),
+                    source_vertex_count=int(raw_meta.get("source_vertex_count", 0)),
+                    source_triangle_count=int(raw_meta.get("source_triangle_count", 0)),
+                    source_bounds_m=tuple(float(x) for x in raw_meta.get("source_bounds_m", [])),
+                )
             return GarmentMesh(
                 name=str(data["name"].item()),
                 garment_type=str(data["garment_type"].item()),
@@ -171,6 +209,7 @@ def load_garment_cache(path: Path) -> GarmentMesh | None:
                 indices=data["indices"].astype(np.uint32),
                 ao=ao,
                 bind_arm_angle_deg=arm_deg,
+                metadata=metadata,
             )
     except (OSError, KeyError, ValueError) as exc:
         log.warning("Ignoring invalid garment cache %s: %s", path, exc)

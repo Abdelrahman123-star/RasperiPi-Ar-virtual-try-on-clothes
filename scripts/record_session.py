@@ -36,16 +36,21 @@ def _parse_source(value: str | int) -> int | str:
     return int(value) if value.isdigit() else value
 
 
-def serialize_pose_frame(frame_idx: int, t_s: float, pose: PoseResult | None) -> dict[str, Any]:
+def serialize_pose_frame(
+    frame_idx: int, t_s: float, pose: PoseResult | None, action: str | None = None
+) -> dict[str, Any]:
     """Serialize one frame's pose result into a JSON-compatible dict."""
     if pose is None:
-        return {
+        entry = {
             "frame_idx": frame_idx,
             "t_s": round(t_s, 4),
             "timestamp_ms": int(t_s * 1000),
             "detected": False,
         }
-    return {
+        if action is not None:
+            entry["action"] = action
+        return entry
+    entry = {
         "frame_idx": frame_idx,
         "t_s": round(t_s, 4),
         "timestamp_ms": pose.timestamp_ms,
@@ -54,6 +59,35 @@ def serialize_pose_frame(frame_idx: int, t_s: float, pose: PoseResult | None) ->
         "world_landmarks": np.round(pose.world_landmarks, 5).tolist(),
         "visibility": np.round(pose.visibility, 4).tolist(),
     }
+    if action is not None:
+        entry["action"] = action
+    return entry
+
+
+def parse_action_plan(value: str | None) -> list[tuple[str, float]]:
+    """Parse `label:seconds,label:seconds` into ordered recording segments."""
+    if not value:
+        return []
+    plan: list[tuple[str, float]] = []
+    for item in value.split(","):
+        label, _, seconds = item.strip().partition(":")
+        if not label or not seconds:
+            raise ValueError(f"Invalid action segment {item!r}; expected label:seconds")
+        duration = float(seconds)
+        if duration <= 0.0:
+            raise ValueError(f"Action duration must be positive: {item!r}")
+        plan.append((label, duration))
+    return plan
+
+
+def action_at_time(t_s: float, plan: list[tuple[str, float]]) -> str | None:
+    """Return the action label active at time `t_s`, or None outside the plan."""
+    elapsed = 0.0
+    for label, duration in plan:
+        elapsed += duration
+        if t_s < elapsed:
+            return label
+    return None
 
 
 def deserialize_pose_result(entry: dict[str, Any]) -> PoseResult | None:
@@ -79,6 +113,7 @@ def evaluate_session_data(
     height = int(session["height"])
     body = create_body_model(cfg)
     yaws_deg: list[float] = []
+    segment_yaws: dict[str, list[float]] = {}
     detected = 0
 
     for entry in session.get("frames", []):
@@ -87,7 +122,11 @@ def evaluate_session_data(
             detected += 1
         state = body.update(pose, width, height, float(entry["t_s"]))
         if state is not None and pose is not None:
-            yaws_deg.append(math.degrees(state.yaw))
+            yaw_deg = math.degrees(state.yaw)
+            yaws_deg.append(yaw_deg)
+            action = entry.get("action")
+            if action:
+                segment_yaws.setdefault(str(action), []).append(yaw_deg)
 
     if len(yaws_deg) < 2:
         return {
@@ -104,6 +143,16 @@ def evaluate_session_data(
     deltas = [abs(yaws_deg[i] - yaws_deg[i - 1]) for i in range(1, len(yaws_deg))]
     flips = sum(1 for d in deltas if d > flip_threshold_deg)
     stable_pct = 100.0 * (1.0 - flips / len(deltas))
+    segments = {
+        label: {
+            "frames": len(values),
+            "min_yaw_deg": min(values),
+            "max_yaw_deg": max(values),
+            "yaw_span_deg": max(values) - min(values),
+        }
+        for label, values in segment_yaws.items()
+        if values
+    }
     return {
         "total_frames": len(session.get("frames", [])),
         "detected_frames": detected,
@@ -113,6 +162,7 @@ def evaluate_session_data(
         "flip_count": flips,
         "stable_pct": stable_pct,
         "passed_90_pct": stable_pct >= 90.0,
+        "segments": segments,
     }
 
 
@@ -123,6 +173,7 @@ def record_session(
     seconds: float,
     source_override: str | None = None,
     no_preview: bool = False,
+    actions: list[tuple[str, float]] | None = None,
 ) -> tuple[Path, Path]:
     """Capture mirrored video + landmarks for `seconds` and write .mp4 + .json locally."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -165,7 +216,9 @@ def record_session(
             frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
             pose = tracker.process(frame_rgb, int(now_s * 1000.0))
             state = body.update(pose, actual_w, actual_h, now_s)
-            frames_log.append(serialize_pose_frame(len(frames_log), now_s, pose))
+            frames_log.append(
+                serialize_pose_frame(len(frames_log), now_s, pose, action_at_time(now_s, actions or []))
+            )
 
             if not no_preview:
                 preview = frame_bgr.copy()
@@ -212,6 +265,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--name", default="session", help="Output base filename under data/recordings/")
     ap.add_argument("--seconds", type=float, default=15.0, help="Recording duration in seconds")
     ap.add_argument("--no-preview", action="store_true", help="Disable OpenCV preview window")
+    ap.add_argument(
+        "--actions",
+        default=None,
+        help="Optional labelled segments, e.g. standing:5,arms:5,walking:5,turn-left:5",
+    )
     ap.add_argument("--evaluate", type=Path, default=None, help="Evaluate an existing session JSON file")
     args = ap.parse_args(argv)
 
@@ -230,8 +288,18 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if metrics["passed_90_pct"] else 1
 
     out_dir = ROOT / "data" / "recordings"
+    try:
+        actions = parse_action_plan(args.actions)
+    except ValueError as exc:
+        ap.error(str(exc))
     video_path, json_path = record_session(
-        cfg, out_dir, args.name, args.seconds, source_override=args.source, no_preview=args.no_preview
+        cfg,
+        out_dir,
+        args.name,
+        args.seconds,
+        source_override=args.source,
+        no_preview=args.no_preview,
+        actions=actions,
     )
     print(f"Saved local recording:\n  video: {video_path}\n  landmarks: {json_path}")
     session = json.loads(json_path.read_text(encoding="utf-8"))
@@ -241,6 +309,12 @@ def main(argv: list[str] | None = None) -> int:
         f"yaw {metrics['min_yaw_deg']:+.1f}..{metrics['max_yaw_deg']:+.1f} deg, "
         f"stable {metrics['stable_pct']:.1f}% (flips={metrics['flip_count']})"
     )
+    if metrics.get("segments"):
+        for label, segment in metrics["segments"].items():
+            print(
+                f"  {label}: {segment['frames']} frames, "
+                f"yaw {segment['min_yaw_deg']:+.1f}..{segment['max_yaw_deg']:+.1f} deg"
+            )
     return 0
 
 
