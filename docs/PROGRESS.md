@@ -1,7 +1,7 @@
 # PROGRESS (agent updates this at the end of every task)
 
 ## Current status
-- Phase: 7a AR realism integration (AR-only; Pi port deferred), branch `phase-7a-ar-realism`. Stage 1 (segmentation) done, waiting for approval.
+- Phase: 7a AR realism integration (AR-only; Pi port deferred), branch `phase-7a-ar-realism`. Stage 1 (segmentation) done, waiting for approval. Garment reconstruction Stage A (architecture/research) done, waiting for approval.
 - Last approved phase: 6 (Wardrobe integration and outfits)
 
 ## Benchmarks (measured; append rows, never edit old ones)
@@ -74,6 +74,9 @@
 - Pre-existing failing tests on `main` (commit `c892e5a`), reproduced in a clean worktree: `test_wardrobe.py::test_category_registry_maps_phone_app_taxonomy[long_sleeved_dress-...]` (dress maps to `longsleeve`, test expects `tshirt`) and `test_category_registry_exposes_distinct_fitting_profiles` (expects fit category `dress`). Not touched in Stage 1.
 - Pre-existing performance issue found: the GL render loop (144 FPS) holds the GIL in `moderngl.Framebuffer.use` (~0.6 ms per call), starving the inference thread (pose infer ~21 ms in-app vs ~10 ms standalone). Opt-in mitigation `--gil-switch-ms 0.5` measured; renderer fix belongs to Stage 6.
 - `assets/LICENSES.md` still lacks the 3 CC-BY-4.0 GLBs found in the Stage 0 audit (planned for Stage 3).
+- 2026-12-08 Blender reference rig (tooling + docs only; no production code changed): `assets/blender/halo_reference_rig.{blend,glb}` + `_spec.json`, built by `scripts/blender/export_rig_spec.py` (reads `skeleton.py`) and `build_reference_rig.py` (Blender 5.2.3), checked by `verify_reference_rig.py` (PASS: 11 names match, heads <= 0.0005 mm, axes <= 0.011 deg, IBM err <= 1.2e-6) and `tests/test_reference_rig.py`. Guide: `docs/BLENDER_GARMENT_GUIDE.md`. Quality gate: ruff clean, format clean, 141 passed, 2 failed (same pre-existing wardrobe tests).
+- GLB loader does NOT support glTF skins: `skins`, `JOINTS_0`, `WEIGHTS_0` and inverse bind matrices are never read (accessor reader cannot parse MAT4); garments are refit and auto-skinned, never using `neck` or leg bones. Role detection matches substrings of the node path, so names containing "arm" (e.g. `Armature`, `Garment`) become sleeves (confirmed by probe). GLB bottoms are not supported. Not fixed (out of scope).
+- 2026-12-08 Garment reconstruction Stage A (research + architecture only, no production code): `docs/GARMENT_RECONSTRUCTION_ARCHITECTURE.md`. Cloned Clothware, AutoGarmentCode and the official GarmentCode (`korostele/garmentcode` does not exist) to `..\HALO-AR-References\`. Clothware: no root license, Py3.7/CUDA/PyTorch 1.10 stack. AutoGarmentCode `work/`: calls an OpenAI-compatible API (privacy violation) + SMPL tools. GarmentCode/pygarment 2.0.2 (MIT): installs on Py3.12/Windows in a separate scratch venv but pins numpy<2; T-shirt pattern 8 panels/16 stitches in 1.3 s, box mesh 7,175 verts in 0.56-2.0 s, crashes at 2 cm resolution, draping needs a CUDA Warp fork (not built). Proposed: local deterministic flat-lay-as-pattern reconstructor, no new dependencies for Stage B.
 
 ## Report template (use for every task)
 **What changed:**

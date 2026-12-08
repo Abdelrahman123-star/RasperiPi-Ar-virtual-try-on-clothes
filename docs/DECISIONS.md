@@ -91,3 +91,14 @@ Why: on the Stage 0 recording the first rule turned a headscarf into UNKNOWN (9.
 Decision: add `runtime.gil_switch_interval_ms` / `--gil-switch-ms` (default unchanged, 5 ms) and recommend 0.5 ms, pending user approval.
 Why: a profile inside the app showed the 144 FPS render thread holding the GIL in `moderngl.Framebuffer.use` (~0.6 ms per call), starving the inference thread (pose infer 21.7 ms in-app vs ~10 ms standalone; labelling 33-51 ms vs ~3 ms). At 0.5 ms: pose infer 15.3 ms, labelling 4.9 ms, pose FPS 20.3 with segmentation on, render 140 FPS (from 143).
 Alternatives: fix GL-call GIL use in the renderer (Stage 6 scope), a separate process for inference (complex).
+
+## D-020 Blender reference rig is generated from the runtime skeleton (2026-12-08)
+Decision: `assets/blender/halo_reference_rig.*` is generated (venv script dumps `skeleton.py` to JSON, a Blender script builds .blend/.glb from it) and a pytest compares the committed rig with the runtime. The Blender-only parent tree follows shared joints; the runtime has no hierarchy and ignores it.
+Why: hand-built rigs drift silently; the user asked for an exact match without renaming or adding bones. Verified: heads <= 0.0005 mm, axes <= 0.011 deg, IBMs match the inverse runtime bind frames.
+Alternatives: hand-modeled rig (unverifiable), flat armature without parents (exact too, but awkward to pose in Blender).
+
+## D-021 (proposed) Own flat-lay-as-pattern garment reconstructor (2026-12-08)
+Decision (pending approval): reconstruct garments from front/back flat-lay photos by treating each silhouette as a panel, wrapping it around the bind skeleton with category templates, zipping seams and computing analytic 2-bone weights; textures come straight from the photos.
+Why: Clothware has no license and a 2020 CUDA stack; AutoGarmentCode sends images to an LLM API; GarmentCode (MIT) needs numpy<2 and a CUDA-only Warp fork to drape. Our approach needs no new dependency and preserves prints exactly.
+Alternatives: GarmentCode as an optional offline backend for dresses/coats (separate venv), generative image-to-3D (rejected: invents detail).
+
