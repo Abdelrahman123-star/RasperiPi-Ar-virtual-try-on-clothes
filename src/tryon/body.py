@@ -94,6 +94,7 @@ class BodyProfile:
     thigh_m: float
     shin_m: float
     chest_width_ratio: float = 1.0  # measured mask chest width / shoulder joint span (backward-compatible)
+    hip_width_ratio: float = 1.0  # measured outline hip width / hip-joint span; 1.0 = not measured
 
     def save(self, path: Path) -> None:
         """Persist calibrated measurements as JSON (local only)."""
@@ -119,6 +120,8 @@ class BodyProfile:
             kwargs = {k: float(data[k]) for k in req}
             if "chest_width_ratio" in data:
                 kwargs["chest_width_ratio"] = float(np.clip(float(data["chest_width_ratio"]), 0.85, 1.35))
+            if "hip_width_ratio" in data:
+                kwargs["hip_width_ratio"] = float(np.clip(float(data["hip_width_ratio"]), 1.0, 2.6))
             return cls(**kwargs)
         except (OSError, KeyError, TypeError, ValueError) as exc:
             log.warning("Could not load body profile %s: %s", path, exc)
@@ -351,6 +354,39 @@ def _measure_mask_chest_ratio(state: BodyState) -> float | None:
         return None
     mask_w_px = float(cols[-1] - cols[0]) / max(scale_x, 1e-4)
     return float(np.clip(mask_w_px / sh_span_px, 0.85, 1.35))
+
+
+def _measure_mask_hip_ratio(state: BodyState) -> float | None:
+    """Real hip width (person outline) / hip-joint span. Only the outline piece that contains the
+    hip centre is measured, so hands hanging beside the hips are not counted."""
+    if state.mask is None or state.mask.size == 0:
+        return None
+    mh, mw = state.mask.shape[:2]
+    hip_l = state.image_joints_px[LEFT_HIP]
+    hip_r = state.image_joints_px[RIGHT_HIP]
+    span_px = abs(float(hip_l[0] - hip_r[0]))
+    if span_px < 15.0:
+        return None
+    max_x = max(float(np.max(state.image_joints_px[:, 0])), 1.0)
+    max_y = max(float(np.max(state.image_joints_px[:, 1])), 1.0)
+    sx = mw / max_x if max_x > mw else 1.0
+    sy = mh / max_y if max_y > mh else 1.0
+    cx = 0.5 * (float(hip_l[0]) + float(hip_r[0])) * sx
+    row = int(np.clip(0.5 * (float(hip_l[1]) + float(hip_r[1])) * sy, 0, mh - 1))
+    on = state.mask[row] > 127
+    x = int(np.clip(round(cx), 0, mw - 1))
+    if not on[x]:
+        return None
+    left = x
+    while left > 0 and on[left - 1]:
+        left -= 1
+    right = x
+    while right < mw - 1 and on[right + 1]:
+        right += 1
+    if left == 0 or right == mw - 1:
+        return None  # outline leaves the frame: width unknown
+    width_px = float(right - left) / max(sx, 1e-4)
+    return float(np.clip(width_px / span_px, 1.0, 2.6))
 
 
 def _mask_width_px_at_y(mask: np.ndarray, y_px: float, frame_w: int, frame_h: int) -> float | None:
@@ -640,6 +676,8 @@ class BodyCalibrator:
             sample = measure_sample(state.joints)
             ratio = _measure_mask_chest_ratio(state)
             sample["chest_width_ratio"] = ratio if ratio is not None else 1.0
+            hip_ratio = _measure_mask_hip_ratio(state)
+            sample["hip_width_ratio"] = hip_ratio if hip_ratio is not None else float("nan")
             self._samples.append(sample)
 
         if state.t - self._start_t < self.duration_s:
@@ -653,6 +691,8 @@ class BodyCalibrator:
             return None
 
         medians = {k: float(np.median([s[k] for s in self._samples])) for k in self._samples[0]}
+        hips = [s["hip_width_ratio"] for s in self._samples if np.isfinite(s["hip_width_ratio"])]
+        medians["hip_width_ratio"] = float(np.median(hips)) if len(hips) >= 5 else 1.0
         self.result = BodyProfile(**medians)
         self.status_message = f"Calibrated (shoulder {self.result.shoulder_width_m:.2f} m)"
         return self.result

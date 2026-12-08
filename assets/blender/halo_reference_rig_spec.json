@@ -16,7 +16,8 @@
     "forearm_m": 0.25,
     "thigh_m": 0.43,
     "shin_m": 0.41,
-    "chest_width_ratio": 1.0
+    "chest_width_ratio": 1.0,
+    "hip_width_ratio": 1.0
   },
   "landmarks": {
     "nose": [

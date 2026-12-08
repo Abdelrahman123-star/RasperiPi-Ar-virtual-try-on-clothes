@@ -74,9 +74,14 @@ def match_back_colors(
 
 
 def build_atlas(
-    front: np.ndarray, front_mask: np.ndarray, back: np.ndarray, back_mask: np.ndarray
+    front: np.ndarray,
+    front_mask: np.ndarray,
+    back: np.ndarray,
+    back_mask: np.ndarray,
+    crop_mask: np.ndarray | None = None,
 ) -> TextureAtlas:
-    ys, xs = np.nonzero(front_mask)
+    """crop_mask: the full garment outline when the texture masks were trimmed (UVs use its crop)."""
+    ys, xs = np.nonzero(front_mask if crop_mask is None else crop_mask)
     h, w = front_mask.shape
     pad = round(0.02 * max(h, w))
     x0, x1 = max(int(xs.min()) - pad, 0), min(int(xs.max()) + pad + 1, w)

@@ -45,7 +45,7 @@ from tryon.garments import (
     resolve_garment_mapping,
     texture_spec_from_item,
 )
-from tryon.garments.halo_loader import load_halo_garment
+from tryon.garments.halo_loader import layer_outfit, load_halo_garment
 from tryon.pose import PoseTracker, compute_inference_size, create_pose_tracker
 from tryon.render import ModernGLRenderer, create_renderer
 from tryon.segmentation import SegmentationPipeline, create_segmentation_pipeline
@@ -361,15 +361,33 @@ def _load_outfit(
     bottom_idx: int = 0,
     outer_idx: int = 0,
     use_wardrobe: bool = True,
-    halo_garment: Path | None = None,
+    halo_garment: list[Path] | None = None,
 ) -> str:
     tops, bottoms, outers = _partition_wardrobe(wardrobe_items or [])
     preset_label, top_preset_tex, bot_preset_tex = _TEXTURE_PRESETS[preset_idx % len(_TEXTURE_PRESETS)]
     layers: list[tuple[Any, tuple[float, float, float], Any]] = []
     parts_label: list[str] = []
 
-    # Layer 0: Bottom (wardrobe bottom or built-in pants/shorts fallback).
-    if use_wardrobe and bottoms:
+    # Photo-reconstructed HALO garments (--halo-garment, repeatable) replace the slot of their
+    # category: bottoms (jeans, layer 0) the bottom, tops (layer 1) the top. They are loaded by their
+    # own loader (generated weights + photo atlas, refit to this body, no auto-skin).
+    halo_top: tuple[Any, Any] | None = None
+    halo_bottom: tuple[Any, Any] | None = None
+    halo_loaded = [load_halo_garment(h_dir, profile) for h_dir in halo_garment or []]
+    for h_mesh, h_tex in zip(
+        layer_outfit([m for m, _ in halo_loaded]), [t for _, t in halo_loaded], strict=True
+    ):
+        if h_mesh.layer == 0:
+            halo_bottom = (h_mesh, h_tex)
+        else:
+            halo_top = (h_mesh, h_tex)
+
+    # Layer 0: Bottom (HALO bottom, wardrobe bottom or built-in pants/shorts fallback).
+    if halo_bottom is not None:
+        h_mesh, h_tex = halo_bottom
+        layers.append((h_mesh, h_tex.dominant_color, h_tex))
+        parts_label.append(f"{h_mesh.name}(halo)")
+    elif use_wardrobe and bottoms:
         b_item = bottoms[bottom_idx % len(bottoms)]
         b_type = resolve_garment_mapping(b_item.category, b_item.subtype).garment_type
         _, b_mesh = load_or_generate_garment(b_type, profile)
@@ -382,10 +400,9 @@ def _load_outfit(
         b_tex = load_or_build_texture(bot_preset_tex)
         layers.append((b_mesh, b_tex.dominant_color, b_tex))
 
-    # Layer 1: Top. A photo-reconstructed HALO garment (--halo-garment) replaces the top slot and is
-    # loaded by its own loader (generated weights + photo atlas, no refit/auto-skin).
-    if halo_garment is not None:
-        h_mesh, h_tex = load_halo_garment(halo_garment, profile)
+    # Layer 1: Top.
+    if halo_top is not None:
+        h_mesh, h_tex = halo_top
         layers.append((h_mesh, h_tex.dominant_color, h_tex))
         parts_label.append(f"{h_mesh.name}(halo)")
     elif use_wardrobe and tops:
@@ -476,7 +493,7 @@ def _run_gl_loop(
     profile_path: Path,
     duration_s: float,
     enable_remote_sync: bool = True,
-    halo_garment: Path | None = None,
+    halo_garment: list[Path] | None = None,
 ) -> collections.deque[float]:
     renderer = create_renderer(cfg)
     frames_total = 0
@@ -768,7 +785,7 @@ def run_app(
     duration_s: float = 0.0,
     mode: str = "gl",
     enable_remote_sync: bool = True,
-    halo_garment: Path | None = None,
+    halo_garment: list[Path] | None = None,
 ) -> int:
     """Start capture + inference threads and run the selected display loop ('gl' or 'cv2')."""
     frame_source, tracker, worker, calibrator, profile_path = _setup_pipeline(cfg, source_override)
@@ -875,8 +892,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--halo-garment",
         type=Path,
+        action="append",
         default=None,
-        help="Wear a photo-reconstructed garment folder data/wardrobe/<item_id>/",
+        help="Wear a photo-reconstructed garment folder data/wardrobe/<item_id>/ (repeat for top + bottom)",
     )
     args = ap.parse_args(argv)
     if args.halo_garment is not None and args.mode != "gl":

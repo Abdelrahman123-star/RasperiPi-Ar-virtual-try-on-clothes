@@ -330,7 +330,12 @@ def body_half_axes(y: np.ndarray, profile: BodyProfile) -> tuple[np.ndarray, np.
     sw, hw, tl = profile.shoulder_width_m, profile.hip_width_m, profile.torso_length_m
     cr = float(getattr(profile, "chest_width_ratio", 1.0) or 1.0)
     chest_a, chest_b = 0.42 * sw * cr, 0.31 * sw
-    hip_a, hip_b = 0.5 * hw + 0.03, 0.37 * hw
+    hr = float(getattr(profile, "hip_width_ratio", 1.0) or 1.0)
+    if hr > 1.05:
+        # real hip width measured from the person outline: depth ~ 0.7 x width
+        hip_a, hip_b = 0.5 * hw * hr, 0.35 * hw * hr
+    else:
+        hip_a, hip_b = 0.5 * hw + 0.03, 0.37 * hw
     ky = [-0.10, 0.0, 0.45 * tl, tl - 0.12, tl + 0.03]
     ka = [hip_a, hip_a, 0.46 * (chest_a + hip_a), chest_a, 0.5 * sw + 0.035]
     kb = [hip_b, hip_b, 0.95 * chest_b, chest_b, 0.27 * sw]

@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 
 from tryon.body import LEFT_HIP, LEFT_SHOULDER, RIGHT_HIP, RIGHT_SHOULDER, BodyProfile, BodyState
-from tryon.garments.halo_loader import load_halo_garment
+from tryon.garments.halo_loader import layer_outfit, load_halo_garment
 from tryon.garments.skeleton import build_bind_joints, default_body_profile
 from tryon.pose import NUM_LANDMARKS
 
@@ -49,12 +49,18 @@ def body_state(
 
 
 def render_preview(
-    item_dir: Path, out_path: Path, profile: BodyProfile | None = None, size: tuple[int, int] = (640, 720)
+    item_dir: Path | list[Path],
+    out_path: Path,
+    profile: BodyProfile | None = None,
+    size: tuple[int, int] = (640, 720),
 ) -> None:
+    """Four views of one generated item, or of an outfit when given several item folders."""
     from tryon.render.renderer import ModernGLRenderer, RenderConfig  # GL import only when rendering
 
     profile = profile or default_body_profile()
-    mesh, tex = load_halo_garment(item_dir, profile, allow_invalid=True)
+    dirs = item_dir if isinstance(item_dir, list) else [item_dir]
+    loaded = [load_halo_garment(d, profile, allow_invalid=True) for d in dirs]
+    loaded = list(zip(layer_outfit([m for m, _ in loaded]), [t for _, t in loaded], strict=True))
     w, h = size
     bg = np.full((h, w, 3), 205, dtype=np.uint8)
     r = ModernGLRenderer(RenderConfig(width=w, height=h, vsync=False, visible=False))
@@ -63,7 +69,7 @@ def render_preview(
     r.occluders_enabled = False
     tiles = []
     try:
-        r.set_garments([(mesh, tex.dominant_color, tex)], profile)
+        r.set_garments([(m, t.dominant_color, t) for m, t in loaded], profile)
         for i, (yaw, _label) in enumerate(VIEWS):
             r.render_frame(i, bg, body_state(profile, yaw), swap_buffers=False)
             tiles.append(r.read_framebuffer_rgb().copy())

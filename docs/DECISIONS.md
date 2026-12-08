@@ -143,3 +143,20 @@ Why: the user never pressed C, so garments were fitted to the default body. Keep
 ## D-030 Render loop capped at render.target_fps even with vsync (2026-12-08)
 Decision: the loop sleeps to target_fps (60) regardless of vsync.
 Why: on the 144 Hz laptop screen vsync allowed ~141-144 FPS against a 30 FPS camera; the extra frames hold the GIL in moderngl calls and slow pose inference (PROGRESS 2026-12-08). Effect to be measured in the next live session.
+
+## D-031 Jeans from two flat-lay photos: trousers template on the same pipeline (2026-12-08)
+Decision: a second template (src/tryon/reconstruct/trousers.py) reuses the T-shirt pipeline (segmentation, panels, two shells, GLB, loader). Seat = eased ellipse around the pelvis; each leg = a tube around the bind hip->knee->ankle polyline with circumference 2 x flat leg width (never tighter than the leg + 6 mm); 10 cm blend below the crotch. Weights: pelvis -> thigh -> shin only. Category is detected from the outline (two separate legs = trousers). Loaded as garment_type "pants", layer 0.
+Why: the user wants a full outfit; a template fed by MediaPipe hip/knee/ankle lengths fits the body with no extra model or dependency.
+Alternatives: generic GLB pants (no photo texture), learned garment reconstruction (too heavy for the Pi, needs a GPU).
+
+## D-032 Crotch height from the rise rule when the legs touch in the photo (2026-12-08)
+Decision: in a flat-lay the inner legs lie against each other below the real crotch, so the visible gap starts too low. If the gap is lower than 32 % of the waist-to-hem length, the crotch is placed there (confidence 0.4, warned in metadata) and the outline is slit from that point down to the gap.
+Why: the real jeans photo gave a 58 cm rise from the visible gap; the rule gives 39 cm, normal for high-rise jeans.
+
+## D-033 Fit jeans to the wearer: hips from the person outline, legs from hip->knee->ankle (2026-12-08)
+Decision: fit_to_body jeans get width so the seat equals the body's hip circumference/2 + 2 cm, and length so the hem lands 4 cm below the ankle joints (thigh + shin from calibration). Calibration now also measures hip_width_ratio = person-outline hip width / MediaPipe hip-joint span (median of >= 5 samples, 1.0 when unknown); the body hip ellipse uses it.
+Why: MediaPipe hip joints sit inside the body (~20 cm apart), so joint distance alone makes trousers far too narrow. The outline comes from the segmentation mask already computed every frame; nothing is saved.
+
+## D-034 Layering a top over a bottom (2026-12-08)
+Decision: when a top and a bottom are worn together, the top is moved out 4 mm along its normals (renderer offset) and the bottom's part above the hip line is pulled 8 mm toward the body axis in geometry (hidden under the top).
+Why: both garments hug the hips with the same minimum ease (1-2 mm apart), so the jeans showed through the back of the T-shirt. A negative normal offset on the bottom was tried and rejected: it pushes the inner shell (plain inside colour) out through the photo texture.

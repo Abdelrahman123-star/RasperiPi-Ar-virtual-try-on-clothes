@@ -1,4 +1,7 @@
-"""Two flat-lay photos (front + back) -> rigged, textured HALO T-shirt in data/wardrobe/<item_id>/.
+"""Two flat-lay photos (front + back) -> rigged, textured HALO garment in data/wardrobe/<item_id>/.
+
+Categories: "tshirt" (top, layer 1) and "jeans" (trousers template, bottom, layer 0). The category is
+detected from the outline (two separate legs = trousers) unless the caller sets it.
 
 Runs fully offline with OpenCV/NumPy/Pillow. Nothing here is sent to any server.
 """
@@ -25,7 +28,9 @@ from tryon.reconstruct.geometry import DEFAULT_THICKNESS_M, build_topology, pose
 from tryon.reconstruct.gltf_io import HALO_FORMAT, HaloGlb, write_halo_glb
 from tryon.reconstruct.images import (
     align_back_to_front,
+    clean_texture_mask,
     load_photo_rgb,
+    refine_back_rowwise,
     segment_garment,
     to_working_size,
     upright_rotation,
@@ -34,6 +39,20 @@ from tryon.reconstruct.images import (
 from tryon.reconstruct.landmarks import TeeLandmarks, detect_tee_landmarks
 from tryon.reconstruct.panels import build_panel_mesh, front_neckline_y
 from tryon.reconstruct.texture import build_atlas
+from tryon.reconstruct.trousers import (
+    HIP_FIT_EASE_FLAT_M,
+    TrouserParams,
+    body_hip_flat_m,
+    build_trouser_panel_mesh,
+    build_trouser_params,
+    detect_trouser_landmarks,
+    is_trousers,
+    seat_flat_m,
+    slit_mask,
+    trim_waist,
+    trouser_weights,
+    trousers_upright_rotation,
+)
 from tryon.reconstruct.tshirt import (
     FIT_EASE_FLAT_M,
     WrapResult,
@@ -41,17 +60,20 @@ from tryon.reconstruct.tshirt import (
     fit_chest_flat_m,
     tee_weights,
 )
-from tryon.reconstruct.validate import validate_tee
+from tryon.reconstruct.validate import ValidationReport, validate_tee, validate_trousers
 
 log = logging.getLogger(__name__)
 
 WARDROBE_DIR = PROJECT_ROOT / "data" / "wardrobe"
 PIPELINE_VERSION = 1
 PANEL_SPACING_M = 0.012
+TROUSER_SPACING_M = 0.016  # longer garment: coarser grid keeps it ~10k vertices (renderer budget)
 # Flat chest width (armpit to armpit) per size: rough retail averages, used only when the user gives
 # no measurement. Marked as an estimate in metadata.json.
 SIZE_CHEST_FLAT_CM = {"XS": 46.0, "S": 49.0, "M": 52.0, "L": 55.0, "XL": 58.0, "XXL": 61.0}
 _PHOTO_EXT = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
+CATEGORIES = ("tshirt", "jeans")
+_ID_PREFIX = {"tshirt": "tee", "jeans": "jeans"}
 
 
 class ReconstructionError(RuntimeError):
@@ -63,6 +85,8 @@ class ScaleInput:
     chest_width_cm: float | None = None
     length_cm: float | None = None
     size: str | None = None  # label size; only used when given and no measurement
+    waist_width_cm: float | None = None  # trousers: flat waistband width
+    inseam_cm: float | None = None  # trousers: crotch to hem along the inner leg
 
 
 @dataclass
@@ -76,14 +100,13 @@ class Result:
 
 def find_photo_pair(input_dir: Path) -> tuple[Path, Path]:
     def pick(stem: str) -> Path:
-        hits = sorted(
-            p
-            for p in input_dir.iterdir()
-            # "front.jpg.jpeg" (extension added twice by Windows) is accepted too
-            if p.is_file() and p.name.lower().split(".")[0] == stem and p.suffix.lower() in _PHOTO_EXT
-        )
+        photos = [p for p in input_dir.iterdir() if p.is_file() and p.suffix.lower() in _PHOTO_EXT]
+        # exact "front.jpg" (also "front.jpg.jpeg", extension added twice by Windows) wins; otherwise
+        # any photo whose name contains the word, e.g. "Jeansfront.jpeg"
+        hits = sorted(p for p in photos if p.name.lower().split(".")[0] == stem)
+        hits = hits or sorted(p for p in photos if stem in p.name.lower().split(".")[0])
         if not hits:
-            raise ReconstructionError(f"no '{stem}.jpg/.png' photo in {input_dir}")
+            raise ReconstructionError(f"no '{stem}.jpg/.png' (or '*{stem}*') photo in {input_dir}")
         return hits[0]
 
     if not input_dir.is_dir():
@@ -157,6 +180,296 @@ def _prepare(path: Path) -> tuple[np.ndarray, dict]:
     return rgb, {"errors": chk.errors, "warnings": chk.warnings, "metrics": chk.metrics}
 
 
+@dataclass
+class _Built:
+    """Category-specific build output; the shared export step writes it to disk."""
+
+    geo: object  # GarmentGeometry
+    posed: object  # Posed
+    uvs: np.ndarray
+    ids2: np.ndarray
+    w2: np.ndarray
+    rep: ValidationReport
+    atlas: object
+    top_dist: np.ndarray
+    bind_arm_angle_deg: float
+    extras: dict
+    meta: dict
+    alignment_iou: float
+
+
+def _orient(rgb: np.ndarray, mask: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
+    if not k:
+        return rgb, mask
+    return np.ascontiguousarray(np.rot90(rgb, k)), np.ascontiguousarray(np.rot90(mask, k))
+
+
+def detect_category(mask: np.ndarray) -> str:
+    """'jeans' when the outline has two separate legs (in any 90-degree orientation), else 'tshirt'."""
+    k = trousers_upright_rotation(mask)
+    return "jeans" if is_trousers(np.rot90(mask, k)) else "tshirt"
+
+
+def _low_conf_warning(conf: dict[str, float]) -> list[str]:
+    low = {k: v for k, v in conf.items() if v < 0.5}
+    if not low:
+        return []
+    return ["low-confidence landmarks: " + ", ".join(f"{k}={v:.2f}" for k, v in sorted(low.items()))]
+
+
+def _build_tshirt(front, mask_f, back, mask_b, scale, tick, t0) -> tuple[_Built, float, dict]:  # noqa: ANN001
+    al = align_back_to_front(mask_f, back, mask_b)
+    warnings: list[str] = []
+    if al.iou < 0.80:
+        raise ReconstructionError(
+            f"front and back outlines do not match (IoU {al.iou:.2f}); are both photos of the same T-shirt?"
+        )
+    if al.iou < 0.92:
+        warnings.append(f"front/back outline match is weak (IoU {al.iou:.2f})")
+    t0 = tick("alignment", t0)
+
+    lm = detect_tee_landmarks(mask_f, cv2.cvtColor(front, cv2.COLOR_RGB2GRAY))
+    warnings += _low_conf_warning(lm.confidence)
+    px = measure_px(mask_f, lm)
+    s, scale_src = resolve_scale(px, scale, default_body_profile())
+    measurements = {k.replace("_px", "_cm"): round(v * s * 100.0, 1) for k, v in px.items()}
+    t0 = tick("landmarks", t0)
+
+    pm = build_panel_mesh(mask_f, lm, PANEL_SPACING_M / s)
+    params = build_tee_params(mask_f, lm, s, lambda x: front_neckline_y(lm, x))
+    geo = build_topology(pm, params)
+    t0 = tick("panels", t0)
+
+    ref_profile = default_body_profile()
+    posed = pose_geometry(geo.panel, geo.indices, params, ref_profile)
+    t0 = tick("geometry", t0)
+
+    atlas = build_atlas(front, mask_f, al.back_rgb, al.back_mask)
+    n = geo.n_outer
+    side = geo.panel[:n, 2]
+    uvs = np.concatenate([atlas.uv(geo.pts_px[:n], side), atlas.plain_uv(n)])
+    t0 = tick("texture", t0)
+
+    xy = geo.panel[:n, :2].astype(np.float64)
+    wrap = WrapResult(posed.positions[:n], posed.beta, posed.sleeve_s, posed.chest_ease_m)
+    ids2, w2 = tee_weights(xy, wrap, params, ref_profile)
+    ids2, w2 = np.concatenate([ids2, ids2]), np.concatenate([w2, w2])
+    t0 = tick("weights", t0)
+
+    rep = validate_tee(
+        posed.positions,
+        posed.normals,
+        uvs,
+        ids2,
+        w2,
+        geo.indices,
+        geo.panel,
+        atlas.rgb.shape,
+        ref_profile,
+        beta=posed.beta,
+        measurements_cm=measurements,
+    )
+    t0 = tick("validation", t0)
+    top_dist = (
+        np.where(
+            side > 0,
+            np.interp(xy[:, 0], params.top_x, params.top_front),
+            np.interp(xy[:, 0], params.top_x, params.top_back),
+        )
+        - xy[:, 1]
+    )
+    lm_cm = {
+        "hps_distance_cm": round(abs(lm.hps_right[0] - lm.hps_left[0]) * s * 100.0, 1),
+        "sleeve_length_left_cm": round(params.sleeve_l.length_m * 100.0, 1),
+        "sleeve_length_right_cm": round(params.sleeve_r.length_m * 100.0, 1),
+        "front_neck_drop_cm": round(
+            (lm.front_neck_y - 0.5 * (lm.hps_left[1] + lm.hps_right[1])) * s * 100.0, 1
+        ),
+    }
+    built = _Built(
+        geo=geo,
+        posed=posed,
+        uvs=uvs,
+        ids2=ids2,
+        w2=w2,
+        rep=rep,
+        atlas=atlas,
+        top_dist=top_dist,
+        bind_arm_angle_deg=params.bind_arm_angle_deg,
+        extras={
+            "tee_params": params.to_dict(),
+            "layer": 1,
+            "fit_mode": scale_src["fit_mode"],
+            "chest_flat_m": float(px["chest_flat_px"] * s),
+            "fit_ease_flat_m": FIT_EASE_FLAT_M,
+        },
+        meta={
+            "scale": {"m_per_px": s, **scale_src},
+            "measurements_cm": {**measurements, **lm_cm},
+            "landmarks_px": lm.to_dict(),
+            "warnings": warnings,
+            "mesh_extra": {"chest_ease_m": posed.chest_ease_m},
+            "inferred_not_observed": [
+                "3D depth/ellipse of the torso and sleeves (template + body profile)",
+                "fabric thickness (constant 1.5 mm)",
+                "inner surface colour (plain, 85 % of the median front colour)",
+                "seam positions on the side (outline edge assumed to be the side seam/fold)",
+                "cloth material values (knit_cotton preset estimate)",
+            ],
+        },
+        alignment_iou=al.iou,
+    )
+    return built, s, t0
+
+
+def measure_trousers_px(lm, params_px: TrouserParams) -> dict[str, float]:  # noqa: ANN001
+    """Flat measurements in pixels (params built with scale 1 px = 1 unit)."""
+    # each leg's hem = its lowest outline row (the hem corner points can sit above a tapered hem)
+    hem_in = hem_out = 0.5 * (lm.hem_bottom_y[0] + lm.hem_bottom_y[1])
+    top = min(lm.waist_left[1], lm.waist_right[1])
+    return {
+        "waist_flat_px": abs(lm.waist_right[0] - lm.waist_left[0]),
+        "seat_flat_px": seat_flat_m(params_px),
+        "rise_px": lm.crotch[1] - top,
+        "inseam_px": hem_in - lm.crotch[1],
+        "outseam_px": hem_out - top,
+    }
+
+
+def resolve_trouser_scale(
+    px: dict[str, float], sc: ScaleInput, ref_profile: BodyProfile
+) -> tuple[float, dict]:
+    if sc.chest_width_cm or sc.length_cm or sc.size:
+        raise ReconstructionError(
+            "trousers use --waist-width-cm or --inseam-cm (chest/length/size are for tops)"
+        )
+    if sc.waist_width_cm:
+        src = {"source": "user waist width", "estimate": False, "fit_mode": "measured"}
+        return sc.waist_width_cm / 100.0 / px["waist_flat_px"], src
+    if sc.inseam_cm:
+        src = {"source": "user inseam", "estimate": False, "fit_mode": "measured"}
+        return sc.inseam_cm / 100.0 / px["inseam_px"], src
+    src = {
+        "source": f"fit to wearer: hips + {HIP_FIT_EASE_FLAT_M * 100:.1f} cm ease (flat), hem at ankles",
+        "estimate": True,
+        "fit_mode": "fit_to_body",
+    }
+    return (body_hip_flat_m(ref_profile) + HIP_FIT_EASE_FLAT_M) / px["seat_flat_px"], src
+
+
+def _build_trousers(front, mask_f, back, mask_b, scale, tick, t0) -> tuple[_Built, float, dict]:  # noqa: ANN001
+    al = align_back_to_front(mask_f, back, mask_b)
+    warnings: list[str] = []
+    if al.iou < 0.75:
+        raise ReconstructionError(
+            f"front and back outlines do not match (IoU {al.iou:.2f}); are both photos of the same trousers?"
+        )
+    affine_iou = al.iou
+    lm = detect_trouser_landmarks(mask_f)
+    mask_f = trim_waist(mask_f, lm)
+    if affine_iou < 0.92:
+        # legs lie differently in the two photos: line the back texture up per row and per leg
+        try:
+            lb = detect_trouser_landmarks(al.back_mask)
+            legs_b = (lb.crotch_gap[1], *lb.hem_bottom_y)
+            legs_f = (lm.crotch_gap[1], *lm.hem_bottom_y)
+        except ValueError:
+            legs_f = legs_b = None
+        al = refine_back_rowwise(mask_f, al, legs_f, legs_b)
+        warnings.append(f"front/back legs lie differently (affine IoU {affine_iou:.2f}); per-leg warp used")
+    t0 = tick("alignment", t0)
+
+    warnings += _low_conf_warning(lm.confidence)
+    if lm.confidence.get("crotch", 1.0) < 1.0:
+        warnings.append("legs touch in the photo; crotch height estimated from the rise rule")
+    t0 = tick("landmarks", t0)
+
+    ref_profile = default_body_profile()
+    # spacing needs a scale; take it from a 1-unit-per-pixel build first
+    sm0 = slit_mask(mask_f, lm, 4.0)
+    params_px = build_trouser_params(sm0, lm, 1.0)
+    px = measure_trousers_px(lm, params_px)
+    s, scale_src = resolve_trouser_scale(px, scale, ref_profile)
+    measurements = {k.replace("_px", "_cm"): round(v * s * 100.0, 1) for k, v in px.items()}
+    spacing = TROUSER_SPACING_M / s
+    sm = slit_mask(mask_f, lm, spacing)
+    params = build_trouser_params(sm, lm, s)
+    pm = build_trouser_panel_mesh(sm, lm, spacing)
+    geo = build_topology(pm, params)
+    t0 = tick("panels", t0)
+
+    posed = pose_geometry(geo.panel, geo.indices, params, ref_profile)
+    t0 = tick("geometry", t0)
+
+    # texture masks without background fringe (geometry keeps the full outline)
+    atlas = build_atlas(
+        front,
+        clean_texture_mask(front, mask_f),
+        al.back_rgb,
+        clean_texture_mask(al.back_rgb, al.back_mask),
+        crop_mask=mask_f,
+    )
+    n = geo.n_outer
+    side = geo.panel[:n, 2]
+    uvs = np.concatenate([atlas.uv(geo.pts_px[:n], side), atlas.plain_uv(n)])
+    t0 = tick("texture", t0)
+
+    xy = geo.panel[:n, :2].astype(np.float64)
+    wrap = WrapResult(posed.positions[:n], posed.beta, posed.sleeve_s, posed.chest_ease_m)
+    ids2, w2 = trouser_weights(xy, wrap, params, ref_profile)
+    ids2, w2 = np.concatenate([ids2, ids2]), np.concatenate([w2, w2])
+    t0 = tick("weights", t0)
+
+    rep = validate_trousers(
+        posed.positions,
+        posed.normals,
+        uvs,
+        ids2,
+        w2,
+        geo.indices,
+        geo.panel,
+        atlas.rgb.shape,
+        ref_profile,
+        measurements_cm=measurements,
+    )
+    t0 = tick("validation", t0)
+    built = _Built(
+        geo=geo,
+        posed=posed,
+        uvs=uvs,
+        ids2=ids2,
+        w2=w2,
+        rep=rep,
+        atlas=atlas,
+        top_dist=params.waist_y_m - xy[:, 1],
+        bind_arm_angle_deg=17.5,  # trousers use no arm bones; the rig default
+        extras={
+            "trouser_params": params.to_dict(),
+            "layer": 0,
+            "fit_mode": scale_src["fit_mode"],
+            "seat_flat_m": float(px["seat_flat_px"] * s),
+            "fit_ease_flat_m": HIP_FIT_EASE_FLAT_M,
+        },
+        meta={
+            "scale": {"m_per_px": s, **scale_src},
+            "measurements_cm": measurements,
+            "landmarks_px": lm.to_dict(),
+            "warnings": warnings,
+            "mesh_extra": {"hip_ease_m": posed.chest_ease_m, "affine_alignment_iou": round(affine_iou, 4)},
+            "inferred_not_observed": [
+                "3D depth/ellipse of the seat and the round leg tubes (template + body profile)",
+                "crotch height when the legs touch in the photo (rise = 32 % of waist-to-hem)",
+                "fabric thickness (constant 1.5 mm)",
+                "inner surface colour (plain, 85 % of the median front colour)",
+                "inseam/outseam positions (outline edges assumed to be the seams)",
+                "cloth material values (knit_cotton preset estimate; denim is stiffer)",
+            ],
+        },
+        alignment_iou=al.iou,
+    )
+    return built, s, t0
+
+
 def reconstruct_tshirt(
     input_dir: Path,
     item_id: str | None = None,
@@ -165,19 +478,48 @@ def reconstruct_tshirt(
     force: bool = False,
     preview: bool = True,
 ) -> Result:
+    return reconstruct_garment(input_dir, "tshirt", item_id, scale, out_root, force, preview)
+
+
+def reconstruct_garment(
+    input_dir: Path,
+    category: str | None = None,
+    item_id: str | None = None,
+    scale: ScaleInput | None = None,
+    out_root: Path | None = None,
+    force: bool = False,
+    preview: bool = True,
+) -> Result:
+    """Build data/wardrobe/<item_id>/ from front/back photos. category None = detect from the outline."""
     scale = scale or ScaleInput()
+    if category is not None and category not in CATEGORIES:
+        raise ReconstructionError(f"unknown category '{category}' (use one of {', '.join(CATEGORIES)})")
     front_p, back_p = find_photo_pair(Path(input_dir))
-    settings = {"version": PIPELINE_VERSION, "scale": asdict(scale), "category": "tshirt"}
+    settings = {"version": PIPELINE_VERSION, "scale": asdict(scale), "category": category or "auto"}
+    if category == "tshirt" and scale.waist_width_cm is None and scale.inseam_cm is None:
+        # keep the T-shirt digest identical to earlier builds (cache stays valid)
+        settings["scale"] = {
+            k: v for k, v in settings["scale"].items() if k in ("chest_width_cm", "length_cm", "size")
+        }
+        settings["category"] = "tshirt"
     digest = _sha256([front_p, back_p], settings)
-    item_id = item_id or f"tee_{digest[:10]}"
-    out_dir = (out_root or WARDROBE_DIR) / item_id
-    meta_path = out_dir / "metadata.json"
-    if not force and meta_path.exists():
+
+    def cached(out_dir: Path) -> Result | None:
+        meta_path = out_dir / "metadata.json"
+        if force or not meta_path.exists():
+            return None
         old = json.loads(meta_path.read_text(encoding="utf-8"))
         if old.get("input_sha256") == digest and (out_dir / "garment.glb").exists():
             return Result(
-                item_id, out_dir, old.get("status", "unknown"), old.get("timings_ms", {}), cached=True
+                old["item_id"], out_dir, old.get("status", "unknown"), old.get("timings_ms", {}), True
             )
+        return None
+
+    if item_id or category:
+        item_id = item_id or f"{_ID_PREFIX[category]}_{digest[:10]}"
+        hit = cached((out_root or WARDROBE_DIR) / item_id)
+        if hit:
+            return hit
 
     t: dict[str, float] = {}
 
@@ -196,78 +538,24 @@ def reconstruct_tshirt(
     for name, seg in (("front", seg_f), ("back", seg_b)):
         if not seg.check.ok:
             raise ReconstructionError(f"{name} photo segmentation failed: " + "; ".join(seg.check.errors))
-    # a photo taken sideways is rotated upright (the sleeve band must be at the top)
-    for name in ("front", "back"):
-        seg = seg_f if name == "front" else seg_b
-        k = upright_rotation(seg.mask)
-        if k:
-            if name == "front":
-                front = np.ascontiguousarray(np.rot90(front, k))
-                seg_f.mask = np.ascontiguousarray(np.rot90(seg_f.mask, k))
-            else:
-                back = np.ascontiguousarray(np.rot90(back, k))
-                seg_b.mask = np.ascontiguousarray(np.rot90(seg_b.mask, k))
+    category = category or detect_category(seg_f.mask)
+    # a photo taken sideways is rotated upright (T-shirt: sleeve band on top; trousers: waist on top)
+    upright = trousers_upright_rotation if category == "jeans" else upright_rotation
+    front, mask_f = _orient(front, seg_f.mask, upright(seg_f.mask))
+    back, mask_b = _orient(back, seg_b.mask, upright(seg_b.mask))
     t0 = tick("segmentation", t0)
 
-    al = align_back_to_front(seg_f.mask, back, seg_b.mask)
-    warnings: list[str] = list(front_chk["warnings"]) + list(back_chk["warnings"])
-    warnings += seg_f.check.warnings + seg_b.check.warnings
-    if al.iou < 0.80:
-        raise ReconstructionError(
-            f"front and back outlines do not match (IoU {al.iou:.2f}); are both photos of the same T-shirt?"
-        )
-    if al.iou < 0.92:
-        warnings.append(f"front/back outline match is weak (IoU {al.iou:.2f})")
-    t0 = tick("alignment", t0)
+    if item_id is None:
+        item_id = f"{_ID_PREFIX[category]}_{digest[:10]}"
+        hit = cached((out_root or WARDROBE_DIR) / item_id)
+        if hit:
+            return hit
+    out_dir = (out_root or WARDROBE_DIR) / item_id
 
-    lm = detect_tee_landmarks(seg_f.mask, cv2.cvtColor(front, cv2.COLOR_RGB2GRAY))
-    low = {k: v for k, v in lm.confidence.items() if v < 0.5}
-    if low:
-        warnings.append(
-            "low-confidence landmarks: " + ", ".join(f"{k}={v:.2f}" for k, v in sorted(low.items()))
-        )
-    px = measure_px(seg_f.mask, lm)
-    s, scale_src = resolve_scale(px, scale, default_body_profile())
-    measurements = {k.replace("_px", "_cm"): round(v * s * 100.0, 1) for k, v in px.items()}
-    t0 = tick("landmarks", t0)
-
-    pm = build_panel_mesh(seg_f.mask, lm, PANEL_SPACING_M / s)
-    params = build_tee_params(seg_f.mask, lm, s, lambda x: front_neckline_y(lm, x))
-    geo = build_topology(pm, params)
-    t0 = tick("panels", t0)
-
-    ref_profile = default_body_profile()
-    posed = pose_geometry(geo.panel, geo.indices, params, ref_profile)
-    t0 = tick("geometry", t0)
-
-    atlas = build_atlas(front, seg_f.mask, al.back_rgb, al.back_mask)
-    n = geo.n_outer
-    side = geo.panel[:n, 2]
-    uv_outer = atlas.uv(geo.pts_px[:n], side)
-    uvs = np.concatenate([uv_outer, atlas.plain_uv(n)])
-    t0 = tick("texture", t0)
-
-    xy = geo.panel[:n, :2].astype(np.float64)
-    wrap = WrapResult(posed.positions[:n], posed.beta, posed.sleeve_s, posed.chest_ease_m)
-    ids2, w2 = tee_weights(xy, wrap, params, ref_profile)
-    ids2 = np.concatenate([ids2, ids2])
-    w2 = np.concatenate([w2, w2])
-    t0 = tick("weights", t0)
-
-    rep = validate_tee(
-        posed.positions,
-        posed.normals,
-        uvs,
-        ids2,
-        w2,
-        geo.indices,
-        geo.panel,
-        atlas.rgb.shape,
-        ref_profile,
-        beta=posed.beta,
-        measurements_cm=measurements,
-    )
-    t0 = tick("validation", t0)
+    builder = _build_trousers if category == "jeans" else _build_tshirt
+    b, s, t0 = builder(front, mask_f, back, mask_b, scale, tick, t0)
+    warnings = list(front_chk["warnings"]) + list(back_chk["warnings"])
+    warnings += seg_f.check.warnings + seg_b.check.warnings + b.meta["warnings"]
 
     out_dir.mkdir(parents=True, exist_ok=True)
     inp = out_dir / "input"
@@ -277,44 +565,34 @@ def reconstruct_tshirt(
         if p.resolve() != dst.resolve():
             shutil.copy2(p, dst)  # copies only; the user's original files are never modified
 
-    rig = GarmentRig(ref_profile, params.bind_arm_angle_deg)
-    joints4 = np.zeros((len(ids2), 4), np.uint8)
-    joints4[:, :2] = ids2
-    weights4 = np.zeros((len(ids2), 4), np.float32)
-    weights4[:, :2] = w2
+    ref_profile = default_body_profile()
+    geo, posed, n = b.geo, b.posed, b.geo.n_outer
+    rig = GarmentRig(ref_profile, b.bind_arm_angle_deg)
+    joints4 = np.zeros((len(b.ids2), 4), np.uint8)
+    joints4[:, :2] = b.ids2
+    weights4 = np.zeros((len(b.ids2), 4), np.float32)
+    weights4[:, :2] = b.w2
     panel_hash = hashlib.sha256(np.ascontiguousarray(geo.panel).tobytes()).hexdigest()
-    top_dist = (
-        np.where(
-            side > 0,
-            np.interp(xy[:, 0], params.top_x, params.top_front),
-            np.interp(xy[:, 0], params.top_x, params.top_back),
-        )
-        - xy[:, 1]
-    )
-    cloth = build_cloth(geo.panel, geo.indices, n, ids2[:n], w2[:n], top_dist)
-    status = "valid" if rep.ok else "invalid"
+    cloth = build_cloth(geo.panel, geo.indices, n, b.ids2[:n], b.w2[:n], b.top_dist)
+    status = "valid" if b.rep.ok else "invalid"
     extras = {
         "format": HALO_FORMAT,
         "item_id": item_id,
-        "category": "tshirt",
+        "category": category,
         "status": status,
         "n_outer": n,
         "thickness_m": DEFAULT_THICKNESS_M,
         "panel_sha256": panel_hash,
-        "bind_arm_angle_deg": params.bind_arm_angle_deg,
+        "bind_arm_angle_deg": b.bind_arm_angle_deg,
         "reference_profile": asdict(ref_profile),
-        "tee_params": params.to_dict(),
-        "layer": 1,
-        "fit_mode": scale_src["fit_mode"],
-        "chest_flat_m": float(px["chest_flat_px"] * s),
-        "fit_ease_flat_m": FIT_EASE_FLAT_M,
+        **b.extras,
     }
     write_halo_glb(
         out_dir / "garment.glb",
         HaloGlb(
             positions=posed.positions,
             normals=posed.normals,
-            uvs=uvs,
+            uvs=b.uvs,
             joints=joints4,
             weights=weights4,
             panel=geo.panel,
@@ -322,56 +600,43 @@ def reconstruct_tshirt(
             joint_names=list(BONE_NAMES),
             bind_frames=rig.bind_frames,
             inverse_bind=rig.inv_bind_frames,
-            texture_rgb=atlas.rgb,
+            texture_rgb=b.atlas.rgb,
             extras=extras,
         ),
+        mesh_name="HALO_Jeans" if category == "jeans" else "HALO_Tshirt",
     )
     write_cloth(out_dir, cloth)
-    Image.fromarray(atlas.front_rgba, "RGBA").save(out_dir / "texture_front.png")
-    Image.fromarray(atlas.back_rgba, "RGBA").save(out_dir / "texture_back.png")
+    Image.fromarray(b.atlas.front_rgba, "RGBA").save(out_dir / "texture_front.png")
+    Image.fromarray(b.atlas.back_rgba, "RGBA").save(out_dir / "texture_back.png")
     t0 = tick("export", t0)
 
-    lm_cm = {
-        "hps_distance_cm": round(abs(lm.hps_right[0] - lm.hps_left[0]) * s * 100.0, 1),
-        "sleeve_length_left_cm": round(params.sleeve_l.length_m * 100.0, 1),
-        "sleeve_length_right_cm": round(params.sleeve_r.length_m * 100.0, 1),
-        "front_neck_drop_cm": round(
-            (lm.front_neck_y - 0.5 * (lm.hps_left[1] + lm.hps_right[1])) * s * 100.0, 1
-        ),
-    }
     meta = {
         "format": HALO_FORMAT,
         "item_id": item_id,
-        "category": "tshirt",
+        "category": category,
         "status": status,
         "pipeline_version": PIPELINE_VERSION,
         "input_sha256": digest,
         "inputs": {"front": front_p.name, "back": back_p.name, "copied_to": "input/"},
-        "scale": {"m_per_px": s, **scale_src},
-        "measurements_cm": {**measurements, **lm_cm},
+        "scale": b.meta["scale"],
+        "measurements_cm": b.meta["measurements_cm"],
         "measurement_source": "photo outline x scale (estimate if the scale is an estimate)",
-        "landmarks_px": lm.to_dict(),
+        "landmarks_px": b.meta["landmarks_px"],
         "photo_checks": {"front": front_chk, "back": back_chk},
-        "alignment_iou": round(al.iou, 4),
+        "alignment_iou": round(b.alignment_iou, 4),
         "texture": {
-            "atlas": list(atlas.rgb.shape),
-            "back_gain": atlas.back_gain,
-            "plain_rgb": atlas.plain_rgb,
+            "atlas": list(b.atlas.rgb.shape),
+            "back_gain": b.atlas.back_gain,
+            "plain_rgb": b.atlas.plain_rgb,
         },
         "mesh": {
             "vertices": len(posed.positions),
             "triangles": len(geo.indices),
             "n_outer": n,
-            "chest_ease_m": posed.chest_ease_m,
+            **b.meta["mesh_extra"],
         },
-        "inferred_not_observed": [
-            "3D depth/ellipse of the torso and sleeves (template + body profile)",
-            "fabric thickness (constant 1.5 mm)",
-            "inner surface colour (plain, 85 % of the median front colour)",
-            "seam positions on the side (outline edge assumed to be the side seam/fold)",
-            "cloth material values (knit_cotton preset estimate)",
-        ],
-        "validation": rep.to_dict(),
+        "inferred_not_observed": b.meta["inferred_not_observed"],
+        "validation": b.rep.to_dict(),
         "warnings": warnings,
         "timings_ms": t,
     }
@@ -384,7 +649,8 @@ def reconstruct_tshirt(
         except Exception as exc:  # noqa: BLE001 - preview needs an OpenGL context; never fail the item for it
             meta["warnings"].append(f"preview not rendered: {exc}")
     t["total"] = round((time.perf_counter() - t_start) * 1000.0, 1)
+    meta_path = out_dir / "metadata.json"
     meta_path.write_text(json.dumps(meta, indent=2, default=float), encoding="utf-8")
-    if not rep.ok:
-        log.error("Generated garment failed validation: %s", rep.errors)
+    if not b.rep.ok:
+        log.error("Generated garment failed validation: %s", b.rep.errors)
     return Result(item_id, out_dir, status, t)

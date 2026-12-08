@@ -267,3 +267,102 @@ def align_back_to_front(front_mask: np.ndarray, back_rgb: np.ndarray, back_mask:
     warped_mask = cv2.warpAffine(mb, matrix, (w, h), flags=cv2.INTER_NEAREST)
     warped_rgb = cv2.warpAffine(ib, matrix, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
     return Alignment(warped_rgb, warped_mask, matrix, _mask_iou(warped_mask, front_mask))
+
+
+def _row_runs(row: np.ndarray, min_run: int) -> list[tuple[int, int]]:
+    d = np.diff(np.concatenate([[0], row.astype(np.int8), [0]]))
+    starts, ends = np.flatnonzero(d == 1), np.flatnonzero(d == -1) - 1
+    return [(int(a), int(b)) for a, b in zip(starts, ends, strict=True) if b - a >= min_run]
+
+
+LegRows = tuple[float, float, float]  # (top of the leg gap, image-left leg hem, image-right leg hem)
+
+
+def refine_back_rowwise(
+    front_mask: np.ndarray,
+    al: Alignment,
+    legs_front: LegRows | None = None,
+    legs_back: LegRows | None = None,
+    min_run: int = 6,
+) -> Alignment:
+    """Second alignment step for garments whose parts move independently (trouser legs).
+
+    After the affine step every front row is matched to a back row and, run by run (one run above
+    the crotch, one per leg below it), the back photo is stretched horizontally so the runs coincide.
+    With leg rows given, each leg is also stretched vertically (gap top -> hem) on its own, because
+    the legs usually separate and end at different heights in the two photos. Result: the back
+    texture lines up with the front outline.
+    """
+    h, w = front_mask.shape
+    fm, bm = front_mask > 0, al.back_mask > 0
+    map_x = np.tile(np.arange(w, dtype=np.float32), (h, 1))
+    map_y = np.tile(np.arange(h, dtype=np.float32)[:, None], (1, w))
+    back_rows = [_row_runs(bm[y], min_run) for y in range(h)]
+    valid = np.array([len(r) > 0 for r in back_rows])
+    if not valid.any():
+        return al
+    valid_idx = np.flatnonzero(valid)
+
+    def nearest_valid(y: float) -> int:
+        yi = int(np.clip(round(y), 0, h - 1))
+        return yi if valid[yi] else int(valid_idx[np.argmin(np.abs(valid_idx - yi))])
+
+    def put(y: int, f: tuple[int, int], b: tuple[int, int], sy: int) -> None:
+        f0, f1 = f
+        b0, b1 = b
+        xs = np.arange(f0, f1 + 1, dtype=np.float32)
+        map_x[y, f0 : f1 + 1] = b0 + (xs - f0) * ((b1 - b0) / max(f1 - f0, 1))
+        map_y[y, f0 : f1 + 1] = sy
+
+    for y in range(h):
+        fr = _row_runs(fm[y], min_run)
+        if not fr:
+            continue
+        if legs_front is not None and legs_back is not None and y >= legs_front[0] and len(fr) >= 2:
+            gf, gb = legs_front[0], legs_back[0]
+            for i, f in ((0, fr[0]), (1, fr[-1])):
+                hf, hb = legs_front[1 + i], legs_back[1 + i]
+                sy = nearest_valid(gb + (y - gf) * (hb - gb) / max(hf - gf, 1.0))
+                br = back_rows[sy]
+                if len(br) >= 2:
+                    b = br[0] if i == 0 else br[-1]
+                else:  # back legs still touching at this row: split the run in the middle
+                    mid = (br[0][0] + br[-1][1]) // 2
+                    b = (br[0][0], mid) if i == 0 else (mid, br[-1][1])
+                put(y, f, b, sy)
+            continue
+        sy = nearest_valid(y)
+        br = back_rows[sy]
+        if len(br) != len(fr):
+            fr, br = [(fr[0][0], fr[-1][1])], [(br[0][0], br[-1][1])]
+        for f, b in zip(fr, br, strict=True):
+            put(y, f, b, sy)
+    rgb = cv2.remap(al.back_rgb, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    mask = cv2.remap(al.back_mask, map_x, map_y, cv2.INTER_NEAREST)
+    mask = np.where(fm, mask, 0).astype(np.uint8)
+    return Alignment(rgb, mask, al.matrix, _mask_iou(mask, front_mask))
+
+
+def clean_texture_mask(rgb: np.ndarray, mask: np.ndarray, band_frac: float = 0.03) -> np.ndarray:
+    """Texture-only mask: drop pixels near the outline whose colour does not belong to the garment.
+
+    Long-pile backgrounds (carpet fringe) end up inside the segmented outline as a thin strip. For
+    the texture those pixels are treated as missing, and the atlas fill extends the garment's own
+    colour over them. The geometry keeps the full outline.
+    """
+    m = (mask > 0).astype(np.uint8)
+    ys, xs = np.nonzero(m)
+    if len(xs) == 0:
+        return mask
+    band = max(3, round(band_frac * max(np.ptp(xs), np.ptp(ys))))
+    interior = cv2.erode(m, np.ones((3, 3), np.uint8), iterations=band) > 0
+    if np.count_nonzero(interior) < 100:
+        return mask
+    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+    g_med = np.median(lab[interior], axis=0)
+    dist = np.linalg.norm(lab - g_med, axis=2)
+    thr = float(np.percentile(dist[interior], 97))
+    drop = (m > 0) & ~interior & (dist > thr)
+    out = np.where(drop, 0, m).astype(np.uint8)
+    out = cv2.morphologyEx(out, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    return (_largest_component(out * 255) > 0).astype(np.uint8) * 255

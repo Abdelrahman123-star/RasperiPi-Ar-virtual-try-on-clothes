@@ -20,7 +20,18 @@ LABEL_HEM = 2
 LABEL_NECK = 3
 LABEL_CUFF_L = 4  # wearer's left sleeve opening
 LABEL_CUFF_R = 5
-OPEN_LABELS = (LABEL_HEM, LABEL_NECK, LABEL_CUFF_L, LABEL_CUFF_R)
+LABEL_WAIST = 6  # trousers waistband opening
+LABEL_LEG_HEM_L = 7  # wearer's left leg opening
+LABEL_LEG_HEM_R = 8
+OPEN_LABELS = (
+    LABEL_HEM,
+    LABEL_NECK,
+    LABEL_CUFF_L,
+    LABEL_CUFF_R,
+    LABEL_WAIST,
+    LABEL_LEG_HEM_L,
+    LABEL_LEG_HEM_R,
+)
 
 
 @dataclass
@@ -60,19 +71,25 @@ def _path(n: int, i: int, j: int) -> np.ndarray:
     return np.array([(j + k) % n for k in range(1, n - fwd)], dtype=np.int64)
 
 
-def build_panel_mesh(mask: np.ndarray, lm: TeeLandmarks, spacing_px: float) -> PanelMesh:
+def path_between(n: int, i: int, j: int) -> np.ndarray:
+    """Public alias of _path: contour indices strictly between i and j (shorter way round)."""
+    return _path(n, i, j)
+
+
+def mesh_outline(
+    mask: np.ndarray, spacing_px: float, extra_fixed: np.ndarray | None = None, strict_edges: bool = False
+) -> tuple[np.ndarray, int, np.ndarray]:
+    """Triangulate a garment outline: (points, number of boundary points, triangles).
+
+    Points = resampled outline (first nb), then `extra_fixed`, then an offset interior lattice.
+    """
     cnts, _ = cv2.findContours((mask > 0).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     if not cnts:
         raise ValueError("no outline contour")
     contour = max(cnts, key=cv2.contourArea).reshape(-1, 2).astype(np.float64)
     boundary = _resample_closed(contour, spacing_px)
     nb = len(boundary)
-
-    # Front neckline points (interior of the outline; boundary of the front panel only).
-    xl, xr = lm.hps_left[0], lm.hps_right[0]
-    n_neck = max(int((xr - xl) * 1.3 / spacing_px), 6)
-    nx = np.linspace(xl, xr, n_neck + 1)[1:-1]
-    neck_pts = np.stack([nx, front_neckline_y(lm, nx)], axis=1)
+    extra = np.zeros((0, 2)) if extra_fixed is None else np.asarray(extra_fixed, np.float64).reshape(-1, 2)
 
     # Interior lattice (offset rows -> near-equilateral triangles).
     h, w = mask.shape
@@ -85,23 +102,26 @@ def build_panel_mesh(mask: np.ndarray, lm: TeeLandmarks, spacing_px: float) -> P
         off = 0.5 * spacing_px if r % 2 else 0.0
         grid.extend((x, y) for x in np.arange(off, w, spacing_px) if inner[int(y), int(x)])
     grid_pts = np.asarray(grid, dtype=np.float64).reshape(-1, 2)
-    fixed = np.vstack([boundary, neck_pts])
+    fixed = np.vstack([boundary, extra])
     if len(grid_pts):
         d2 = ((grid_pts[:, None, :] - fixed[None, :, :]) ** 2).sum(axis=2).min(axis=1)
         grid_pts = grid_pts[d2 > (0.55 * spacing_px) ** 2]
-    points = np.vstack([boundary, neck_pts, grid_pts])
+    points = np.vstack([boundary, extra, grid_pts])
 
     # Delaunay (OpenCV Subdiv2D), then keep triangles inside the silhouette.
     subdiv = cv2.Subdiv2D((-2, -2, w + 4, h + 4))
+    # Subdiv2D stores float32: key the points by their exact float32 values. (Rounding the float64
+    # values instead disagreed for some lattice columns and silently dropped their triangles.)
+    pts32 = points.astype(np.float32)
     index_of: dict[tuple[float, float], int] = {}
-    for i, (x, y) in enumerate(points):
+    for i, (x, y) in enumerate(pts32):
         subdiv.insert((float(x), float(y)))
-        index_of[(round(float(x), 2), round(float(y), 2))] = i
+        index_of[(float(x), float(y))] = i
     tris = []
     for t in subdiv.getTriangleList():
         ids = []
         for k in range(3):
-            key = (round(float(t[2 * k]), 2), round(float(t[2 * k + 1]), 2))
+            key = (float(np.float32(t[2 * k])), float(np.float32(t[2 * k + 1])))
             if key not in index_of:
                 break
             ids.append(index_of[key])
@@ -117,7 +137,24 @@ def build_panel_mesh(mask: np.ndarray, lm: TeeLandmarks, spacing_px: float) -> P
         > 0
     )
     edge = np.max(np.linalg.norm(p - np.roll(p, 1, axis=1), axis=2), axis=1)
-    tri = tri[inside & (edge < 2.4 * spacing_px)]
+    keep = inside & (edge < 2.4 * spacing_px)
+    if strict_edges:
+        # every edge midpoint must be on the garment (no triangle bridges a slit or a narrow gap)
+        mids = 0.5 * (p + np.roll(p, 1, axis=1))
+        mx = np.clip(mids[..., 0].round().astype(int), 0, w - 1)
+        my = np.clip(mids[..., 1].round().astype(int), 0, h - 1)
+        keep &= np.all(mask[my, mx] > 0, axis=1)
+    return points, nb, tri[keep].astype(np.int32)
+
+
+def build_panel_mesh(mask: np.ndarray, lm: TeeLandmarks, spacing_px: float) -> PanelMesh:
+    # Front neckline points (interior of the outline; boundary of the front panel only).
+    xl, xr = lm.hps_left[0], lm.hps_right[0]
+    n_neck = max(int((xr - xl) * 1.3 / spacing_px), 6)
+    nx = np.linspace(xl, xr, n_neck + 1)[1:-1]
+    neck_pts = np.stack([nx, front_neckline_y(lm, nx)], axis=1)
+    points, nb, tri = mesh_outline(mask, spacing_px, neck_pts)
+    boundary = points[:nb]
 
     # Front panel: drop triangles inside the front neck opening.
     cen = points[tri].mean(axis=1)

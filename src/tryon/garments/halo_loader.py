@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
@@ -28,11 +28,14 @@ from tryon.garments.skeleton import BONE_NAMES
 from tryon.garments.textures import GarmentTexture
 from tryon.reconstruct.geometry import DEFAULT_THICKNESS_M, pose_geometry
 from tryon.reconstruct.gltf_io import HALO_FORMAT, read_halo_glb
+from tryon.reconstruct.trousers import TrouserParams, fit_trousers_to_body, scale_trouser_params_xy
 from tryon.reconstruct.tshirt import TeeParams, fit_tee_to_body, scale_tee_params_xy
 
 log = logging.getLogger(__name__)
 
-SUPPORTED_CATEGORIES = ("tshirt",)
+SUPPORTED_CATEGORIES = ("tshirt", "jeans")
+# renderer garment type per category: "pants" gets the hips/knees visibility rule and no torso morph
+_RUNTIME_TYPE = {"tshirt": "tshirt", "jeans": "pants"}
 
 
 class HaloGarmentError(ValueError):
@@ -103,20 +106,31 @@ def load_halo_garment(
     ids, w = _top2(g.joints, g.weights)
     ids = joint_to_bone[ids]
 
-    params = TeeParams.from_dict(ex["tee_params"])
+    is_bottom = category == "jeans"
+    params: TeeParams | TrouserParams
+    params = (
+        TrouserParams.from_dict(ex["trouser_params"]) if is_bottom else TeeParams.from_dict(ex["tee_params"])
+    )
     panel = g.panel
     size_k = 1.0
-    fit = None
+    kx = ky = None
     if ex.get("fit_mode") == "fit_to_body":
-        # No tape measurement: fit the photographed garment to this wearer's measured body
-        # (shoulders, chest, hip line from the pose landmarks). Hash was checked on the stored panel.
-        fit = fit_tee_to_body(params, float(ex["chest_flat_m"]), profile)
-        params = scale_tee_params_xy(params, fit.kx, fit.ky)
+        # No tape measurement: fit the photographed garment to this wearer's measured body (pose
+        # landmarks): T-shirt -> shoulders, chest, hip line; trousers -> hips (+ outline width), leg
+        # length hip->knee->ankle. Hash was checked on the stored panel.
+        if isinstance(params, TrouserParams):
+            tfit = fit_trousers_to_body(params, profile)
+            kx, ky = tfit.kx, tfit.ky
+            params = scale_trouser_params_xy(params, kx, ky)
+        else:
+            fit = fit_tee_to_body(params, float(ex["chest_flat_m"]), profile)
+            kx, ky = fit.kx, fit.ky
+            params = scale_tee_params_xy(params, kx, ky)
         panel = panel.copy()
-        panel[:, 0] *= np.float32(fit.kx)
-        panel[:, 1] *= np.float32(fit.ky)
-        size_k = float(np.sqrt(fit.kx * fit.ky))
-    if fit is None and _profile_close(profile, ex.get("reference_profile", {})):
+        panel[:, 0] *= np.float32(kx)
+        panel[:, 1] *= np.float32(ky)
+        size_k = float(np.sqrt(kx * ky))
+    if kx is None and _profile_close(profile, ex.get("reference_profile", {})):
         positions, normals = g.positions, g.normals
     else:
         posed = pose_geometry(
@@ -129,19 +143,19 @@ def load_halo_garment(
         category=category,
         semantic_source="halo_reconstruct",
         calibration_status="photo_reconstruction",
-        regions=("torso", "left_sleeve", "right_sleeve"),
-        has_left_sleeve=True,
-        has_right_sleeve=True,
+        regions=("hips", "left_leg", "right_leg") if is_bottom else ("torso", "left_sleeve", "right_sleeve"),
+        has_left_sleeve=not is_bottom,
+        has_right_sleeve=not is_bottom,
         has_hem=True,
-        has_neckline=True,
+        has_neckline=not is_bottom,
         source_vertex_count=v,
         source_triangle_count=len(g.indices),
         source_bounds_m=tuple(float(x) for x in (*lo, *hi)),
     )
     mesh = GarmentMesh(
         name=str(ex.get("item_id", item_dir.name)),
-        garment_type=category,
-        layer=int(ex.get("layer", 1)),
+        garment_type=_RUNTIME_TYPE[category],
+        layer=int(ex.get("layer", 0 if is_bottom else 1)),
         normal_offset_m=0.0,
         positions=np.ascontiguousarray(positions, np.float32),
         normals=np.ascontiguousarray(normals, np.float32),
@@ -150,7 +164,7 @@ def load_halo_garment(
         bone_weights=w.astype(np.float32),
         indices=g.indices.reshape(-1).astype(np.uint32),
         ao=None,
-        bind_arm_angle_deg=float(ex.get("bind_arm_angle_deg", params.bind_arm_angle_deg)),
+        bind_arm_angle_deg=float(ex.get("bind_arm_angle_deg", 17.5)),
         metadata=meta,
     )
     plain = np.median(g.texture_rgb[-4:].reshape(-1, 3), axis=0) / 255.0
@@ -168,7 +182,8 @@ def load_halo_garment(
         len(g.indices),
         ex.get("fit_mode", "measured"),
         size_k,
-        (params.top_y_m - params.hem_y_m) * 100.0,
+        ((params.waist_y_m if isinstance(params, TrouserParams) else params.top_y_m) - params.hem_y_m)
+        * 100.0,
         glb_path,
     )
     return mesh, tex
@@ -178,3 +193,39 @@ def read_item_status(item_dir: Path) -> dict:
     """metadata.json of a generated item (status, warnings, validation) or {} if missing."""
     p = Path(item_dir) / "metadata.json"
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+
+
+LAYER_TOP_OFFSET_M = 0.004  # top moves out along its normals (renderer offset)
+LAYER_TUCK_M = 0.008  # bottom's waist region moves in toward the body axis (geometry)
+
+
+def layer_outfit(meshes: list[GarmentMesh]) -> list[GarmentMesh]:
+    """Separate a top worn over a bottom so they never z-fight or poke through each other.
+
+    Both garments hug the hips with the same minimum ease, so they can lie 1-2 mm apart and the
+    depth test flickers between them. With both present the top moves out by LAYER_TOP_OFFSET_M and
+    the bottom's part above the hip line is pulled in by LAYER_TUCK_M (hidden under the top
+    anyway). The bottom is moved in geometry, not with a negative normal offset: that would push its
+    inner shell (plain inside colour) out through the photo-textured outer shell.
+    """
+    layers = {m.layer for m in meshes}
+    if not (0 in layers and any(layer > 0 for layer in layers)):
+        return list(meshes)
+    out = []
+    for m in meshes:
+        if m.layer > 0:
+            out.append(replace(m, normal_offset_m=m.normal_offset_m + LAYER_TOP_OFFSET_M))
+            continue
+        if m.layer < 0 or m.garment_type not in ("pants", "shorts"):
+            out.append(m)
+            continue
+        pos = m.positions.astype(np.float64).copy()
+        y = pos[:, 1]  # bind pose: hip joints at y = 0
+        w = np.clip((y + 0.10) / 0.10, 0.0, 1.0)
+        w = w * w * (3.0 - 2.0 * w)  # smoothstep: full tuck from the hip line up, none at the crotch
+        r = np.hypot(pos[:, 0], pos[:, 2])
+        k = np.maximum(r - LAYER_TUCK_M * w, 0.5 * r) / np.maximum(r, 1e-9)
+        pos[:, 0] *= k
+        pos[:, 2] *= k
+        out.append(replace(m, positions=pos.astype(np.float32)))
+    return out
