@@ -178,3 +178,9 @@
 - After (bind pose): top edge +6.5 cm for all three tops; centre-front neckline T-shirt +1.7 cm, jacket +4.6 cm, dress +6.4 cm. PIPELINE_VERSION 1 -> 2, so the app rebuilds the photo items once on next start; all 4 rebuilt: valid.
 - Live check: inconclusive. During the 15 s runs the webcam tracked a small/distant figure (shoulder span 28-67 px), not a person sitting at the laptop, so the numbers do not show the fix on the user's body. Needs the user's visual check.
 - Tests: `tests/test_neck_anchor.py` (4: collar squeeze, low necklines untouched, seam stays on the shoulders with a clamped stretch, guessed hips do not stretch the collar; the last two fail on the old rig). Full suite 202 passed, 6 failed (unchanged: 2 old test_wardrobe + 4 from the deleted demo GLBs).
+
+## 2026-12-08 Cleanup after removing the demo GLBs
+- The user removed the 5 imported demo GLBs from `assets/garments/` (commit 9cba98f) and wants them gone. `config/garments/{tshirt,longsleeve,jacket}.yaml` no longer point at them: demo mode uses the procedural garments (it already fell back to them with a warning). Procedural T-shirt ease 0.016 -> 0.024 m: without the sculpted GLB its waist sat 4 mm inside the procedural pants (`test_tshirt_layers_outside_pants_at_waist` caught it).
+- Removed the 3 tests that loaded those specific GLB files. The GLB import code (`glb_loader.py`) stays (Blender garments); it has no asset-based test until a licensed GLB is added.
+- Deleted (not in git): `.venv-1` (unused Python 3.14 venv containing only pip) and the empty `data/recordings/` and `data/test_inputs/` (scripts recreate them). Kept `.agent/workflows/`: README says it is the copy for older Antigravity versions.
+- Full suite 203 passed, 2 failed (the 2 old `test_wardrobe` failures, unchanged).
