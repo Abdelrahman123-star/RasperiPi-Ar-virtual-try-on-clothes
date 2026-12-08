@@ -97,8 +97,22 @@ Decision: `assets/blender/halo_reference_rig.*` is generated (venv script dumps 
 Why: hand-built rigs drift silently; the user asked for an exact match without renaming or adding bones. Verified: heads <= 0.0005 mm, axes <= 0.011 deg, IBMs match the inverse runtime bind frames.
 Alternatives: hand-modeled rig (unverifiable), flat armature without parents (exact too, but awkward to pose in Blender).
 
-## D-021 (proposed) Own flat-lay-as-pattern garment reconstructor (2026-12-08)
-Decision (pending approval): reconstruct garments from front/back flat-lay photos by treating each silhouette as a panel, wrapping it around the bind skeleton with category templates, zipping seams and computing analytic 2-bone weights; textures come straight from the photos.
+## D-021 Own flat-lay-as-pattern garment reconstructor (2026-12-08, approved)
+Decision (approved by the user for Stage B): reconstruct garments from front/back flat-lay photos by treating each silhouette as a panel, wrapping it around the bind skeleton with category templates, zipping seams and computing analytic 2-bone weights; textures come straight from the photos.
 Why: Clothware has no license and a 2020 CUDA stack; AutoGarmentCode sends images to an LLM API; GarmentCode (MIT) needs numpy<2 and a CUDA-only Warp fork to drape. Our approach needs no new dependency and preserves prints exactly.
 Alternatives: GarmentCode as an optional offline backend for dresses/coats (separate venv), generative image-to-3D (rejected: invents detail).
 
+
+## D-022 Separate HALO garment loader with refit from panel coordinates (2026-12-08)
+Decision: generated garments are loaded by `garments/halo_loader.py`, not `glb_loader.py`. Joints are mapped by name to the 11 runtime bones (anything else is rejected), the stored weights are kept, and each vertex carries `_HALO_PANEL` = (X_g, Y_g, side, code) so the loader re-runs the same template wrap for the user's BodyProfile.
+Why: the generic loader refits, auto-skins and guesses categories ("arm" substring), which would destroy generated weights and photo UVs. Refitting from panel coordinates keeps vertex i = vertex i, so weights and UVs stay valid; a SHA-256 of the panel attribute detects reordered vertices.
+Alternatives: bake one GLB per user profile (stale after recalibration), generic loader with flags (risk of breaking existing assets).
+
+## D-023 T-shirt wrap keeps the photo's vertical coordinate exactly (2026-12-08)
+Decision: wrapped vertices use y = anchor + Y_g; the shoulder "roll" only moves x/z. The roll therefore stretches the fabric slightly (<= ~18 % over a few cm) near the shoulders.
+Why: the first, length-conserving roll lowered the centre-front more than the sides, so horizontal stripes and the hem appeared curved in the engine render. Straight stripes/hem matter more visually than exact length near the collar.
+Alternatives: length-conserving roll with a fade-out (more parameters, same artefact near the top), cloth simulation (Stage F).
+
+## D-024 Validation captures: preview without occluders, opt-in AR screenshots (2026-12-08)
+Decision: `preview.png` is rendered by the real engine with depth-only arm occluders off (no person in the preview); the live app gets opt-in `--screenshot-dir/--screenshot-every` (one extra render + PNG every N s, default off).
+Why: with occluders on, the preview shows arm-shaped holes that look like mesh defects; screenshots are needed for visual AR validation but disk I/O must never be in the normal per-frame path.

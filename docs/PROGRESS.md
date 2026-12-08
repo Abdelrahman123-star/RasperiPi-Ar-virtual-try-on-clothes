@@ -1,7 +1,7 @@
 # PROGRESS (agent updates this at the end of every task)
 
 ## Current status
-- Phase: 7a AR realism integration (AR-only; Pi port deferred), branch `phase-7a-ar-realism`. Stage 1 (segmentation) done, waiting for approval. Garment reconstruction Stage A (architecture/research) done, waiting for approval.
+- Phase: 7b garment reconstruction, branch `phase-7b-garment-reconstruction` (7a Stages 2-7 paused on `phase-7a-ar-realism`). Stage A approved. Stage B (T-shirt pipeline) implemented and tested on synthetic photos + in the AR app, waiting for real photos and approval.
 - Last approved phase: 6 (Wardrobe integration and outfits)
 
 ## Benchmarks (measured; append rows, never edit old ones)
@@ -67,6 +67,7 @@
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | webcam `0` (`benchmark_pose.py`, Phase 7 visual changes) | 640x480 capture, infer 256 | pose_landmarker_lite.task | 9.9 | 11.3 | n/a | n/a | n/a | 100 frames, 92 detected |
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | webcam `0` (`tryon.app --mode gl`, Phase 7 visual changes) | 1280x720 (infer 256) | pose_landmarker_lite.task | 22.1 | 34.8 | 144.0 | 20.3 | n/a | 8 s live GL smoke test; 13 cached wardrobe items; no runtime failure |
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | webcam `0` (`evaluate_fit.py`, Phase 7 visual changes) | 1280x720 (infer 256) | pose_landmarker_lite.task | n/a | 11.4 | 13.1 | n/a | n/a | 200 evaluated; overlap 89.3%, spill 19.0%, shoulder error 48.3 px, jitter mean 1.70 px / p95 5.53 px, dropouts 0, facing flips 0 |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | Stage 0 recording (`tryon.app --halo-garment`, synthetic-photo T-shirt) | 1280x720 (infer 256) | pose_landmarker_lite.task | 30.2 | 21.4 | 28.4 | 124.9 | n/a | Stage B: 13,034-vert photo-reconstructed tee via HALO loader (load 18 ms); offscreen frame 4.19 ms p50 vs 2.68 ms without garment |
 
 - 2026-12-08 Stage 0 third-party integration audit (AR-only, no Pi work): cloned FashionCraft, Softwear, Drakit0 Try-On and PBD_Taichi to `..\HALO-AR-References\` (outside this repo). Results in `docs/THIRD_PARTY_INTEGRATION_AUDIT.md`. PBD_Taichi has no license and `taichi` has no aarch64 wheel, so it was rejected; Softwear has no portable code; Drakit0 contributes the multiclass-segmenter idea; FashionCraft is usable only as an offline GUI tool. 3 of 5 GLBs are missing from `assets/LICENSES.md` (all CC-BY-4.0). No source code changed; no tests run because nothing executable changed. Waiting for approval of the integration plan.
 
@@ -84,3 +85,13 @@
 **What was NOT verified:**
 **Known limitations:**
 **Suggested next step:**
+
+## 2026-12-08 Garment reconstruction Stage B (T-shirt) - phase-7b
+- Added `src/tryon/reconstruct/` (photo checks, segmentation, back->front registration, landmarks, panel mesh, T-shirt wrap, inner shell/rims, atlas texture, analytic weights, GLB writer/reader, cloth sidecar, validation, pipeline, engine preview, CLI `python -m tryon.reconstruct <dir> [--chest-width-cm] [--try-on]`).
+- Added separate loader `src/tryon/garments/halo_loader.py` (name-mapped 11-bone skin, stored weights, photo atlas, layout + panel-hash checks, refit per BodyProfile). Generic `glb_loader.py` untouched.
+- `app.py`: `--halo-garment DIR` (replaces the top layer), opt-in `--screenshot-dir/--screenshot-every`.
+- Scripts: `make_synthetic_tshirt_inputs.py`, `evaluate_halo_garment.py`. Tests: `tests/test_reconstruct_tshirt.py` (7 tests incl. no-network check), fixture `tests/fixtures/synthetic_tshirt.py`.
+- `.gitignore`: `data/wardrobe/`, `data/test_inputs/`, `data/wardrobe_inputs/`, `*.blend1`.
+- Measured: build 2.1 s; load 18 ms / refit 37 ms; frame +1.5 ms on laptop; live 124.9 render FPS / 30.2 pose FPS. Synthetic accuracy: length 71.5/72 cm, neck drop 9.4/9 cm.
+- Quality gate: ruff check + format clean; pytest 148 passed, 2 failed (pre-existing `test_wardrobe.py` taxonomy failures, unrelated).
+- Open: no real photos tested yet; standing live webcam test with the user pending; shoulder ridge in side view; see docs/GARMENT_RECONSTRUCTION_STAGE_B_REPORT.md. Decisions D-022..D-024.
