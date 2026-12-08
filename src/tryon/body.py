@@ -70,16 +70,34 @@ SKELETON_EDGES: tuple[tuple[int, int], ...] = (
     (RIGHT_KNEE, RIGHT_ANKLE),
 )
 
-_CALIBRATION_JOINTS = (
-    LEFT_SHOULDER,
-    RIGHT_SHOULDER,
-    LEFT_ELBOW,
-    RIGHT_ELBOW,
-    LEFT_WRIST,
-    RIGHT_WRIST,
-    LEFT_HIP,
-    RIGHT_HIP,
+# Calibration needs only the shoulders (a laptop camera often sees no hips, wrists or knees). Every
+# other segment is measured only in frames where its joints are really visible; segments never seen
+# are estimated in proportion to the measured shoulder width (D-040).
+_CALIBRATION_REQUIRED = (LEFT_SHOULDER, RIGHT_SHOULDER)
+# limb segments: (field, ((joint_a, joint_b) per side)); a side counts when both its joints are visible
+_LIMB_SEGMENTS = (
+    ("upper_arm_m", ((LEFT_SHOULDER, LEFT_ELBOW), (RIGHT_SHOULDER, RIGHT_ELBOW))),
+    ("forearm_m", ((LEFT_ELBOW, LEFT_WRIST), (RIGHT_ELBOW, RIGHT_WRIST))),
+    ("thigh_m", ((LEFT_HIP, LEFT_KNEE), (RIGHT_HIP, RIGHT_KNEE))),
+    ("shin_m", ((LEFT_KNEE, LEFT_ANKLE), (RIGHT_KNEE, RIGHT_ANKLE))),
 )
+# Average adult proportions used when nothing is calibrated (also garments.skeleton's default body).
+DEFAULT_BODY_SEGMENTS_M = {
+    "shoulder_width_m": 0.38,
+    "hip_width_m": 0.30,
+    "torso_length_m": 0.50,
+    "upper_arm_m": 0.28,
+    "forearm_m": 0.25,
+    "thigh_m": 0.43,
+    "shin_m": 0.41,
+}
+MIN_SEGMENT_SAMPLES = 5  # frames a segment must be seen in to count as measured
+# Plausibility guards (D-040). MediaPipe's metric world landmarks can be scaled wrong as a whole when
+# the person sits close to the camera (measured live: shoulders 0.21 m, hips 0.12 m, every segment
+# ~0.6x). Proportions stay right, so all measured lengths are rescaled together into this range.
+SHOULDER_SPAN_RANGE_M = (0.28, 0.46)  # adult shoulder-joint span
+# outline hip width / hip-joint span; seated, the hip-level outline includes arms/lap (2.6 measured)
+HIP_WIDTH_RATIO_RANGE = (1.0, 2.0)
 
 
 @dataclass(frozen=True)
@@ -598,6 +616,28 @@ def measure_sample(joints_m: np.ndarray) -> dict[str, float]:
     }
 
 
+def measure_visible_sample(joints_m: np.ndarray, visibility: np.ndarray, min_vis: float) -> dict[str, float]:
+    """Like measure_sample, but a segment whose joints are not visible is NaN (not guessed).
+
+    Shoulders are assumed visible (calibration requires them). Limbs use the visible side(s)."""
+
+    def seen(*idx: int) -> bool:
+        return bool(np.all(visibility[list(idx)] >= min_vis))
+
+    hips = seen(LEFT_HIP, RIGHT_HIP)
+    sh_c = 0.5 * (joints_m[LEFT_SHOULDER] + joints_m[RIGHT_SHOULDER])
+    hip_c = 0.5 * (joints_m[LEFT_HIP] + joints_m[RIGHT_HIP])
+    out = {
+        "shoulder_width_m": _segment_len(joints_m, LEFT_SHOULDER, RIGHT_SHOULDER),
+        "hip_width_m": _segment_len(joints_m, LEFT_HIP, RIGHT_HIP) if hips else math.nan,
+        "torso_length_m": float(np.linalg.norm(sh_c - hip_c)) if hips else math.nan,
+    }
+    for field, sides in _LIMB_SEGMENTS:
+        lens = [_segment_len(joints_m, a, b) for a, b in sides if seen(a, b)]
+        out[field] = float(np.mean(lens)) if lens else math.nan
+    return out
+
+
 def estimate_body_measurements(
     joints_m: np.ndarray,
     visibility: np.ndarray,
@@ -687,12 +727,12 @@ class BodyCalibrator:
         """Ingest one BodyState frame; returns BodyProfile once calibration succeeds."""
         if self._start_t is None:
             return None
-        vis_ok = float(np.min(state.visibility[list(_CALIBRATION_JOINTS)])) >= self.min_visibility
+        vis_ok = float(np.min(state.visibility[list(_CALIBRATION_REQUIRED)])) >= self.min_visibility
         yaw_ok = state.facing_front and abs(state.yaw) <= self.max_yaw_rad
         if vis_ok and yaw_ok and state.tracking_confidence >= 0.99:
-            sample = measure_sample(state.joints)
+            sample = measure_visible_sample(state.joints, state.visibility, self.min_visibility)
             ratio = _measure_mask_chest_ratio(state)
-            sample["chest_width_ratio"] = ratio if ratio is not None else 1.0
+            sample["chest_width_ratio"] = ratio if ratio is not None else math.nan
             hip_ratio = _measure_mask_hip_ratio(state)
             sample["hip_width_ratio"] = hip_ratio if hip_ratio is not None else float("nan")
             self._samples.append(sample)
@@ -707,12 +747,47 @@ class BodyCalibrator:
             )
             return None
 
-        medians = {k: float(np.median([s[k] for s in self._samples])) for k in self._samples[0]}
-        hips = [s["hip_width_ratio"] for s in self._samples if np.isfinite(s["hip_width_ratio"])]
-        medians["hip_width_ratio"] = float(np.median(hips)) if len(hips) >= 5 else 1.0
-        self.result = BodyProfile(**medians)
-        self.status_message = f"Calibrated (shoulder {self.result.shoulder_width_m:.2f} m)"
+        self.result, measured, estimated = profile_from_samples(self._samples)
+        self.status_message = (
+            f"Calibrated (shoulder {self.result.shoulder_width_m:.2f} m); measured: {', '.join(measured)}"
+            + (f"; estimated from shoulders (not visible): {', '.join(estimated)}" if estimated else "")
+        )
         return self.result
+
+
+def profile_from_samples(samples: list[dict[str, float]]) -> tuple[BodyProfile, list[str], list[str]]:
+    """Median BodyProfile; segments seen in < MIN_SEGMENT_SAMPLES frames are scaled defaults.
+
+    Returns (profile, measured segment names, estimated segment names)."""
+
+    def median_of(key: str) -> float:
+        vals = [s[key] for s in samples if np.isfinite(s.get(key, math.nan))]
+        return float(np.median(vals)) if len(vals) >= MIN_SEGMENT_SAMPLES else math.nan
+
+    values = {k: median_of(k) for k in DEFAULT_BODY_SEGMENTS_M}
+    measured = [f.removesuffix("_m") for f, v in values.items() if np.isfinite(v)]
+    estimated = [f.removesuffix("_m") for f, v in values.items() if not np.isfinite(v)]
+    sh = values["shoulder_width_m"]
+    if np.isfinite(sh) and not SHOULDER_SPAN_RANGE_M[0] <= sh <= SHOULDER_SPAN_RANGE_M[1]:
+        scale = float(np.clip(sh, *SHOULDER_SPAN_RANGE_M)) / sh
+        values = {f: v * scale for f, v in values.items()}  # NaN stays NaN
+        measured.append(f"scale corrected x{scale:.2f} (shoulder span {sh:.2f} m is not an adult size)")
+    # body proportions: unseen segments follow the measured shoulder width
+    k = values["shoulder_width_m"] / DEFAULT_BODY_SEGMENTS_M["shoulder_width_m"]
+    k = float(np.clip(k, 0.75, 1.3)) if np.isfinite(k) else 1.0
+    for f, v in values.items():
+        if not np.isfinite(v):
+            values[f] = DEFAULT_BODY_SEGMENTS_M[f] * k
+    chest = median_of("chest_width_ratio")
+    hip_ratio = median_of("hip_width_ratio")
+    if np.isfinite(hip_ratio) and not HIP_WIDTH_RATIO_RANGE[0] <= hip_ratio <= HIP_WIDTH_RATIO_RANGE[1]:
+        hip_ratio = math.nan  # not a hip outline (arms, lap, chair): use the plain joint span
+    profile = BodyProfile(
+        **values,
+        chest_width_ratio=chest if np.isfinite(chest) else 1.0,
+        hip_width_ratio=hip_ratio if np.isfinite(hip_ratio) else 1.0,
+    )
+    return profile, measured, estimated
 
 
 class BodyModel:

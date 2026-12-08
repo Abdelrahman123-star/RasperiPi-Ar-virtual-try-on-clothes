@@ -180,3 +180,7 @@ Why: the outline detector only knows "two legs or not", so a dress or jacket wou
 ## D-039 New photos are built by a background process, not a thread (2026-12-08)
 Decision: the mirror never builds garments itself. A watcher thread only lists the photo folder every 5 s; a build runs `python -m tryon.reconstruct --all` as a child process at lower priority, and the mirror rescans metadata when it ends.
 Why: a build is 3-7 s of NumPy/OpenCV work; in a thread it would hold the GIL and drop pose FPS (D-019), and a crash in it would take the mirror down. A separate process uses another core (the Pi 5 has 4) and fails alone. The last built folder state is saved so a normal start does not pay the 2-3 s process start.
+
+## D-040 Calibrate from what the camera sees; keep proportions, guard the scale (2026-12-08)
+Decision: calibration requires only the shoulders; other segments are measured when visible and otherwise estimated from the shoulder width; a shoulder span outside 0.28-0.46 m rescales all measured lengths together; outline hip ratios outside 1.0-2.0 are dropped.
+Why: a laptop camera rarely sees wrists/hips/knees, so the old "all joints" rule never passed, and lengths from invisible knees were noise. MediaPipe's world landmarks were measured live at ~0.6x scale when seated close, while their proportions stayed consistent, so a single rescale fixes size without distorting shape. Ranges are wide adult limits, not tuned to one person.

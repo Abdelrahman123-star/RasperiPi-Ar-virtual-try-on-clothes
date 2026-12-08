@@ -287,6 +287,7 @@ def _handle_calibration(
             log.info("Saved calibrated body profile to %s: %s", profile_path, new_profile)
         else:
             log.info("Auto-calibrated body (kept in memory only): %s", new_profile)
+        log.info("Calibration: %s", calibrator.status_message)
     return new_profile
 
 

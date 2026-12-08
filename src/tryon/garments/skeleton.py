@@ -15,6 +15,7 @@ import math
 import numpy as np
 
 from tryon.body import (
+    DEFAULT_BODY_SEGMENTS_M,
     LEFT_ANKLE,
     LEFT_ELBOW,
     LEFT_HIP,
@@ -63,15 +64,7 @@ MAX_SHADER_BONES = 16
 
 def default_body_profile() -> BodyProfile:
     """Fallback metric body measurements (meters) when no calibration file exists yet."""
-    return BodyProfile(
-        shoulder_width_m=0.38,
-        hip_width_m=0.30,
-        torso_length_m=0.50,
-        upper_arm_m=0.28,
-        forearm_m=0.25,
-        thigh_m=0.43,
-        shin_m=0.41,
-    )
+    return BodyProfile(**DEFAULT_BODY_SEGMENTS_M)
 
 
 def build_bind_joints(profile: BodyProfile, arm_angle_deg: float = 17.5) -> np.ndarray:
