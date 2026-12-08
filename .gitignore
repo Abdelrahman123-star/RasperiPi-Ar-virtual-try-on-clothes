@@ -7,6 +7,7 @@ __pycache__/
 config/local.yaml
 models/*.task
 models/*.onnx
+models/*.tflite
 data/recordings/
 data/cache/
 assets/test_videos/*.mp4

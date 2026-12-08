@@ -12,6 +12,7 @@ import argparse
 import collections
 import logging
 import math
+import sys
 import threading
 import time
 from pathlib import Path
@@ -46,6 +47,7 @@ from tryon.garments import (
 )
 from tryon.pose import PoseTracker, compute_inference_size, create_pose_tracker
 from tryon.render import ModernGLRenderer, create_renderer
+from tryon.segmentation import SegmentationPipeline, create_segmentation_pipeline
 from tryon.wardrobe import (
     WardrobeItem,
     WardrobeSyncWorker,
@@ -74,8 +76,10 @@ class InferenceWorker:
         body_model: BodyModel,
         inference_width: int = 256,
         max_prediction_s: float = 0.045,
+        segmentation: SegmentationPipeline | None = None,
     ) -> None:
         self._tracker = tracker
+        self.segmentation = segmentation
         self._body = body_model
         self._inference_width = inference_width
         self._max_prediction_s = max_prediction_s
@@ -94,6 +98,8 @@ class InferenceWorker:
         if self._thread is not None:
             return
         self._stop.clear()
+        if self.segmentation is not None:
+            self.segmentation.start()
         self._thread = threading.Thread(target=self._run, name="pose-inference", daemon=True)
         self._thread.start()
 
@@ -103,6 +109,8 @@ class InferenceWorker:
         if self._thread is not None:
             self._thread.join(timeout=2.0)
             self._thread = None
+        if self.segmentation is not None:
+            self.segmentation.close()
 
     def submit(self, frame_id: int, frame_bgr: np.ndarray, t_s: float) -> None:
         """Overwrite the pending slot with the latest BGR frame (non-blocking)."""
@@ -149,6 +157,8 @@ class InferenceWorker:
                 self._reset_requested = False
             if do_reset:
                 self._body.reset()
+                if self.segmentation is not None:
+                    self.segmentation.reset()
                 with self._lock:
                     self._prev_state = None
             if item is None:
@@ -173,6 +183,9 @@ class InferenceWorker:
         pose = self._tracker.process(frame_rgb, int(t_s * 1000.0))
         dt_ms = (time.perf_counter() - t0) * 1000.0
         state = self._body.update(pose, w, h, t_s)
+        if self.segmentation is not None:
+            # Same inference-resolution frame as the pose, so masks and landmarks stay aligned.
+            self.segmentation.process(frame_rgb, pose, int(t_s * 1000.0), full_frame_bgr=frame_bgr)
         now = time.perf_counter()
         with self._lock:
             self._prev_state = self._state
@@ -304,6 +317,7 @@ def _setup_pipeline(
         create_body_model(cfg, profile=profile),
         inference_width=int(cfg["pose"]["inference_width"]),
         max_prediction_s=float(cfg["smoothing"].get("max_prediction_s", 0.045)),
+        segmentation=create_segmentation_pipeline(cfg),
     )
     calibrator = create_calibrator(cfg)
     if profile is not None:
@@ -701,10 +715,54 @@ def run_app(
             p50_ms,
             p95_ms,
         )
+        if worker.segmentation is not None:
+            st = worker.segmentation.stats()
+            log.info(
+                "Segmentation summary (%s): seg_p50=%.1fms seg_p95=%.1fms processed=%d dropped=%d "
+                "label_p50=%.2fms label_p95=%.2fms",
+                worker.segmentation.schedule,
+                st["seg_p50_ms"],
+                st["seg_p95_ms"],
+                int(st["seg_processed"]),
+                int(st["seg_dropped"]),
+                st["label_p50_ms"],
+                st["label_p95_ms"],
+            )
         worker.stop()
         frame_source.stop()
         tracker.close()
     return 0
+
+
+def apply_runtime_settings(cfg: dict[str, Any], switch_ms_override: float | None = None) -> float:
+    """Apply process-wide runtime settings; returns the active GIL switch interval in milliseconds.
+
+    `runtime.gil_switch_interval_ms` (null = Python default 5 ms). The render loop holds the GIL inside
+    moderngl calls, which starves the inference thread; a shorter interval hands the GIL over sooner
+    (measured 2026-12-08, docs/DECISIONS.md D-019). Opt-in until approved.
+    """
+    value = switch_ms_override
+    if value is None:
+        value = cfg.get("runtime", {}).get("gil_switch_interval_ms")
+    if value is not None:
+        if float(value) <= 0.0:
+            raise ValueError("runtime.gil_switch_interval_ms must be > 0")
+        sys.setswitchinterval(float(value) / 1000.0)
+    return sys.getswitchinterval() * 1000.0
+
+
+def apply_segmentation_override(cfg: dict[str, Any], choice: str) -> dict[str, Any]:
+    """Apply the `--segmentation` CLI choice to the merged config (in place) and return it."""
+    if choice == "config":
+        return cfg
+    seg = cfg.setdefault("segmentation", {})
+    seg["enabled"] = choice != "off"
+    if choice in ("thread", "inline"):
+        seg["use_class_model"] = True
+        seg["schedule"] = choice
+    elif choice == "geometry":
+        seg["use_class_model"] = False
+    return cfg
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -718,13 +776,27 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Run local standalone AR mode without Supabase construction or network synchronization",
     )
+    ap.add_argument(
+        "--segmentation",
+        choices=("config", "off", "thread", "inline", "geometry"),
+        default="config",
+        help="Override body segmentation: off, thread/inline (multiclass model), geometry (pose mask only)",
+    )
+    ap.add_argument(
+        "--gil-switch-ms",
+        type=float,
+        default=None,
+        help="Override runtime.gil_switch_interval_ms (Python thread switch interval, milliseconds)",
+    )
     args = ap.parse_args(argv)
 
-    cfg = load_config(args.profile)
+    cfg = apply_segmentation_override(load_config(args.profile), args.segmentation)
     logging.basicConfig(
         level=getattr(logging, str(cfg["logging"]["level"]).upper(), logging.INFO),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    switch_ms = apply_runtime_settings(cfg, args.gil_switch_ms)
+    log.info("Python thread switch interval: %.2f ms", switch_ms)
     return run_app(
         cfg,
         source_override=args.source,

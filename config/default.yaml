@@ -11,6 +11,27 @@ pose:
   min_detection_confidence: 0.5
   min_tracking_confidence: 0.5
   segmentation: true
+segmentation:              # phase 7a Stage 1: body-part regions (see docs/THIRD_PARTY_INTEGRATION_AUDIT.md)
+  enabled: false           # OFF until visual quality + performance are demonstrated; CLI: --segmentation
+  model: models/selfie_multiclass_256x256.tflite  # Apache-2.0, ~90 ms/call on the laptop CPU
+  use_class_model: true    # false = parts from pose person mask + bone geometry only (no extra model)
+  schedule: thread         # thread = own latest-frame-wins worker | inline = inside pose thread every N frames
+  inline_every_n: 3
+  person_threshold: 0.5    # pose person-mask probability counted as a person pixel
+  min_part_visibility: 0.2 # below this a part is excluded, not guessed
+  full_part_visibility: 0.6  # between min and full: part pays a cost penalty (claims only pixels near its bone)
+  low_visibility_penalty: 0.5  # MediaPipe often reports wrists < 0.5 for clearly visible hands (measured)
+  max_part_cost: 1.6       # pixels with a higher best cost become UNKNOWN
+  margin_scale: 0.5        # cost margin to the 2nd-best part that gives full confidence
+  depth_weight: 0.6        # how strongly pose depth decides which overlapping part is in front
+  depth_separation_m: 0.08 # depth difference (m) treated as clearly in front / behind
+  label_hysteresis: 0.1    # cost bonus for last frame's label (reduces boundary flicker)
+  class_max_age_s: 0.4     # ignore class masks older than this
+  class_age_tau_s: 0.2     # class-hint trust decays with age ...
+  class_motion_scale_px: 6.0  # ... and with joint motion (inference-resolution pixels) since its frame
+  roi_crop: true           # feed the class model a person crop from the full-res frame (person is tiny otherwise)
+  roi_size: 256            # crop is resized to the model's native 256x256
+  roi_pad: 0.30            # padding around the landmark bounding box (fraction of its size, each side)
 smoothing:
   min_cutoff: 0.85         # One Euro filter: lower = steadier at rest
   beta: 0.08               # higher = less lag on fast motion
@@ -60,5 +81,8 @@ render:
 wardrobe:
   cache_dir: data/cache
   sync_interval_s: 300
+runtime:
+  gil_switch_interval_ms: null  # null = Python default (5 ms). 0.5 measured to stop the render loop starving
+                                # the inference thread (docs/DECISIONS.md D-019); opt-in until approved
 logging:
   level: INFO
