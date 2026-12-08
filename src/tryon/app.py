@@ -45,6 +45,7 @@ from tryon.garments import (
     resolve_garment_mapping,
     texture_spec_from_item,
 )
+from tryon.garments.halo_loader import load_halo_garment
 from tryon.pose import PoseTracker, compute_inference_size, create_pose_tracker
 from tryon.render import ModernGLRenderer, create_renderer
 from tryon.segmentation import SegmentationPipeline, create_segmentation_pipeline
@@ -356,6 +357,7 @@ def _load_outfit(
     bottom_idx: int = 0,
     outer_idx: int = 0,
     use_wardrobe: bool = True,
+    halo_garment: Path | None = None,
 ) -> str:
     tops, bottoms, outers = _partition_wardrobe(wardrobe_items or [])
     preset_label, top_preset_tex, bot_preset_tex = _TEXTURE_PRESETS[preset_idx % len(_TEXTURE_PRESETS)]
@@ -376,8 +378,13 @@ def _load_outfit(
         b_tex = load_or_build_texture(bot_preset_tex)
         layers.append((b_mesh, b_tex.dominant_color, b_tex))
 
-    # Layer 1: Top (wardrobe top OR any auto-discovered .glb in assets/garments/ with embedded texture).
-    if use_wardrobe and tops:
+    # Layer 1: Top. A photo-reconstructed HALO garment (--halo-garment) replaces the top slot and is
+    # loaded by its own loader (generated weights + photo atlas, no refit/auto-skin).
+    if halo_garment is not None:
+        h_mesh, h_tex = load_halo_garment(halo_garment, profile)
+        layers.append((h_mesh, h_tex.dominant_color, h_tex))
+        parts_label.append(f"{h_mesh.name}(halo)")
+    elif use_wardrobe and tops:
         t_item = tops[top_idx % len(tops)]
         t_type = resolve_garment_mapping(t_item.category, t_item.subtype).garment_type
         _, t_mesh = load_or_generate_garment(t_type, profile)
@@ -465,8 +472,14 @@ def _run_gl_loop(
     profile_path: Path,
     duration_s: float,
     enable_remote_sync: bool = True,
+    halo_garment: Path | None = None,
+    screenshot_dir: Path | None = None,
+    screenshot_every_s: float = 5.0,
 ) -> collections.deque[float]:
     renderer = create_renderer(cfg)
+    last_shot_t = -1e9
+    if screenshot_dir is not None:
+        screenshot_dir.mkdir(parents=True, exist_ok=True)
     active_profile = BodyProfile.load(profile_path) or default_body_profile()
     wardrobe_cache_dir = _resolve_wardrobe_cache_dir(cfg)
     remote_repo = create_supabase_repository_from_env() if enable_remote_sync else None
@@ -484,7 +497,15 @@ def _run_gl_loop(
     use_wardrobe = False
     w_items, last_w_ver, w_status = sync_worker.snapshot()
     outfit_label = _load_outfit(
-        renderer, active_profile, preset_idx, top_idx, w_items, bottom_idx, outer_idx, use_wardrobe
+        renderer,
+        active_profile,
+        preset_idx,
+        top_idx,
+        w_items,
+        bottom_idx,
+        outer_idx,
+        use_wardrobe,
+        halo_garment,
     )
     render_times: collections.deque[float] = collections.deque(maxlen=60)
     last_item: tuple[int, np.ndarray] | None = None
@@ -522,6 +543,7 @@ def _run_gl_loop(
                     bottom_idx,
                     outer_idx,
                     use_wardrobe,
+                    halo_garment,
                 )
             cur_items, cur_ver, w_status = sync_worker.snapshot()
             if cur_ver != last_w_ver:
@@ -535,8 +557,20 @@ def _run_gl_loop(
                     bottom_idx,
                     outer_idx,
                     use_wardrobe,
+                    halo_garment,
                 )
             if last_item is not None:
+                if (
+                    screenshot_dir is not None
+                    and state is not None
+                    and now_s - last_shot_t >= screenshot_every_s
+                ):
+                    # Debug-only validation capture (opt-in flag): one extra render + PNG write every
+                    # N seconds, never in the normal mirror. Images contain the camera view: kept local.
+                    renderer.render_frame(last_item[0], last_item[1], state, swap_buffers=False)
+                    shot = renderer.read_framebuffer_rgb()
+                    cv2.imwrite(str(screenshot_dir / f"ar_{now_s:07.2f}s.png"), shot[:, :, ::-1])
+                    last_shot_t = now_s
                 renderer.render_frame(last_item[0], last_item[1], state)
                 render_times.append(loop_start)
                 if loop_start - last_title_t >= 0.5:
@@ -574,6 +608,7 @@ def _run_gl_loop(
                         bottom_idx,
                         outer_idx,
                         use_wardrobe,
+                        halo_garment,
                     )
                 elif action == "next_top":
                     use_wardrobe = False
@@ -588,6 +623,7 @@ def _run_gl_loop(
                         bottom_idx,
                         outer_idx,
                         use_wardrobe,
+                        halo_garment,
                     )
                 elif action == "next_top_item":
                     use_wardrobe = True
@@ -601,6 +637,7 @@ def _run_gl_loop(
                         bottom_idx,
                         outer_idx,
                         use_wardrobe,
+                        halo_garment,
                     )
                 elif action == "next_bottom_item":
                     use_wardrobe = True
@@ -614,6 +651,7 @@ def _run_gl_loop(
                         bottom_idx,
                         outer_idx,
                         use_wardrobe,
+                        halo_garment,
                     )
                 elif action == "next_outer_item":
                     _, _, outers = _partition_wardrobe(w_items)
@@ -628,6 +666,7 @@ def _run_gl_loop(
                         bottom_idx,
                         outer_idx,
                         use_wardrobe,
+                        halo_garment,
                     )
             if not renderer.config.vsync:
                 sleep_s = target_period - (time.perf_counter() - loop_start)
@@ -692,6 +731,9 @@ def run_app(
     duration_s: float = 0.0,
     mode: str = "gl",
     enable_remote_sync: bool = True,
+    halo_garment: Path | None = None,
+    screenshot_dir: Path | None = None,
+    screenshot_every_s: float = 5.0,
 ) -> int:
     """Start capture + inference threads and run the selected display loop ('gl' or 'cv2')."""
     frame_source, tracker, worker, calibrator, profile_path = _setup_pipeline(cfg, source_override)
@@ -703,7 +745,16 @@ def run_app(
             render_times = _run_cv2_loop(cfg, frame_source, worker, calibrator, profile_path, duration_s)
         else:
             render_times = _run_gl_loop(
-                cfg, frame_source, worker, calibrator, profile_path, duration_s, enable_remote_sync
+                cfg,
+                frame_source,
+                worker,
+                calibrator,
+                profile_path,
+                duration_s,
+                enable_remote_sync,
+                halo_garment,
+                screenshot_dir,
+                screenshot_every_s,
             )
     finally:
         _, pose_fps, p50_ms, p95_ms = worker.latest()
@@ -788,7 +839,21 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Override runtime.gil_switch_interval_ms (Python thread switch interval, milliseconds)",
     )
+    ap.add_argument(
+        "--halo-garment",
+        type=Path,
+        default=None,
+        help="Wear a photo-reconstructed garment folder data/wardrobe/<item_id>/",
+    )
+    ap.add_argument(
+        "--screenshot-dir", type=Path, default=None, help="Debug: save an AR frame PNG here every N seconds"
+    )
+    ap.add_argument(
+        "--screenshot-every", type=float, default=5.0, help="Seconds between --screenshot-dir saves"
+    )
     args = ap.parse_args(argv)
+    if args.halo_garment is not None and args.mode != "gl":
+        ap.error("--halo-garment needs the 3D renderer (--mode gl)")
 
     cfg = apply_segmentation_override(load_config(args.profile), args.segmentation)
     logging.basicConfig(
@@ -803,6 +868,9 @@ def main(argv: list[str] | None = None) -> int:
         duration_s=args.duration,
         mode=args.mode,
         enable_remote_sync=not args.standalone,
+        halo_garment=args.halo_garment,
+        screenshot_dir=args.screenshot_dir,
+        screenshot_every_s=args.screenshot_every,
     )
 
 
