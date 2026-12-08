@@ -61,6 +61,8 @@
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | webcam `0` (`tryon.app --mode gl`, Phase 7 visual changes) | 1280x720 (infer 256) | pose_landmarker_lite.task | 22.1 | 34.8 | 144.0 | 20.3 | n/a | 8 s live GL smoke test; 13 cached wardrobe items; no runtime failure |
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | webcam `0` (`evaluate_fit.py`, Phase 7 visual changes) | 1280x720 (infer 256) | pose_landmarker_lite.task | n/a | 11.4 | 13.1 | n/a | n/a | 200 evaluated; overlap 89.3%, spill 19.0%, shoulder error 48.3 px, jitter mean 1.70 px / p95 5.53 px, dropouts 0, facing flips 0 |
 
+- 2026-12-08 Stage 0 third-party integration audit (AR-only, no Pi work): cloned FashionCraft, Softwear, Drakit0 Try-On and PBD_Taichi to `..\HALO-AR-References\` (outside this repo). Results in `docs/THIRD_PARTY_INTEGRATION_AUDIT.md`. PBD_Taichi has no license and `taichi` has no aarch64 wheel, so it was rejected; Softwear has no portable code; Drakit0 contributes the multiclass-segmenter idea; FashionCraft is usable only as an offline GUI tool. 3 of 5 GLBs are missing from `assets/LICENSES.md` (all CC-BY-4.0). No source code changed; no tests run because nothing executable changed. Waiting for approval of the integration plan.
+
 ## Report template (use for every task)
 **What changed:**
 **What was verified (with evidence):**

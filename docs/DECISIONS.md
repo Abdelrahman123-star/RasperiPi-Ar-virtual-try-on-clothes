@@ -72,3 +72,8 @@ Evidence: `docs/UNIVERSAL_FITTING_AUDIT_2026-12-06.md`; no runtime source change
 Decision: Add an explicit `--standalone` runtime mode, persist fitting metadata with every mesh cache, and mark generic GLBs `fallback-review` until semantic regions are verified.
 Why: The current milestone excludes mobile, Supabase, authentication, and backend work. Generic GLBs cannot safely be treated as fully calibrated from geometry alone; an explicit status prevents unsupported garments from receiving fabricated success claims.
 Evidence: `scripts/evaluate_garments.py` rendered all five GLBs across 18 cases each; only `tshirt.glb` had mesh-name semantic calibration. The standalone live smoke test completed at 144.3 FPS but had no tracked person.
+
+## D-016 Third-party integration audit: study, don't vendor (2026-12-08)
+Decision: Reject PBD_Taichi code and the `taichi` dependency; reject all Softwear code/assets; use Drakit0 only for the multiclass-segmenter idea; use FashionCraft only as an offline GUI authoring tool. Cloth physics (previously OUT in docs/00) is added to scope at the user's request as an independent numpy XPBD solver written from the published papers.
+Why: PBD_Taichi has no license and `taichi` has no Linux aarch64 wheel (probed 2026-12-08); Softwear's HEAD does not build and its "physics" is a sway scalar; FashionCraft has no headless mode and its GLB export has no skin weights.
+Evidence: `docs/THIRD_PARTY_INTEGRATION_AUDIT.md`.
