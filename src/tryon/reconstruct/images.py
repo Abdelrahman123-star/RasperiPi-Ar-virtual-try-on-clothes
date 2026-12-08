@@ -1,0 +1,251 @@
+"""Photo loading, validation, garment segmentation and front/back alignment (flat-lay photos).
+
+Assumes the garment lies flat on a plain background and is fully inside the frame
+(the documented capture rule). Classical OpenCV only: border colour model + GrabCut.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import cv2
+import numpy as np
+from PIL import Image, ImageOps
+
+WORK_MAX_SIDE = 1600  # working resolution: enough detail for a 1024 px texture atlas
+_SEG_MAX_SIDE = 640  # GrabCut resolution (speed); the mask is upsampled and refined after
+
+
+@dataclass
+class PhotoCheck:
+    """Validation outcome for one photo. `errors` block reconstruction, `warnings` lower confidence."""
+
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    metrics: dict[str, float] = field(default_factory=dict)
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+
+def load_photo_rgb(path: Path) -> np.ndarray:
+    """Load a photo as RGB uint8, applying EXIF orientation (phone photos). Never modifies the file."""
+    with Image.open(path) as im:
+        im = ImageOps.exif_transpose(im)
+        return np.asarray(im.convert("RGB"), dtype=np.uint8).copy()
+
+
+def to_working_size(rgb: np.ndarray, max_side: int = WORK_MAX_SIDE) -> tuple[np.ndarray, float]:
+    """Downscale so the long side <= max_side. Returns (image, factor working/original)."""
+    h, w = rgb.shape[:2]
+    f = min(1.0, max_side / float(max(h, w)))
+    if f >= 1.0:
+        return rgb, 1.0
+    out = cv2.resize(rgb, (round(w * f), round(h * f)), interpolation=cv2.INTER_AREA)
+    return out, f
+
+
+def validate_photo(rgb: np.ndarray) -> PhotoCheck:
+    """Basic capture checks: resolution, blur, exposure."""
+    chk = PhotoCheck()
+    h, w = rgb.shape[:2]
+    chk.metrics["width_px"] = float(w)
+    chk.metrics["height_px"] = float(h)
+    if min(h, w) < 400:
+        chk.errors.append(f"photo too small ({w}x{h}); need at least 400 px on the short side")
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    small = cv2.resize(gray, (640, round(640 * h / w))) if w > 640 else gray
+    sharp = float(cv2.Laplacian(small, cv2.CV_64F).var())
+    chk.metrics["sharpness"] = sharp
+    if sharp < 15.0:
+        chk.warnings.append(f"photo looks blurry (Laplacian variance {sharp:.1f})")
+    mean = float(gray.mean())
+    chk.metrics["mean_brightness"] = mean
+    if mean < 35.0 or mean > 235.0:
+        chk.warnings.append(f"photo exposure is extreme (mean brightness {mean:.0f})")
+    return chk
+
+
+@dataclass
+class Segmentation:
+    mask: np.ndarray  # (H, W) uint8 {0, 255}, holes filled, largest component
+    check: PhotoCheck
+    background_rgb: tuple[float, float, float]
+
+
+def _border_pixels(img: np.ndarray, frac: float = 0.04) -> np.ndarray:
+    h, w = img.shape[:2]
+    b = max(2, round(frac * min(h, w)))
+    return np.concatenate(
+        [
+            img[:b].reshape(-1, img.shape[2]),
+            img[-b:].reshape(-1, img.shape[2]),
+            img[:, :b].reshape(-1, img.shape[2]),
+            img[:, -b:].reshape(-1, img.shape[2]),
+        ]
+    )
+
+
+def _fill_holes(mask: np.ndarray) -> np.ndarray:
+    h, w = mask.shape
+    flood = mask.copy()
+    ff = np.zeros((h + 2, w + 2), np.uint8)
+    cv2.floodFill(flood, ff, (0, 0), 255)
+    return mask | cv2.bitwise_not(flood)
+
+
+def _largest_component(mask: np.ndarray) -> np.ndarray:
+    n, labels, stats, _ = cv2.connectedComponentsWithStats((mask > 0).astype(np.uint8), connectivity=8)
+    if n <= 1:
+        return np.zeros_like(mask)
+    best = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    return np.where(labels == best, 255, 0).astype(np.uint8)
+
+
+def segment_garment(rgb: np.ndarray) -> Segmentation:
+    """Segment a flat-lay garment from a plain background (border colour model + GrabCut)."""
+    chk = PhotoCheck()
+    h, w = rgb.shape[:2]
+    f = min(1.0, _SEG_MAX_SIDE / float(max(h, w)))
+    small = cv2.resize(rgb, (round(w * f), round(h * f)), interpolation=cv2.INTER_AREA) if f < 1 else rgb
+    lab = cv2.cvtColor(small, cv2.COLOR_RGB2LAB).astype(np.float32)
+    border = _border_pixels(lab)
+    bg = np.median(border, axis=0)
+    bg_spread = float(np.median(np.linalg.norm(border - bg, axis=1)))
+    chk.metrics["background_spread"] = bg_spread
+    if bg_spread > 12.0:
+        chk.warnings.append(f"background is not plain (colour spread {bg_spread:.1f}); segmentation may fail")
+
+    dist = np.linalg.norm(lab - bg, axis=2)
+    dist_u8 = np.clip(dist * (255.0 / max(float(dist.max()), 1e-3)), 0, 255).astype(np.uint8)
+    otsu, _ = cv2.threshold(dist_u8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    # Otsu alone can split the garment's own colours (e.g. navy vs white stripes); anything clearly
+    # farther from the background than its own noise is garment, so cap the threshold.
+    noise_floor = 3.0 * bg_spread + 6.0
+    thr = float(
+        np.clip(float(otsu) * float(dist.max()) / 255.0, noise_floor, max(15.0, 4.0 * bg_spread + 8.0))
+    )
+    fg = dist > thr
+
+    gc_mask = np.full(fg.shape, cv2.GC_PR_BGD, np.uint8)
+    gc_mask[fg] = cv2.GC_PR_FGD
+    core = cv2.erode(fg.astype(np.uint8), np.ones((5, 5), np.uint8), iterations=2) > 0
+    gc_mask[core] = cv2.GC_FGD
+    gc_mask[dist < max(2.5 * bg_spread + 3.0, 0.4 * thr)] = cv2.GC_BGD
+    b = max(2, round(0.02 * min(gc_mask.shape)))
+    gc_mask[:b] = gc_mask[-b:] = cv2.GC_BGD
+    gc_mask[:, :b] = gc_mask[:, -b:] = cv2.GC_BGD
+    if np.any(gc_mask == cv2.GC_FGD) and np.any(gc_mask == cv2.GC_BGD):
+        bgd = np.zeros((1, 65), np.float64)
+        fgd = np.zeros((1, 65), np.float64)
+        cv2.grabCut(small, gc_mask, None, bgd, fgd, 4, cv2.GC_INIT_WITH_MASK)
+        seg_small = np.isin(gc_mask, (cv2.GC_FGD, cv2.GC_PR_FGD)).astype(np.uint8) * 255
+    else:
+        seg_small = fg.astype(np.uint8) * 255
+
+    k = max(3, round(0.006 * max(small.shape[:2])) | 1)
+    seg_small = cv2.morphologyEx(
+        seg_small, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    )
+    seg_small = _fill_holes(_largest_component(seg_small))
+    mask = seg_small
+    if f < 1:
+        up = cv2.resize(seg_small, (w, h), interpolation=cv2.INTER_LINEAR)
+        mask = np.where(up >= 128, 255, 0).astype(np.uint8)
+    mask = cv2.GaussianBlur(mask, (5, 5), 0)
+    mask = np.where(mask >= 128, 255, 0).astype(np.uint8)
+
+    area = float(np.count_nonzero(mask)) / float(mask.size)
+    chk.metrics["garment_area_fraction"] = area
+    if area < 0.05:
+        chk.errors.append(f"garment not found (only {area:.1%} of the photo)")
+    elif area > 0.92:
+        chk.errors.append("garment fills the whole photo; background must be visible around it")
+    edge = np.concatenate([mask[0], mask[-1], mask[:, 0], mask[:, -1]])
+    touch = float(np.count_nonzero(edge)) / float(edge.size)
+    chk.metrics["border_touch_fraction"] = touch
+    if touch > 0.01:
+        chk.errors.append(f"garment touches the photo border ({touch:.1%}); the whole item must be visible")
+    rgb_bg = cv2.cvtColor(bg.reshape(1, 1, 3).astype(np.uint8), cv2.COLOR_LAB2RGB).reshape(3)
+    return Segmentation(mask, chk, tuple(float(x) / 255.0 for x in rgb_bg))
+
+
+def upright_rotation(mask: np.ndarray) -> int:
+    """Number of 90-degree CCW rotations that makes a T-shirt mask upright (sleeve band on top)."""
+    best_k, best_score = 0, -1e9
+    for k in range(4):
+        m = np.rot90(mask, k)
+        rows = np.flatnonzero(m.any(axis=1))
+        if len(rows) < 10:
+            continue
+        widths = np.array([np.ptp(np.flatnonzero(m[r])) if m[r].any() else 0 for r in rows], dtype=np.float32)
+        top = widths[: len(widths) // 2].max()
+        bottom = widths[len(widths) // 2 :].max()
+        score = float(top - bottom) / max(float(widths.max()), 1.0)
+        if score > best_score:
+            best_k, best_score = k, score
+    return best_k
+
+
+@dataclass
+class Alignment:
+    back_rgb: np.ndarray  # back photo mirrored + warped into the front photo frame
+    back_mask: np.ndarray
+    matrix: np.ndarray  # (2, 3) affine applied to the mirrored back photo
+    iou: float
+
+
+def _mask_iou(a: np.ndarray, b: np.ndarray) -> float:
+    inter = np.count_nonzero((a > 0) & (b > 0))
+    union = np.count_nonzero((a > 0) | (b > 0))
+    return float(inter) / float(max(union, 1))
+
+
+def align_back_to_front(front_mask: np.ndarray, back_rgb: np.ndarray, back_mask: np.ndarray) -> Alignment:
+    """Mirror the back photo (garment was flipped over) and register its silhouette to the front's.
+
+    Mirroring puts the wearer's left on the same image side in both photos, so pixel (x, y)
+    refers to the same place on the garment outline in both.
+    """
+    h, w = front_mask.shape
+    mb = np.ascontiguousarray(back_mask[:, ::-1])
+    ib = np.ascontiguousarray(back_rgb[:, ::-1])
+
+    def _moments(m: np.ndarray) -> tuple[float, float, float]:
+        mom = cv2.moments(m, binaryImage=True)
+        return mom["m10"] / mom["m00"], mom["m01"] / mom["m00"], mom["m00"]
+
+    fx, fy, fa = _moments(front_mask)
+    bx, by, ba = _moments(mb)
+    s = float(np.sqrt(fa / max(ba, 1.0)))
+    init = np.array([[s, 0.0, fx - s * bx], [0.0, s, fy - s * by]], dtype=np.float32)
+
+    # Refine with ECC on blurred masks at reduced resolution.
+    f = min(1.0, 400.0 / max(h, w))
+    sz = (max(8, round(w * f)), max(8, round(h * f)))
+    tpl = cv2.GaussianBlur(cv2.resize(front_mask, sz).astype(np.float32) / 255.0, (0, 0), 3)
+    bh, bw = mb.shape
+    src_small = cv2.resize(mb, (max(8, round(bw * f)), max(8, round(bh * f)))).astype(np.float32) / 255.0
+    src_small = cv2.GaussianBlur(src_small, (0, 0), 3)
+    # ECC estimates W with input(W(x)) ~= template(x), i.e. a template->input map: start from inv(init).
+    warp_small = cv2.invertAffineTransform(init).astype(np.float32)
+    warp_small[:, 2] *= f
+    matrix = init
+    try:
+        crit = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 100, 1e-5)
+        _, warp_small = cv2.findTransformECC(tpl, src_small, warp_small, cv2.MOTION_AFFINE, crit, None, 5)
+        refined = warp_small.copy()
+        refined[:, 2] /= f
+        cand = cv2.invertAffineTransform(refined)  # back to input(back) -> template(front)
+        cand_mask = cv2.warpAffine(mb, cand, (w, h), flags=cv2.INTER_NEAREST)
+        init_mask = cv2.warpAffine(mb, init, (w, h), flags=cv2.INTER_NEAREST)
+        if _mask_iou(cand_mask, front_mask) >= _mask_iou(init_mask, front_mask):
+            matrix = cand
+    except cv2.error:
+        pass
+
+    warped_mask = cv2.warpAffine(mb, matrix, (w, h), flags=cv2.INTER_NEAREST)
+    warped_rgb = cv2.warpAffine(ib, matrix, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    return Alignment(warped_rgb, warped_mask, matrix, _mask_iou(warped_mask, front_mask))

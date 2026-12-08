@@ -1,0 +1,430 @@
+"""T-shirt template: wraps the flat front/back panels around the HALO bind body.
+
+Garment frame (meters, from the front photo): X_g = wearer's left (+), Y_g = up (+), 0 at the
+shoulder-point level. A flat-lay width at a given height is half the real circumference, so:
+
+* torso: the front panel covers the front half of an ellipse whose perimeter is 2 x flat width,
+  the back panel the back half (sides are therefore real 3D geometry, not a plane);
+* top edge: the panel "rolls" from the shoulder seam (z = 0) / neck ring forward over the
+  shoulders into the torso ellipse, conserving the flat length;
+* sleeves: tubes around the bind arms (circumference 2 x flat sleeve width), blended from the
+  armhole oval into the circle, and blended with the torso across the armhole line.
+
+Everything hidden (ellipse depth, sleeve roundness, thickness) comes from this template and the
+body profile, not from the photos. All inputs needed to rebuild the shape for another body are
+stored in `TeeParams` so the runtime loader can refit without the photos.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import asdict, dataclass
+
+import numpy as np
+
+from tryon.body import LEFT_SHOULDER, RIGHT_SHOULDER, BodyProfile
+from tryon.garments.skeleton import (
+    BONE_L_FOREARM,
+    BONE_L_UPPER_ARM,
+    BONE_PELVIS,
+    BONE_R_FOREARM,
+    BONE_R_UPPER_ARM,
+    BONE_SPINE,
+    NUM_BONES,
+    build_bind_joints,
+)
+from tryon.reconstruct.landmarks import TeeLandmarks
+
+TEE_BIND_ARM_ANGLE_DEG = 17.5
+SHOULDER_SEAM_ABOVE_JOINT_M = 0.05  # shoulder seam sits on top of the shoulder
+MIN_EASE_M = 0.006  # never closer than this to the body ellipse (knit stretches)
+ARM_RADIUS_M = 0.05
+
+
+def _smoothstep(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
+    t = np.clip((x - e0) / max(e1 - e0, 1e-9), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+@dataclass
+class SleeveParams:
+    mid: tuple[float, float]  # armhole-line midpoint (garment frame)
+    shoulder: tuple[float, float]
+    armpit: tuple[float, float]
+    axis: tuple[float, float]  # unit, towards the sleeve hem
+    up: tuple[float, float]  # unit, perpendicular to axis, towards the top edge
+    length_m: float
+    prof_s: list[float]  # sleeve width profile along the axis
+    prof_lo: list[float]
+    prof_hi: list[float]
+
+
+@dataclass
+class TeeParams:
+    """Everything the wrap needs, in meters (garment frame). Serialized into metadata.json."""
+
+    scale_m_per_px: float
+    center_x_px: float
+    ref_y_px: float  # pixel row of Y_g = 0 (shoulder-point level)
+    prof_y: list[float]  # torso profile (ascending Y)
+    prof_c: list[float]
+    prof_w: list[float]  # flat half width
+    top_x: list[float]  # top-edge profiles over X (ascending)
+    top_front: list[float]
+    top_back: list[float]
+    neck_half_m: float
+    neck_center_m: float
+    hem_y_m: float
+    top_y_m: float
+    armpit_y_m: float
+    sleeve_l: SleeveParams  # wearer's left (+X)
+    sleeve_r: SleeveParams
+    armhole_band_m: float
+    bind_arm_angle_deg: float = TEE_BIND_ARM_ANGLE_DEG
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @staticmethod
+    def from_dict(d: dict) -> TeeParams:
+        d = dict(d)
+        d["sleeve_l"] = SleeveParams(**d["sleeve_l"])
+        d["sleeve_r"] = SleeveParams(**d["sleeve_r"])
+        return TeeParams(**d)
+
+    def px_to_garment(self, pts_px: np.ndarray) -> np.ndarray:
+        p = np.asarray(pts_px, dtype=np.float64)
+        return (
+            np.stack([(p[:, 0] - self.center_x_px), (self.ref_y_px - p[:, 1])], axis=1) * self.scale_m_per_px
+        )
+
+
+def build_tee_params(mask: np.ndarray, lm: TeeLandmarks, scale: float, front_neck_y_fn) -> TeeParams:  # noqa: ANN001
+    """Measure the profiles the wrap needs from the outline mask and landmarks."""
+    m = mask > 0
+    cx = lm.center_x
+    ref_y = 0.5 * (lm.sleeve_left.shoulder[1] + lm.sleeve_right.shoulder[1])
+
+    def G(x: float, y: float) -> tuple[float, float]:  # noqa: N802
+        return ((x - cx) * scale, (ref_y - y) * scale)
+
+    # Torso profile: below the armpits the run around the centre column, above it the armhole line.
+    # Image-right = wearer-left, so the wearer-left armhole is sleeve_right in image terms.
+    sl_img_l, sl_img_r = lm.sleeve_left, lm.sleeve_right
+
+    def armhole_x(sl, y: float) -> float:  # noqa: ANN001
+        (x0, y0), (x1, y1) = sl.shoulder, sl.armpit
+        t = np.clip((y - y0) / max(y1 - y0, 1e-6), 0.0, 1.0)
+        return float(x0 + t * (x1 - x0))
+
+    ys = np.arange(int(min(lm.hps_left[1], lm.hps_right[1])), int(lm.hem_left[1]) + 1, 2)
+    arm_y = 0.5 * (sl_img_l.armpit[1] + sl_img_r.armpit[1])
+    prof = []
+    icx = round(cx)
+    for y in ys:
+        if y < arm_y:
+            lx, rx = armhole_x(sl_img_l, y), armhole_x(sl_img_r, y)
+        else:
+            row = m[y]
+            if not row[icx]:
+                continue
+            lx = icx
+            while lx > 0 and row[lx - 1]:
+                lx -= 1
+            rx = icx
+            while rx < len(row) - 1 and row[rx + 1]:
+                rx += 1
+        gy = (ref_y - y) * scale
+        prof.append((gy, 0.5 * (lx + rx - 2 * cx) * scale, 0.5 * (rx - lx) * scale))
+    prof.sort()
+    py, pc, pw = (list(map(float, c)) for c in zip(*prof, strict=True))
+
+    # Top edges (silhouette top = back neckline; front cut by the front neckline).
+    cols = np.flatnonzero(m.any(axis=0))
+    top = np.argmax(m[:, cols], axis=0).astype(np.float64)
+    top_front = top.copy()
+    xl, xr = lm.hps_left[0], lm.hps_right[0]
+    span = (cols > xl) & (cols < xr)
+    top_front[span] = np.maximum(top[span], front_neck_y_fn(cols[span].astype(np.float64)))
+    tx = (cols - cx) * scale
+
+    def sleeve(sl, wearer_sign: int) -> SleeveParams:  # noqa: ANN001
+        sh = np.array(G(*sl.shoulder))
+        ap = np.array(G(*sl.armpit))
+        ht = np.array(G(*sl.hem_top))
+        hb = np.array(G(*sl.hem_bottom))
+        mid = 0.5 * (sh + ap)
+        axis = 0.5 * (ht + hb) - mid
+        length = float(np.linalg.norm(axis))
+        axis /= max(length, 1e-6)
+        up = np.array([-axis[1], axis[0]])
+        if up[1] < 0:
+            up = -up
+        # width profile from the silhouette pixels on this side beyond the armhole line
+        yy, xx = np.nonzero(m)
+        gx = (xx - cx) * scale
+        gy = (ref_y - yy) * scale
+        sel = gx * wearer_sign > 0
+        rel = np.stack([gx[sel], gy[sel]], axis=1) - mid
+        s = rel @ axis
+        r = rel @ up
+        n_line = np.array([ap[1] - sh[1], -(ap[0] - sh[0])])
+        n_line /= max(float(np.linalg.norm(n_line)), 1e-9)
+        if n_line[0] * wearer_sign < 0:
+            n_line = -n_line
+        beyond = (np.stack([gx[sel], gy[sel]], axis=1) - sh) @ n_line > 0
+        s, r = s[beyond], r[beyond]
+        bins = np.linspace(0.0, length, 12)
+        ps, lo, hi = [], [], []
+        ds = 0.5 * (bins[1] - bins[0]) + 1e-4
+        for b in bins:
+            k = np.abs(s - b) < ds
+            if np.count_nonzero(k) > 10:
+                ps.append(float(b))
+                lo.append(float(r[k].min()))
+                hi.append(float(r[k].max()))
+        if len(ps) < 3:
+            raise ValueError("sleeve width profile could not be measured")
+        return SleeveParams(
+            mid=(float(mid[0]), float(mid[1])),
+            shoulder=(float(sh[0]), float(sh[1])),
+            armpit=(float(ap[0]), float(ap[1])),
+            axis=(float(axis[0]), float(axis[1])),
+            up=(float(up[0]), float(up[1])),
+            length_m=length,
+            prof_s=ps,
+            prof_lo=lo,
+            prof_hi=hi,
+        )
+
+    arm_conf = float(lm.confidence.get("armpits", 0.5))
+    return TeeParams(
+        scale_m_per_px=float(scale),
+        center_x_px=float(cx),
+        ref_y_px=float(ref_y),
+        prof_y=py,
+        prof_c=pc,
+        prof_w=pw,
+        top_x=[float(v) for v in tx],
+        top_front=[float(v) for v in (ref_y - top_front) * scale],
+        top_back=[float(v) for v in (ref_y - top) * scale],
+        neck_half_m=float(0.5 * (xr - xl) * scale),
+        neck_center_m=float((0.5 * (xl + xr) - cx) * scale),
+        hem_y_m=float((ref_y - 0.5 * (lm.hem_left[1] + lm.hem_right[1])) * scale),
+        top_y_m=float((ref_y - min(lm.hps_left[1], lm.hps_right[1])) * scale),
+        armpit_y_m=float((ref_y - arm_y) * scale),
+        sleeve_l=sleeve(sl_img_r, +1),
+        sleeve_r=sleeve(sl_img_l, -1),
+        armhole_band_m=float(0.035 * (1.0 + (1.0 - arm_conf))),
+    )
+
+
+# ---------------------------------------------------------------------------------------------
+# Body model used for ease (approximate torso cross-section ellipses, meters)
+# ---------------------------------------------------------------------------------------------
+def body_half_axes(y: np.ndarray, profile: BodyProfile) -> tuple[np.ndarray, np.ndarray]:
+    sw, hw, tl = profile.shoulder_width_m, profile.hip_width_m, profile.torso_length_m
+    cr = float(getattr(profile, "chest_width_ratio", 1.0) or 1.0)
+    chest_a, chest_b = 0.42 * sw * cr, 0.31 * sw
+    hip_a, hip_b = 0.5 * hw + 0.03, 0.37 * hw
+    ky = [-0.10, 0.0, 0.45 * tl, tl - 0.12, tl + 0.03]
+    ka = [hip_a, hip_a, 0.46 * (chest_a + hip_a), chest_a, 0.5 * sw + 0.035]
+    kb = [hip_b, hip_b, 0.95 * chest_b, chest_b, 0.27 * sw]
+    return np.interp(y, ky, ka), np.interp(y, ky, kb)
+
+
+def _ellipse_perimeter(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    return math.pi * (3.0 * (a + b) - np.sqrt((3.0 * a + b) * (a + 3.0 * b)))
+
+
+def _garment_ellipse(half_perimeter: np.ndarray, a_b: np.ndarray, b_b: np.ndarray) -> tuple[np.ndarray, ...]:
+    """Offset the body ellipse by a gap g so the perimeter equals 2 * half_perimeter (bisection)."""
+    target = 2.0 * half_perimeter
+    lo = np.full_like(target, MIN_EASE_M)
+    hi = np.full_like(target, 0.6)
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        too_small = _ellipse_perimeter(a_b + mid, b_b + mid) < target
+        lo = np.where(too_small, mid, lo)
+        hi = np.where(too_small, hi, mid)
+    g = 0.5 * (lo + hi)
+    return a_b + g, b_b + g, g
+
+
+def _ellipse_point_at_arc(a: np.ndarray, b: np.ndarray, frac: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Point on the upper half ellipse (z >= 0) at arc fraction frac in [0, 1] from (+a, 0) to (-a, 0)."""
+    k = 64
+    th = np.linspace(0.0, math.pi, k)[None, :]
+    speed = np.sqrt((a[:, None] * np.sin(th)) ** 2 + (b[:, None] * np.cos(th)) ** 2)
+    arc = np.concatenate(
+        [
+            np.zeros((len(a), 1)),
+            np.cumsum(0.5 * (speed[:, 1:] + speed[:, :-1]) * (math.pi / (k - 1)), axis=1),
+        ],
+        axis=1,
+    )
+    target = np.clip(frac, 0.0, 1.0) * arc[:, -1]
+    idx = np.clip((arc < target[:, None]).sum(axis=1), 1, k - 1)
+    rows = np.arange(len(a))
+    a0, a1 = arc[rows, idx - 1], arc[rows, idx]
+    t = (target - a0) / np.maximum(a1 - a0, 1e-12)
+    theta = (idx - 1 + t) * (math.pi / (k - 1))
+    return a * np.cos(theta), b * np.sin(theta)
+
+
+# ---------------------------------------------------------------------------------------------
+# Wrap
+# ---------------------------------------------------------------------------------------------
+@dataclass
+class WrapResult:
+    positions: np.ndarray  # (V, 3) float32 bind-space meters
+    beta: np.ndarray  # (V,) sleeve blend 0 = torso, 1 = sleeve
+    sleeve_s: np.ndarray  # (V,) distance along the arm from the shoulder joint (meters)
+    chest_ease_m: float
+
+
+def _torso_map(xy: np.ndarray, side: np.ndarray, p: TeeParams, profile: BodyProfile, y_anchor: float):  # noqa: ANN202
+    X, Y = xy[:, 0], xy[:, 1]  # noqa: N806 - garment-frame axes
+    c = np.interp(Y, p.prof_y, p.prof_c)
+    w = np.maximum(np.interp(Y, p.prof_y, p.prof_w), 0.02)
+    xn_raw = (X - c) / w
+    outside_m = np.abs(X - c) - w  # > 0 beyond the torso edge (metric)
+    xn = np.clip(xn_raw, -1.0, 1.0)
+
+    y_top_g = np.where(side > 0, np.interp(X, p.top_x, p.top_front), np.interp(X, p.top_x, p.top_back))
+    d = np.maximum(y_top_g - Y, 0.0)
+    y_flat = y_anchor + Y
+    a_b, b_b = body_half_axes(y_flat, profile)
+    a, b, g = _garment_ellipse(2.0 * w, a_b, b_b)
+    frac = 0.5 * (1.0 - xn)  # 0 at wearer-left side seam, 1 at wearer-right side seam
+    x_body, z_body = _ellipse_point_at_arc(a, b, frac)
+    z_body = z_body * side
+
+    # Roll from the top edge (shoulder seam z = 0 / neck ring) into the torso ellipse.
+    an = max(p.neck_half_m, 0.03)
+    xr = (X - p.neck_center_m) / an
+    ring = np.sqrt(np.clip(1.0 - xr**2, 0.0, 1.0))
+    z_top = side * 0.8 * an * ring
+    x_top = np.clip(X, -a, a)
+    delta = z_body - z_top
+    L = np.maximum(1.6 * np.abs(delta), 0.03)  # noqa: N806
+    u = np.minimum(d / L, 1.0)
+    f = np.sin(0.5 * math.pi * u)
+    z = z_top + delta * f
+    x = x_top + (x_body - x_top) * f
+    # Vertical position follows the flat panel exactly (y = anchor + Y): horizontal photo features
+    # (stripes, hem) stay horizontal on the body. The short roll therefore stretches the fabric a
+    # little near the shoulders (<= ~18 % over a few cm) instead of lifting the centre-front hem.
+    y = y_anchor + Y
+    return np.stack([x, y, z], axis=1), outside_m, g
+
+
+def _sleeve_coords(xy: np.ndarray, sp: SleeveParams) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    rel = xy - np.asarray(sp.mid)
+    s = rel @ np.asarray(sp.axis)
+    r = rel @ np.asarray(sp.up)
+    lo = np.interp(np.clip(s, sp.prof_s[0], sp.prof_s[-1]), sp.prof_s, sp.prof_lo)
+    hi = np.interp(np.clip(s, sp.prof_s[0], sp.prof_s[-1]), sp.prof_s, sp.prof_hi)
+    rn = np.clip((r - 0.5 * (lo + hi)) / np.maximum(0.5 * (hi - lo), 0.01), -1.0, 1.0)
+    return s, rn, 0.5 * (hi - lo)
+
+
+def wrap_tee(xy: np.ndarray, side: np.ndarray, p: TeeParams, profile: BodyProfile) -> WrapResult:
+    """Map garment-frame panel points (V, 2) with side +1 (front) / -1 (back) into bind space."""
+    xy = np.asarray(xy, dtype=np.float64)
+    side = np.asarray(side, dtype=np.float64)
+    joints = build_bind_joints(profile, arm_angle_deg=p.bind_arm_angle_deg)
+    y_anchor = float(profile.torso_length_m + SHOULDER_SEAM_ABOVE_JOINT_M)
+    torso, outside_m, gap = _torso_map(xy, side, p, profile, y_anchor)
+
+    pos = torso.copy()
+    beta = np.zeros(len(xy))
+    s_arm = np.zeros(len(xy))
+    alpha = math.radians(p.bind_arm_angle_deg)
+    for sign, sp, j_idx in ((+1, p.sleeve_l, LEFT_SHOULDER), (-1, p.sleeve_r, RIGHT_SHOULDER)):
+        sel = xy[:, 0] * sign > 0
+        if not np.any(sel):
+            continue
+        q = xy[sel]
+        sh, ap = np.asarray(sp.shoulder), np.asarray(sp.armpit)
+        n_line = np.array([ap[1] - sh[1], -(ap[0] - sh[0])])
+        n_line /= max(float(np.linalg.norm(n_line)), 1e-9)
+        if n_line[0] * sign < 0:
+            n_line = -n_line
+        d_line = (q - sh) @ n_line
+        below = q[:, 1] < sp.armpit[1]
+        b_band = _smoothstep(-p.armhole_band_m, p.armhole_band_m, d_line)
+        # below the armpit only points clearly beyond the torso edge belong to a (drooping) sleeve
+        b = np.where(below, _smoothstep(0.005, 0.02, outside_m[sel]), b_band)
+
+        s, rn, half_w = _sleeve_coords(q, sp)
+        phi = 0.5 * (1.0 - rn) * math.pi  # 0 = top edge, pi = underarm edge
+        S = joints[j_idx].astype(np.float64)  # noqa: N806
+        u = np.array([sign * math.sin(alpha), -math.cos(alpha), 0.0])
+        n_up = np.array([sign * math.cos(alpha), math.sin(alpha), 0.0])
+        zf = np.array([0.0, 0.0, 1.0])
+        sd = side[sel][:, None]
+        # armhole oval through the torso-mapped shoulder point (top) and armpit (bottom)
+        ends, _, _ = _torso_map(np.stack([sh, ap]), np.array([1.0, 1.0]), p, profile, y_anchor)
+        T3, B3 = ends[0], ends[1]  # noqa: N806
+        C = 0.5 * (T3 + B3)  # noqa: N806
+        v = 0.5 * float(np.linalg.norm(T3 - B3))
+        e = (T3 - B3) / max(2.0 * v, 1e-9)
+        hw0 = float(np.interp(0.0, sp.prof_s, np.asarray(sp.prof_hi) - np.asarray(sp.prof_lo))) * 0.5
+        b_ah = math.sqrt(max(2.0 * (2.0 * hw0 / math.pi) ** 2 - v * v, 0.03**2))
+        oval = C + v * np.cos(phi)[:, None] * e + b_ah * np.sin(phi)[:, None] * sd * zf
+        s_off = float((C - S) @ u)
+        R = np.maximum(2.0 * half_w / math.pi, ARM_RADIUS_M + 0.012)  # noqa: N806
+        axis_pt = S + (np.maximum(s, 0.0) + s_off)[:, None] * u
+        circ = axis_pt + R[:, None] * (np.cos(phi)[:, None] * n_up + np.sin(phi)[:, None] * sd * zf)
+        s_b = float(np.clip(0.5 * sp.length_m, 0.04, 0.10))
+        t = _smoothstep(0.0, s_b, s)[:, None]
+        sleeve_pos = (1.0 - t) * oval + t * circ
+        bb = b[:, None]
+        pos[sel] = (1.0 - bb) * torso[sel] + bb * sleeve_pos
+        beta[sel] = b
+        s_arm[sel] = np.maximum(s, 0.0) + s_off
+
+    yc = profile.torso_length_m - 0.12
+    chest_rows = np.abs(pos[:, 1] - yc) < 0.03
+    chest_ease = float(np.median(gap[chest_rows])) if np.any(chest_rows) else float(np.median(gap))
+    return WrapResult(pos.astype(np.float32), beta.astype(np.float32), s_arm.astype(np.float32), chest_ease)
+
+
+def tee_weights(
+    xy: np.ndarray, wrap: WrapResult, p: TeeParams, profile: BodyProfile
+) -> tuple[np.ndarray, np.ndarray]:
+    """Analytic 2-bone weights (runtime indices) from template parameters; rows sum to 1."""
+    n = len(xy)
+    full = np.zeros((n, NUM_BONES), dtype=np.float64)
+    t_h = np.clip((xy[:, 1] - p.hem_y_m) / max(p.top_y_m - p.hem_y_m, 1e-3), 0.0, 1.0)
+    ws = _smoothstep(0.15, 0.68, t_h)
+    torso = 1.0 - wrap.beta.astype(np.float64)
+    full[:, BONE_PELVIS] = torso * (1.0 - ws)
+    full[:, BONE_SPINE] = torso * ws
+    ua = profile.upper_arm_m
+    wf = _smoothstep(0.85 * ua, 1.15 * ua, wrap.sleeve_s.astype(np.float64))
+    left = xy[:, 0] > 0
+    sl = wrap.beta.astype(np.float64)
+    full[:, BONE_L_UPPER_ARM] = np.where(left, sl * (1.0 - wf), 0.0)
+    full[:, BONE_L_FOREARM] = np.where(left, sl * wf, 0.0)
+    full[:, BONE_R_UPPER_ARM] = np.where(~left, sl * (1.0 - wf), 0.0)
+    full[:, BONE_R_FOREARM] = np.where(~left, sl * wf, 0.0)
+    order = np.argsort(-full, axis=1)[:, :2]
+    rows = np.arange(n)[:, None]
+    w2 = full[rows, order]
+    w2 = w2 / np.maximum(w2.sum(axis=1, keepdims=True), 1e-9)
+    # single-influence vertices: second slot repeats bone 0 with weight 0 (shader-safe)
+    order[:, 1] = np.where(w2[:, 1] <= 1e-6, order[:, 0], order[:, 1])
+    return order.astype(np.uint8), w2.astype(np.float32)
+
+
+def zip_seams(front: np.ndarray, back: np.ndarray, seam: np.ndarray) -> None:
+    """Weld front/back seam vertices (same 2D point) to one position, in place.
+
+    Front and back map a seam point to (nearly) the same place by construction; averaging makes the
+    seam exactly closed so the garment never shows a crack along the sides, shoulders or sleeves.
+    """
+    avg = 0.5 * (front[seam] + back[seam])
+    front[seam] = avg
+    back[seam] = avg
