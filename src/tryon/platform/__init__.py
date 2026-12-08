@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
 import platform
+import subprocess
 import sys
 from pathlib import Path
 
@@ -84,3 +87,17 @@ def process_rss_bytes() -> int | None:
     except OSError:
         return None
     return None
+
+
+def popen_low_priority(args: list[str], **kwargs: object) -> subprocess.Popen:
+    """Start a background worker process at lower CPU priority than the mirror.
+
+    Windows: BELOW_NORMAL_PRIORITY_CLASS at creation. Linux / Pi: niceness +10 right after start
+    (os.setpriority on the child; avoids preexec_fn, which is unsafe with threads)."""
+    if is_windows():
+        flags = int(kwargs.pop("creationflags", 0) or 0) | subprocess.BELOW_NORMAL_PRIORITY_CLASS
+        return subprocess.Popen(args, creationflags=flags, **kwargs)  # type: ignore[arg-type]
+    proc = subprocess.Popen(args, **kwargs)  # type: ignore[arg-type]
+    with contextlib.suppress(OSError, AttributeError):  # else it still works, at normal priority
+        os.setpriority(os.PRIO_PROCESS, proc.pid, 10)
+    return proc

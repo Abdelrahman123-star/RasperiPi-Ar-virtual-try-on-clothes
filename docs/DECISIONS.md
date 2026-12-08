@@ -176,3 +176,7 @@ Decision: edge pixels are dropped from the texture mask only if they match the b
 ## D-038 Photo outfits: a JSON list in the wardrobe folder, type from the folder name (2026-12-08)
 Decision: outfits are named lists of item folders in `data/wardrobe/outfits.json` (git-ignored with the items); G cycles them and loads an outfit only on the key press. `--all` takes the garment type from the folder name and refuses known-unsupported names (dress, jacket, ...) instead of guessing from the outline.
 Why: the outline detector only knows "two legs or not", so a dress or jacket would be built as a T-shirt and look wrong; a named refusal is honest. A plain JSON file is editable by hand and keeps the user's item names out of Git. Lazy loading keeps startup fast with many items (cost: ~0.2 s pause on a switch, measured).
+
+## D-039 New photos are built by a background process, not a thread (2026-12-08)
+Decision: the mirror never builds garments itself. A watcher thread only lists the photo folder every 5 s; a build runs `python -m tryon.reconstruct --all` as a child process at lower priority, and the mirror rescans metadata when it ends.
+Why: a build is 3-7 s of NumPy/OpenCV work; in a thread it would hold the GIL and drop pose FPS (D-019), and a crash in it would take the mirror down. A separate process uses another core (the Pi 5 has 4) and fails alone. The last built folder state is saved so a normal start does not pay the 2-3 s process start.

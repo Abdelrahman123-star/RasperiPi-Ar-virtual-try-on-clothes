@@ -15,6 +15,7 @@ import math
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -46,8 +47,10 @@ from tryon.garments import (
     texture_spec_from_item,
 )
 from tryon.garments.halo_loader import HaloGarmentError, layer_outfit, load_halo_garment
-from tryon.garments.halo_outfits import HaloOutfit, load_halo_outfits
+from tryon.garments.halo_outfits import HaloOutfit, HaloWardrobe, scan_halo_wardrobe
+from tryon.garments.input_watcher import WardrobeInputWatcher
 from tryon.pose import PoseTracker, compute_inference_size, create_pose_tracker
+from tryon.reconstruct.pipeline import WARDROBE_DIR, WARDROBE_INPUTS_DIR
 from tryon.render import ModernGLRenderer, create_renderer
 from tryon.segmentation import SegmentationPipeline, create_segmentation_pipeline
 from tryon.wardrobe import (
@@ -368,7 +371,9 @@ def _load_outfit(
     use_wardrobe: bool = True,
     halo_garment: list[Path] | None = None,
     halo_groomed: bool = True,
+    halo_only: bool = False,
 ) -> str:
+    """halo_only: draw only the photo garments (the user's outfit), no demo/wardrobe fallbacks."""
     tops, bottoms, outers = _partition_wardrobe(wardrobe_items or [])
     preset_label, top_preset_tex, bot_preset_tex = _TEXTURE_PRESETS[preset_idx % len(_TEXTURE_PRESETS)]
     layers: list[tuple[Any, tuple[float, float, float], Any]] = []
@@ -392,6 +397,11 @@ def _load_outfit(
             halo_bottom = (h_mesh, h_tex)
         else:
             halo_top = (h_mesh, h_tex)
+
+    if halo_only:
+        chosen = [h for h in (halo_bottom, halo_top) if h is not None]
+        renderer.set_garments([(m, t.dominant_color, t) for m, t in chosen], profile)
+        return " / ".join(m.name for m, _ in chosen) or "no garments yet"
 
     # Layer 0: Bottom (HALO bottom, wardrobe bottom or built-in pants/shorts fallback).
     if halo_bottom is not None:
@@ -467,6 +477,14 @@ def _load_outfit(
     return " / ".join(parts_label)
 
 
+def _pick_halo_outfit(outfits: list[HaloOutfit], idx: int) -> tuple[list[Path], str]:
+    """Item folders + name of outfit idx (empty while nothing is built yet)."""
+    if not outfits:
+        return [], "no garments yet"
+    o = outfits[idx % len(outfits)]
+    return list(o.items), o.name
+
+
 def _format_gl_title(
     r_fps: float,
     pose_fps: float,
@@ -505,14 +523,20 @@ def _run_gl_loop(
     duration_s: float,
     enable_remote_sync: bool = True,
     halo_garment: list[Path] | None = None,
-    halo_outfits: list[HaloOutfit] | None = None,
+    halo_wardrobe: HaloWardrobe | None = None,
+    halo_rescan: Callable[[], HaloWardrobe] | None = None,
+    input_watcher: WardrobeInputWatcher | None = None,
 ) -> collections.deque[float]:
     renderer = create_renderer(cfg)
-    # G key with --outfits: next photo outfit (loaded on the key press only, never per frame)
+    # Photo outfits (default mode): G / 1 = next outfit, 2 = next bottom under the tops. Outfits are
+    # loaded on the key press only, never per frame; new items from the background builder join.
+    halo_mode = halo_wardrobe is not None
     halo_outfit_idx = 0
-    if halo_outfits:
-        halo_garment = list(halo_outfits[0].items)
-        log.info("Outfit 1/%d: %s", len(halo_outfits), halo_outfits[0].name)
+    halo_bottom_idx = 0
+    halo_outfits: list[HaloOutfit] = halo_wardrobe.outfits() if halo_wardrobe is not None else []
+    if halo_mode:
+        halo_garment, first_name = _pick_halo_outfit(halo_outfits, 0)
+        log.info("Outfit 1/%d: %s", max(len(halo_outfits), 1), first_name)
     frames_total = 0
     frames_no_body = 0  # tracking lost: garment not shown
     frames_fading = 0  # tracking lost: garment held / fading
@@ -555,6 +579,7 @@ def _run_gl_loop(
         use_wardrobe,
         halo_garment,
         halo_groomed=halo_groomed,
+        halo_only=halo_mode,
     )
     render_times: collections.deque[float] = collections.deque(maxlen=60)
     last_item: tuple[int, np.ndarray] | None = None
@@ -613,7 +638,38 @@ def _run_gl_loop(
                     use_wardrobe,
                     halo_garment,
                     halo_groomed=halo_groomed,
+                    halo_only=halo_mode,
                 )
+            if input_watcher is not None and halo_rescan is not None and input_watcher.poll_finished():
+                try:
+                    new_wardrobe = halo_rescan()
+                except ValueError as exc:
+                    log.warning("Wardrobe not reloaded: %s", exc)
+                else:
+                    old_names = halo_wardrobe.item_names if halo_wardrobe is not None else set()
+                    for name in sorted(new_wardrobe.item_names - old_names):
+                        log.info("New garment ready: %s (press G to switch)", name)
+                    cur_name = (
+                        halo_outfits[halo_outfit_idx % len(halo_outfits)].name if halo_outfits else None
+                    )
+                    halo_wardrobe = new_wardrobe
+                    halo_outfits = new_wardrobe.outfits(halo_bottom_idx)
+                    names = [o.name for o in halo_outfits]
+                    halo_outfit_idx = names.index(cur_name) if cur_name in names else 0
+                    halo_garment, _ = _pick_halo_outfit(halo_outfits, halo_outfit_idx)
+                    outfit_label = _load_outfit(
+                        renderer,
+                        active_profile,
+                        preset_idx,
+                        top_idx,
+                        w_items,
+                        bottom_idx,
+                        outer_idx,
+                        use_wardrobe,
+                        halo_garment,
+                        halo_groomed=halo_groomed,
+                        halo_only=halo_mode,
+                    )
             cur_items, cur_ver, w_status = sync_worker.snapshot()
             if cur_ver != last_w_ver:
                 w_items, last_w_ver = cur_items, cur_ver
@@ -628,6 +684,7 @@ def _run_gl_loop(
                     use_wardrobe,
                     halo_garment,
                     halo_groomed=halo_groomed,
+                    halo_only=halo_mode,
                 )
             if last_item is not None:
                 frames_total += 1
@@ -676,16 +733,22 @@ def _run_gl_loop(
                         use_wardrobe,
                         halo_garment,
                         halo_groomed=halo_groomed,
+                        halo_only=halo_mode,
                     )
-                elif action == "next_outfit":
-                    if halo_outfits:
+                elif halo_mode and action in ("next_outfit", "next_top_item", "next_bottom_item"):
+                    if action == "next_bottom_item":
+                        if halo_wardrobe is None or halo_wardrobe.file_outfits is not None:
+                            log.info("Key 2: bottoms are fixed by outfits.json")
+                            continue
+                        if len(halo_wardrobe.bottoms) < 2:
+                            log.info("Key 2: no other bottom to switch to")
+                            continue
+                        halo_bottom_idx += 1
+                        halo_outfits = halo_wardrobe.outfits(halo_bottom_idx)
+                    elif halo_outfits:
                         halo_outfit_idx = (halo_outfit_idx + 1) % len(halo_outfits)
-                        outfit = halo_outfits[halo_outfit_idx]
-                        halo_garment = list(outfit.items)
-                        log.info("Outfit %d/%d: %s", halo_outfit_idx + 1, len(halo_outfits), outfit.name)
-                    else:
-                        use_wardrobe = False
-                        preset_idx = (preset_idx + 1) % len(_TEXTURE_PRESETS)
+                    halo_garment, outfit_name = _pick_halo_outfit(halo_outfits, halo_outfit_idx)
+                    log.info("Outfit %d/%d: %s", halo_outfit_idx + 1, max(len(halo_outfits), 1), outfit_name)
                     outfit_label = _load_outfit(
                         renderer,
                         active_profile,
@@ -697,6 +760,23 @@ def _run_gl_loop(
                         use_wardrobe,
                         halo_garment,
                         halo_groomed=halo_groomed,
+                        halo_only=halo_mode,
+                    )
+                elif action == "next_outfit":
+                    use_wardrobe = False
+                    preset_idx = (preset_idx + 1) % len(_TEXTURE_PRESETS)
+                    outfit_label = _load_outfit(
+                        renderer,
+                        active_profile,
+                        preset_idx,
+                        top_idx,
+                        w_items,
+                        bottom_idx,
+                        outer_idx,
+                        use_wardrobe,
+                        halo_garment,
+                        halo_groomed=halo_groomed,
+                        halo_only=halo_mode,
                     )
                 elif action == "next_top":
                     use_wardrobe = False
@@ -713,6 +793,7 @@ def _run_gl_loop(
                         use_wardrobe,
                         halo_garment,
                         halo_groomed=halo_groomed,
+                        halo_only=halo_mode,
                     )
                 elif action == "next_top_item":
                     use_wardrobe = True
@@ -728,6 +809,7 @@ def _run_gl_loop(
                         use_wardrobe,
                         halo_garment,
                         halo_groomed=halo_groomed,
+                        halo_only=halo_mode,
                     )
                 elif action == "next_bottom_item":
                     use_wardrobe = True
@@ -743,6 +825,7 @@ def _run_gl_loop(
                         use_wardrobe,
                         halo_garment,
                         halo_groomed=halo_groomed,
+                        halo_only=halo_mode,
                     )
                 elif action == "next_outer_item":
                     _, _, outers = _partition_wardrobe(w_items)
@@ -759,6 +842,7 @@ def _run_gl_loop(
                         use_wardrobe,
                         halo_garment,
                         halo_groomed=halo_groomed,
+                        halo_only=halo_mode,
                     )
             # Cap the loop at render.target_fps even with vsync: on a 144 Hz screen vsync alone let
             # the loop run at 144 FPS, which holds the GIL and slows the pose thread (camera is 30 FPS).
@@ -834,10 +918,14 @@ def run_app(
     mode: str = "gl",
     enable_remote_sync: bool = True,
     halo_garment: list[Path] | None = None,
-    halo_outfits: list[HaloOutfit] | None = None,
+    halo_wardrobe: HaloWardrobe | None = None,
+    halo_rescan: Callable[[], HaloWardrobe] | None = None,
+    input_watcher: WardrobeInputWatcher | None = None,
 ) -> int:
     """Start capture + inference threads and run the selected display loop ('gl' or 'cv2')."""
     frame_source, tracker, worker, calibrator, profile_path = _setup_pipeline(cfg, source_override)
+    if input_watcher is not None:
+        input_watcher.start()
     frame_source.start()
     worker.start()
     render_times: collections.deque[float] = collections.deque(maxlen=60)
@@ -854,7 +942,9 @@ def run_app(
                 duration_s,
                 enable_remote_sync,
                 halo_garment,
-                halo_outfits,
+                halo_wardrobe,
+                halo_rescan,
+                input_watcher,
             )
     finally:
         _, pose_fps, p50_ms, p95_ms = worker.latest()
@@ -879,6 +969,8 @@ def run_app(
                 st["label_p50_ms"],
                 st["label_p95_ms"],
             )
+        if input_watcher is not None:
+            input_watcher.stop()
         worker.stop()
         frame_source.stop()
         tracker.close()
@@ -952,14 +1044,19 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         const=WARDROBE_OUTFITS_DEFAULT,
         default=None,
-        help="Switch photo outfits with G: data/wardrobe/outfits.json (or the given file); "
-        "without the file every built item is its own outfit",
+        help="Hand-made outfit list (default data/wardrobe/outfits.json if present; otherwise automatic: "
+        "tops on the jeans, dresses alone). Photo outfits are the default mode anyway",
+    )
+    ap.add_argument(
+        "--demo",
+        action="store_true",
+        help="Show the built-in demo/phone-wardrobe garments instead of your photo garments",
     )
     args = ap.parse_args(argv)
     if (args.halo_garment is not None or args.outfits is not None) and args.mode != "gl":
         ap.error("--halo-garment/--outfits need the 3D renderer (--mode gl)")
-    if args.halo_garment is not None and args.outfits is not None:
-        ap.error("use either --halo-garment or --outfits")
+    if sum(x for x in (args.halo_garment is not None, args.outfits is not None, args.demo)) > 1:
+        ap.error("use only one of --halo-garment, --outfits, --demo")
 
     cfg = apply_segmentation_override(load_config(args.profile), args.segmentation)
     logging.basicConfig(
@@ -968,17 +1065,40 @@ def main(argv: list[str] | None = None) -> int:
     )
     switch_ms = apply_runtime_settings(cfg, args.gil_switch_ms)
     log.info("Python thread switch interval: %.2f ms", switch_ms)
-    halo_outfits = None
-    if args.outfits is not None:
-        wardrobe_dir = PROJECT_ROOT / "data" / "wardrobe"  # item names are folders in here
-        outfits_file = None if args.outfits == WARDROBE_OUTFITS_DEFAULT else args.outfits
+    halo_wardrobe: HaloWardrobe | None = None
+    halo_rescan: Callable[[], HaloWardrobe] | None = None
+    input_watcher: WardrobeInputWatcher | None = None
+    if args.mode == "gl" and not args.demo and args.halo_garment is None:
+        # Default: the user's photo garments. New/changed photo folders are built first (offline,
+        # separate process, before the window opens), then watched while the mirror runs.
+        outfits_file = None if args.outfits in (None, WARDROBE_OUTFITS_DEFAULT) else args.outfits
+        if outfits_file is not None and not outfits_file.is_file():
+            ap.error(f"outfits file not found: {outfits_file}")
+        input_watcher = WardrobeInputWatcher(WARDROBE_INPUTS_DIR, WARDROBE_DIR)
+        if input_watcher.needs_build():
+            log.info("Building garments from new or changed photos in %s ...", WARDROBE_INPUTS_DIR)
+            input_watcher.build_now()
+
+        def halo_rescan() -> HaloWardrobe:
+            return scan_halo_wardrobe(WARDROBE_DIR, outfits_file)
+
         try:
-            halo_outfits = load_halo_outfits(wardrobe_dir, outfits_file)
+            halo_wardrobe = halo_rescan()
         except ValueError as exc:
             ap.error(str(exc))
-        if not halo_outfits:
-            ap.error(f"no wearable outfits in {wardrobe_dir} (build: python -m tryon.reconstruct --all)")
-        log.info("Photo outfits (G = next): %s", ", ".join(o.name for o in halo_outfits))
+        has_inputs = WARDROBE_INPUTS_DIR.is_dir() and any(p.is_dir() for p in WARDROBE_INPUTS_DIR.iterdir())
+        if halo_wardrobe.outfits() or has_inputs or args.outfits is not None:
+            log.info(
+                "Photo outfits (G = next, 2 = next bottom, B = groomed/raw): %s",
+                ", ".join(o.name for o in halo_wardrobe.outfits()) or "none wearable yet",
+            )
+        else:
+            log.warning(
+                "No photo garments yet: put a front and a back photo in %s/<item_name>/ "
+                "(e.g. tshirt_002, jeans_002). Showing the demo garments.",
+                WARDROBE_INPUTS_DIR,
+            )
+            halo_wardrobe, halo_rescan = None, None
     return run_app(
         cfg,
         source_override=args.source,
@@ -986,7 +1106,9 @@ def main(argv: list[str] | None = None) -> int:
         mode=args.mode,
         enable_remote_sync=not args.standalone,
         halo_garment=args.halo_garment,
-        halo_outfits=halo_outfits,
+        halo_wardrobe=halo_wardrobe,
+        halo_rescan=halo_rescan,
+        input_watcher=input_watcher,
     )
 
 

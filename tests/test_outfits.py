@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -10,7 +12,8 @@ from PIL import Image
 
 from fixtures.synthetic_jeans import render_pair
 from tryon.app import main as app_main
-from tryon.garments.halo_outfits import load_halo_outfits
+from tryon.garments import halo_outfits, input_watcher
+from tryon.garments.halo_outfits import load_halo_outfits, scan_halo_wardrobe
 from tryon.reconstruct.pipeline import ReconstructionError, category_from_name, reconstruct_all
 
 
@@ -59,9 +62,77 @@ def test_two_tops_in_one_outfit_keeps_the_last(wardrobe: Path) -> None:
     assert [p.name for p in o.items] == ["jeans_001", "tshirt_002"]
 
 
-def test_without_file_every_wearable_item_is_an_outfit(wardrobe: Path) -> None:
+def test_without_file_tops_are_worn_on_the_bottom(wardrobe: Path) -> None:
     outfits = load_halo_outfits(wardrobe)
-    assert [o.name for o in outfits] == ["jeans_001", "tshirt_001", "tshirt_002"]
+    assert [o.name for o in outfits] == ["tshirt_001 + jeans_001", "tshirt_002 + jeans_001"]
+    assert [p.name for p in outfits[0].items] == ["tshirt_001", "jeans_001"]
+
+
+@pytest.fixture
+def dress_supported(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rules for dresses/jackets are ready before their templates; pretend they are built."""
+    monkeypatch.setattr(halo_outfits, "SUPPORTED_CATEGORIES", ("tshirt", "jeans", "jacket", "dress"))
+
+
+def test_auto_rules_dress_alone_jacket_on_jeans_key2_bottom(tmp_path: Path, dress_supported: None) -> None:
+    w = tmp_path / "wardrobe"
+    _fake_item(w, "a_tshirt", "tshirt")
+    _fake_item(w, "b_jacket", "jacket")
+    _fake_item(w, "c_dress", "dress")
+    _fake_item(w, "jeans_1", "jeans")
+    _fake_item(w, "jeans_2", "jeans")
+    wr = scan_halo_wardrobe(w)
+    first = [[p.name for p in o.items] for o in wr.outfits(0)]
+    assert first == [["a_tshirt", "jeans_1"], ["b_jacket", "jeans_1"], ["c_dress"]]
+    second = [[p.name for p in o.items] for o in wr.outfits(1)]  # key 2: next bottom under the tops
+    assert second == [["a_tshirt", "jeans_2"], ["b_jacket", "jeans_2"], ["c_dress"]]
+    assert wr.item_names == {"a_tshirt", "b_jacket", "c_dress", "jeans_1", "jeans_2"}
+
+
+def test_only_bottoms_are_shown_alone(tmp_path: Path) -> None:
+    w = tmp_path / "wardrobe"
+    _fake_item(w, "jeans_1", "jeans")
+    assert [o.name for o in load_halo_outfits(w)] == ["jeans_1"]
+
+
+def test_dress_in_hand_made_outfit_replaces_top_and_bottom(tmp_path: Path, dress_supported: None) -> None:
+    w = tmp_path / "wardrobe"
+    _fake_item(w, "tshirt_1", "tshirt")
+    _fake_item(w, "jeans_1", "jeans")
+    _fake_item(w, "dress_1", "dress")
+    _write_outfits(w, [{"name": "x", "items": ["tshirt_1", "jeans_1", "dress_1"]}])
+    (o,) = load_halo_outfits(w)
+    assert [p.name for p in o.items] == ["dress_1"]
+
+
+def test_watcher_builds_after_photos_stop_changing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    inputs, w = tmp_path / "inputs", tmp_path / "wardrobe"
+    (inputs / "tshirt_9").mkdir(parents=True)
+    calls: list[list[str]] = []
+
+    def fake_command(d: Path) -> list[str]:  # a real (tiny) child process instead of a full build
+        calls.append([str(d)])
+        return [sys.executable, "-c", "pass"]
+
+    monkeypatch.setattr(input_watcher, "build_command", fake_command)
+    watcher = input_watcher.WardrobeInputWatcher(inputs, w, interval_s=0.05)
+    assert watcher.needs_build()  # never built
+    watcher.build_now()
+    assert not watcher.needs_build() and (w / input_watcher.SIGNATURE_FILENAME).is_file()
+    assert not watcher.poll_finished()  # startup build is not reported as "new"
+    # a fresh watcher (next app start) remembers the last build: no rebuild without changes
+    assert not input_watcher.WardrobeInputWatcher(inputs, w).needs_build()
+
+    watcher.start()
+    try:
+        (inputs / "tshirt_9" / "front.png").write_bytes(b"x")
+        deadline = time.monotonic() + 10.0
+        while not watcher.poll_finished():
+            assert time.monotonic() < deadline, "background build never finished"
+            time.sleep(0.02)
+    finally:
+        watcher.stop()
+    assert len(calls) == 2 and not watcher.needs_build()
 
 
 @pytest.mark.parametrize("data", ["not json", {"name": "x"}, [{"name": "x", "items": "tshirt_001"}]])

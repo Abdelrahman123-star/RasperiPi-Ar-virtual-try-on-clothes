@@ -4,7 +4,7 @@
 Builds data/wardrobe/<item_id>/ (garment.glb, metadata.json, cloth sidecar, textures, preview)
 fully offline. T-shirt or jeans is detected from the outline (or set with --category). With
 --try-on it then opens the live AR mirror wearing the new garment (plus any --wear-with items).
-With --all every sub-folder of data/test_inputs/ is built as data/wardrobe/<folder name>/; the
+With --all every sub-folder of data/wardrobe_inputs/ is built as data/wardrobe/<folder name>/; the
 garment type comes from the folder name (tshirt_*, jeans_*) and unsupported types are reported.
 """
 
@@ -26,7 +26,7 @@ def main(argv: list[str] | None = None) -> int:
         nargs="?",
         default=None,
         help="folder with a front and a back photo (names containing front/back); "
-        "with --all: the folder of item folders (default data/test_inputs/)",
+        "with --all: the folder of item folders (default data/wardrobe_inputs/)",
     )
     ap.add_argument(
         "--all", action="store_true", help="build every item folder (item id = folder name); skips failures"

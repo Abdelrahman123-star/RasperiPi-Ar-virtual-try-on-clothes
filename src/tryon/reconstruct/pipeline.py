@@ -75,7 +75,7 @@ SIZE_CHEST_FLAT_CM = {"XS": 46.0, "S": 49.0, "M": 52.0, "L": 55.0, "XL": 58.0, "
 _PHOTO_EXT = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
 CATEGORIES = ("tshirt", "jeans")
 _ID_PREFIX = {"tshirt": "tee", "jeans": "jeans"}
-TEST_INPUTS_DIR = PROJECT_ROOT / "data" / "test_inputs"
+WARDROBE_INPUTS_DIR = PROJECT_ROOT / "data" / "wardrobe_inputs"  # the user's photo folders
 # --all: garment type from words in the folder name, checked in this order ("tshirt" before the
 # unsupported "shirt"). Folders with none of these words are detected from the outline.
 _NAME_CATEGORY = (
@@ -748,10 +748,10 @@ def reconstruct_all(
     preview: bool = True,
     groom: bool = True,
 ) -> list[BatchEntry]:
-    """Build every sub-folder of data/test_inputs/ as data/wardrobe/<folder name>/.
+    """Build every sub-folder of data/wardrobe_inputs/ as data/wardrobe/<folder name>/.
 
     Unchanged items come from the cache; a folder that fails is reported and the rest continue."""
-    root = Path(inputs_root) if inputs_root is not None else TEST_INPUTS_DIR
+    root = Path(inputs_root) if inputs_root is not None else WARDROBE_INPUTS_DIR
     if not root.is_dir():
         raise ReconstructionError(f"input folder not found: {root}")
     entries: list[BatchEntry] = []

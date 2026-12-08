@@ -1,17 +1,20 @@
-"""Outfits of photo-reconstructed (HALO) garments for the G key in the mirror.
+"""Outfits of photo-reconstructed (HALO) garments for the mirror (G = next outfit, 2 = next bottom).
 
-An outfit is a named list of item folders under data/wardrobe/, worn together (e.g. a T-shirt
-with jeans). The list lives in data/wardrobe/outfits.json (git-ignored, next to the items):
+Automatic rules (default): every top (T-shirt, jacket) is worn on the current bottom (jeans), a
+dress is worn alone, and with no tops or dresses the bottom is shown alone. Key 2 changes the
+bottom under the tops.
+
+Hand-made outfits (optional) override the rules: data/wardrobe/outfits.json (git-ignored, next to
+the items) is a list of named item-folder lists:
 
     [
       {"name": "casual", "items": ["tshirt_001", "jeans_001"]},
       {"name": "evening", "items": ["dress_011"]}
     ]
 
-Without that file every usable item is its own outfit. Items that are missing, failed validation
-or have a garment type the app cannot wear yet are skipped with a warning, so one bad item never
-stops the mirror. Only metadata.json is read here (cheap); the GLB is loaded when the outfit is
-shown (lazy, outside the per-frame path).
+Items that are missing, failed validation or have a garment type the app cannot wear yet are
+skipped with a warning, so one bad item never stops the mirror. Only metadata.json is read here
+(cheap); the GLB is loaded when the outfit is shown (lazy, outside the per-frame path).
 """
 
 from __future__ import annotations
@@ -27,13 +30,50 @@ from tryon.reconstruct.pipeline import ReconstructionError, category_from_name
 log = logging.getLogger(__name__)
 
 OUTFITS_FILENAME = "outfits.json"
-_SLOT = {"tshirt": "top", "jeans": "bottom"}  # one garment per slot is worn
+# body slots each category covers; one garment per slot is worn (a dress covers top and bottom)
+_SLOTS = {
+    "tshirt": ("top",),
+    "jacket": ("top",),
+    "jeans": ("bottom",),
+    "dress": ("top", "bottom"),
+}
 
 
 @dataclass(frozen=True)
 class HaloOutfit:
     name: str
     items: tuple[Path, ...]
+
+
+@dataclass(frozen=True)
+class HaloWardrobe:
+    """Wearable items found in the wardrobe folder, sorted into what the rules need."""
+
+    tops: tuple[Path, ...] = ()  # worn on the current bottom
+    bottoms: tuple[Path, ...] = ()
+    dresses: tuple[Path, ...] = ()  # worn alone
+    file_outfits: tuple[HaloOutfit, ...] | None = None  # outfits.json, overrides the rules
+
+    @property
+    def item_names(self) -> set[str]:
+        names = {p.name for p in (*self.tops, *self.bottoms, *self.dresses)}
+        for o in self.file_outfits or ():
+            names.update(p.name for p in o.items)
+        return names
+
+    def outfits(self, bottom_idx: int = 0) -> list[HaloOutfit]:
+        """Outfits in G order; bottom_idx picks the bottom worn under the tops (key 2)."""
+        if self.file_outfits is not None:
+            return list(self.file_outfits)
+        bottom = self.bottoms[bottom_idx % len(self.bottoms)] if self.bottoms else None
+        out = [
+            HaloOutfit(f"{t.name} + {bottom.name}", (t, bottom)) if bottom else HaloOutfit(t.name, (t,))
+            for t in self.tops
+        ]
+        out += [HaloOutfit(d.name, (d,)) for d in self.dresses]
+        if not out and bottom is not None:
+            out = [HaloOutfit(bottom.name, (bottom,))]
+        return out
 
 
 def usable_item(item_dir: Path) -> tuple[str | None, str]:
@@ -46,7 +86,7 @@ def usable_item(item_dir: Path) -> tuple[str | None, str]:
         return None, "not built yet (run: python -m tryon.reconstruct --all)"
     meta = read_item_status(item_dir)
     category = meta.get("category")
-    if category not in SUPPORTED_CATEGORIES:
+    if category not in SUPPORTED_CATEGORIES or category not in _SLOTS:
         return None, f"garment type {category!r} is not supported yet"
     if meta.get("status") != "valid":
         return None, f"status is {meta.get('status')!r} (see {item_dir / 'metadata.json'})"
@@ -54,32 +94,33 @@ def usable_item(item_dir: Path) -> tuple[str | None, str]:
 
 
 def _usable_items(names: list[str], wardrobe_dir: Path, outfit: str) -> tuple[Path, ...]:
-    kept: list[Path] = []
-    slots: dict[str, str] = {}
+    kept: dict[str, Path] = {}  # item name -> folder, in order
+    owner: dict[str, str] = {}  # slot -> item name wearing it
     for name in names:
         item_dir = wardrobe_dir / name
         category, reason = usable_item(item_dir)
         if category is None:
             log.warning("Outfit %r: skipping %s: %s", outfit, name, reason)
             continue
-        slot = _SLOT[category]
-        if slot in slots:
-            log.warning(
-                "Outfit %r: %s and %s are both a %s; wearing %s", outfit, slots[slot], name, slot, name
-            )
-            kept = [p for p in kept if p.name != slots[slot]]
-        slots[slot] = name
-        kept.append(item_dir)
-    return tuple(kept)
+        for slot in _SLOTS[category]:
+            old = owner.get(slot)
+            if old is not None and old in kept:
+                log.warning(
+                    "Outfit %r: %s and %s both cover the %s; wearing %s", outfit, old, name, slot, name
+                )
+                del kept[old]
+            owner[slot] = name
+        kept[name] = item_dir
+    return tuple(kept.values())
 
 
-def load_halo_outfits(wardrobe_dir: Path, outfits_file: Path | None = None) -> list[HaloOutfit]:
-    """Outfits from outfits_file (default <wardrobe_dir>/outfits.json) or one per usable item.
+def scan_halo_wardrobe(wardrobe_dir: Path, outfits_file: Path | None = None) -> HaloWardrobe:
+    """Wearable items of wardrobe_dir plus outfits_file (default <wardrobe_dir>/outfits.json).
 
-    Raises ValueError when the file exists but is not a list of {"name", "items"} objects."""
+    Raises ValueError when an outfits file exists but is not a list of {"name", "items"} objects,
+    or when a named outfits_file does not exist."""
     wardrobe_dir = Path(wardrobe_dir)
     path = Path(outfits_file) if outfits_file is not None else wardrobe_dir / OUTFITS_FILENAME
-    outfits: list[HaloOutfit] = []
     if path.is_file():
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -87,6 +128,7 @@ def load_halo_outfits(wardrobe_dir: Path, outfits_file: Path | None = None) -> l
             raise ValueError(f"{path}: not valid JSON ({exc})") from exc
         if not isinstance(data, list):
             raise ValueError(f"{path}: expected a list of outfits")
+        outfits: list[HaloOutfit] = []
         for i, entry in enumerate(data):
             if (
                 not isinstance(entry, dict)
@@ -100,11 +142,26 @@ def load_halo_outfits(wardrobe_dir: Path, outfits_file: Path | None = None) -> l
                 outfits.append(HaloOutfit(name, items))
             else:
                 log.warning("Outfit %r has no wearable items; skipped", name)
-    elif outfits_file is not None:
+        return HaloWardrobe(file_outfits=tuple(outfits))
+    if outfits_file is not None:
         raise ValueError(f"outfits file not found: {path}")
-    elif wardrobe_dir.is_dir():
-        for item_dir in sorted(p for p in wardrobe_dir.iterdir() if p.is_dir()):
-            items = _usable_items([item_dir.name], wardrobe_dir, item_dir.name)
-            if items:
-                outfits.append(HaloOutfit(item_dir.name, items))
-    return outfits
+
+    tops: list[Path] = []
+    bottoms: list[Path] = []
+    dresses: list[Path] = []
+    for item_dir in sorted(p for p in wardrobe_dir.iterdir() if p.is_dir()) if wardrobe_dir.is_dir() else []:
+        category, reason = usable_item(item_dir)
+        if category is None:
+            log.warning("Wardrobe: skipping %s: %s", item_dir.name, reason)
+        elif category == "dress":
+            dresses.append(item_dir)
+        elif "bottom" in _SLOTS[category]:
+            bottoms.append(item_dir)
+        else:
+            tops.append(item_dir)
+    return HaloWardrobe(tuple(tops), tuple(bottoms), tuple(dresses))
+
+
+def load_halo_outfits(wardrobe_dir: Path, outfits_file: Path | None = None) -> list[HaloOutfit]:
+    """Outfits in G order (outfits file, or the automatic rules with the first bottom)."""
+    return scan_halo_wardrobe(wardrobe_dir, outfits_file).outfits()
