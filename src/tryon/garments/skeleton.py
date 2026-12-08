@@ -210,6 +210,11 @@ def compute_bone_frames(
         *endpoints[BONE_PELVIS], hip_vec, _sy(BONE_PELVIS), scale_x
     )
     frames[BONE_SPINE] = _frame_from_y_and_x_hint(*endpoints[BONE_SPINE], sh_vec, _sy(BONE_SPINE), scale_x)
+    if bind_lengths is not None:
+        # Live pose: pin the spine bone's top end on the shoulders, so the chest, shoulder seams and
+        # collar land on the real shoulders even when the torso stretch is clamped. (The bind
+        # skeleton is unchanged: same rest pose for Blender garments.)
+        frames[BONE_SPINE, :3, 3] = sh_c - frames[BONE_SPINE, :3, 1] * float(bind_lengths[BONE_SPINE])
     frames[BONE_NECK] = _frame_from_y_and_x_hint(*endpoints[BONE_NECK], sh_vec, _sy(BONE_NECK), 1.0)
 
     for limb_idx in range(BONE_L_UPPER_ARM, NUM_BONES):
@@ -217,6 +222,9 @@ def compute_bone_frames(
         frames[limb_idx] = _frame_from_y_and_z_hint(a, b, torso_fwd, torso_up, _sy(limb_idx))
 
     return frames, lengths
+
+
+HIP_MIN_VISIBILITY = 0.5  # below this the hip landmarks are guessed and the torso length is ignored
 
 
 class GarmentRig:
@@ -240,6 +248,12 @@ class GarmentRig:
         hip_c = 0.5 * (out[LEFT_HIP] + out[RIGHT_HIP])
         sh_c = 0.5 * (out[LEFT_SHOULDER] + out[RIGHT_SHOULDER])
         up = _safe_unit(sh_c - hip_c, np.array([0.0, 1.0, 0.0], dtype=np.float32))
+        if min(float(visibility[LEFT_HIP]), float(visibility[RIGHT_HIP])) < HIP_MIN_VISIBILITY:
+            # Hips off-screen (sitting at a laptop): their position is only a guess, so keep the
+            # torso direction but use the calibrated torso length below the visible shoulders.
+            new_hip_c = sh_c - float(self.profile.torso_length_m) * up
+            out[LEFT_HIP] += new_hip_c - hip_c
+            out[RIGHT_HIP] += new_hip_c - hip_c
         right = _safe_unit(
             out[LEFT_SHOULDER] - out[RIGHT_SHOULDER], np.array([1.0, 0.0, 0.0], dtype=np.float32)
         )

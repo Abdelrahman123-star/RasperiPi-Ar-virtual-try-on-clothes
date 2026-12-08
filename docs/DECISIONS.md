@@ -204,3 +204,11 @@ Why: on concave stretches (dress waist) the chord midpoint lies just outside the
 ## D-045 Texture mask stops 2 px inside the outline (2026-12-08)
 Decision: `clean_texture_mask` erodes its result by 2 px; the atlas fill continues the garment colour to the outline. Geometry keeps the full outline.
 Why: anti-aliased edge pixels are half background; on a black dress on white they were bright. 2 px is < 1 % of the garment width at working size.
+
+## D-046 Upper garments end at the base of the neck (2026-12-08)
+Decision: garment shoulder point 2.5 cm (was 5 cm) above the pose shoulder landmark; anything above it is scaled down vertically so the highest point is at most 6.5 cm above the shoulder joints.
+Why: with 5 cm plus the collar height from the photo, tops reached the chin/mouth. A single vertical squeeze keeps the collar's look and the mesh connected; tall collars look a little shorter, which is better than covering the face.
+
+## D-047 Live spine bone pinned to the shoulders; guessed hips are not trusted (2026-12-08)
+Decision: in the live pose the spine bone is shifted so its top end sits on the shoulder landmarks (the bind skeleton is unchanged), and hips with visibility < 0.5 are moved to the calibrated torso length below the shoulders.
+Why: at a laptop the hips are off-screen and MediaPipe guesses them; the torso stretch from that guess (clamped 0.72-1.38) moved the whole top up or down by several cm. The shoulders are the most reliable joints in view.

@@ -19,7 +19,13 @@ from tryon.body import BodyProfile
 from tryon.reconstruct.dress import DressParams, wrap_dress
 from tryon.reconstruct.panels import LABEL_SEAM, OPEN_LABELS, PanelMesh
 from tryon.reconstruct.trousers import TrouserParams, wrap_trousers
-from tryon.reconstruct.tshirt import TeeParams, wrap_tee, zip_seams
+from tryon.reconstruct.tshirt import (
+    NECK_CEILING_ABOVE_JOINT_M,
+    SHOULDER_SEAM_ABOVE_JOINT_M,
+    TeeParams,
+    wrap_tee,
+    zip_seams,
+)
 
 DEFAULT_THICKNESS_M = 0.0015
 
@@ -119,6 +125,23 @@ class Posed:
     chest_ease_m: float
 
 
+def cap_neck_rise(pos: np.ndarray, profile: BodyProfile) -> None:
+    """Squeeze everything above the shoulder seam so the top stays below the neck ceiling (in place).
+
+    Collars, hoods and high necklines in a photo can rise 8-12 cm above the shoulder seam; on the body
+    that lands on the chin/face. One smooth vertical squeeze (only above the seam, the same for every
+    vertex) keeps the collar's look and the mesh's connectivity.
+    """
+    seam_y = profile.torso_length_m + SHOULDER_SEAM_ABOVE_JOINT_M
+    ceiling_y = profile.torso_length_m + NECK_CEILING_ABOVE_JOINT_M
+    top_y = float(pos[:, 1].max())
+    if top_y <= ceiling_y:
+        return
+    k = (ceiling_y - seam_y) / (top_y - seam_y)
+    above = pos[:, 1] > seam_y
+    pos[above, 1] = seam_y + (pos[above, 1] - seam_y) * k
+
+
 def pose_geometry(
     panel: np.ndarray,
     indices: np.ndarray,
@@ -155,6 +178,9 @@ def pose_geometry(
         fp, bp = pos[pairs[:, 0]].copy(), pos[pairs[:, 1]].copy()
         zip_seams(fp, bp, np.ones(len(pairs), bool))
         pos[pairs[:, 0]], pos[pairs[:, 1]] = fp, bp
+
+    if not isinstance(params, TrouserParams):
+        cap_neck_rise(pos, profile)
 
     tri = indices.reshape(-1, 3).astype(np.int64)
     outer_tri = tri[np.all(tri < n_outer, axis=1)]

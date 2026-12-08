@@ -36,7 +36,12 @@ from tryon.garments.skeleton import (
 from tryon.reconstruct.landmarks import TeeLandmarks
 
 TEE_BIND_ARM_ANGLE_DEG = 17.5
-SHOULDER_SEAM_ABOVE_JOINT_M = 0.05  # shoulder seam sits on top of the shoulder
+# The pose shoulder landmark sits inside the shoulder; the garment's shoulder point (sleeve seam) rests
+# on top of it. 5 cm put every top's neckline on the chin, 2.5 cm matches a laptop webcam.
+SHOULDER_SEAM_ABOVE_JOINT_M = 0.025
+# Highest any upper garment may reach above the shoulder joints (the base of the neck). Taller
+# collars / high necklines are squeezed down so they never cover the chin or face.
+NECK_CEILING_ABOVE_JOINT_M = 0.065
 MIN_EASE_M = 0.006  # never closer than this to the body ellipse (knit stretches)
 ARM_RADIUS_M = 0.05
 # "Fit to me" sizing (no tape measurement): the garment's flat chest = the wearer's half chest
