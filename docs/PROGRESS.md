@@ -1,7 +1,7 @@
 # PROGRESS (agent updates this at the end of every task)
 
 ## Current status
-- Phase: 6 (approved — ready for Phase 7: Raspberry Pi port, optimization and kiosk)
+- Phase: 7a AR realism integration (AR-only; Pi port deferred), branch `phase-7a-ar-realism`. Stage 1 (segmentation) done, waiting for approval.
 - Last approved phase: 6 (Wardrobe integration and outfits)
 
 ## Benchmarks (measured; append rows, never edit old ones)
@@ -36,6 +36,13 @@
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | webcam `0` (`evaluate_fit.py`, Stage 0) | 1280x720 (infer 256) | pose_landmarker_lite.task | n/a | 10.9 | 12.6 | n/a | n/a | 197 evaluated; overlap 26.8%, spill 37.7%, shoulder error 133.1 px, jitter mean 8.16 px / p95 30.22 px, dropouts 0, facing flips 0 |
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | webcam `0` (`tryon.app --mode gl`, Stage 0) | 1280x720 (infer 256) | pose_landmarker_lite.task | 19.6 | 22.2 | 34.3 | 108.7 | n/a | 8 s live GL smoke test; local cache loaded 13 wardrobe items; read-only sync completed |
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | webcam `0` (`record_session.py`, Stage 0) | 1280x720 | pose_landmarker_lite.task | n/a | n/a | n/a | n/a | n/a | 898 frames, 893 detected; yaw -2.4..+79.0°, 0 flips, evaluator stability 100%; action segments were not labelled |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam `0` (`evaluate_segmentation.py`, live user, mode thread) | 1280x720 (infer 256, crop 256x256) | pose lite + selfie_multiclass_256x256 | 22.2 updates/s | 10.4 (pose) / 88.4 (class) | 11.8 (pose) / 96.1 (class) | n/a | n/a | label 2.2/2.8 ms; 255 of 503 class frames dropped (latest wins); RSS peak 401 MB; UNKNOWN 6.7%, conf 0.82, flicker 0.051 |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam `0` (`evaluate_segmentation.py`, live user, mode inline/3) | 1280x720 (infer 256) | pose lite + selfie_multiclass | 16.9 updates/s | 9.7 / 89.1 (class) | 10.8 / 95.8 (class) | n/a | n/a | pose gap p95 150 ms (stutter): inline schedule rejected |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam `0` (`tryon.app --standalone`, segmentation off, GIL 5 ms) | 1280x720 (infer 256) | pose lite | 20.2 | 21.7 | 29.8 | 143.2 | n/a | 25 s, person in frame; baseline for Stage 1 |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam `0` (`tryon.app --standalone --segmentation thread`, GIL 5 ms) | 1280x720 (infer 256) | pose lite + selfie_multiclass | 16.6 | 20.4 | 30.0 | 142.4 | n/a | label 33.4/53.7 ms: render thread starves inference thread (GIL) |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam `0` (`tryon.app --standalone`, segmentation off, GIL 0.5 ms) | 1280x720 (infer 256) | pose lite | 20.2 | 15.3 | 15.8 | 143.9 | n/a | switch interval alone speeds up existing pose inference |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam `0` (`tryon.app --standalone --segmentation thread`, GIL 0.5 ms) | 1280x720 (infer 256) | pose lite + selfie_multiclass | 20.3 | 15.2 | 17.0 | 140.2 | n/a | class 94/99 ms; label 4.9/8.4 ms; recommended configuration |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | recording `stage0_webcam_motion_20261206.mp4` (`compare_segmentation.py`) | 1280x720 (infer 256) | pose lite + selfie_multiclass | n/a | 81.0 (class) | 83.2 (class) | n/a | n/a | 448 frames; crop vs full frame: false person px turned 19.9% vs 39.2%, IoU 0.62 vs 0.53; front UNKNOWN 7.8% |
 
 ## Environment facts (fill in during Phase 0)
 - Laptop Python / pip freeze summary: Windows-11-10.0.26300-SP0, Python 3.12.5 (64bit, AMD64); `numpy==2.5.5`, `opencv-python==5.1.0.95`, `mediapipe==1.3.0`, `moderngl==5.13.0`, `glfw==2.11.0`, `pyyaml==6.0.4`, `pillow==13.0.0`, `python-dotenv==1.2.4`, `supabase==2.34.1`, `requests==2.34.2`; dev: `pytest==9.2.0`, `ruff==0.17.6`.
@@ -62,6 +69,11 @@
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | webcam `0` (`evaluate_fit.py`, Phase 7 visual changes) | 1280x720 (infer 256) | pose_landmarker_lite.task | n/a | 11.4 | 13.1 | n/a | n/a | 200 evaluated; overlap 89.3%, spill 19.0%, shoulder error 48.3 px, jitter mean 1.70 px / p95 5.53 px, dropouts 0, facing flips 0 |
 
 - 2026-12-08 Stage 0 third-party integration audit (AR-only, no Pi work): cloned FashionCraft, Softwear, Drakit0 Try-On and PBD_Taichi to `..\HALO-AR-References\` (outside this repo). Results in `docs/THIRD_PARTY_INTEGRATION_AUDIT.md`. PBD_Taichi has no license and `taichi` has no aarch64 wheel, so it was rejected; Softwear has no portable code; Drakit0 contributes the multiclass-segmenter idea; FashionCraft is usable only as an offline GUI tool. 3 of 5 GLBs are missing from `assets/LICENSES.md` (all CC-BY-4.0). No source code changed; no tests run because nothing executable changed. Waiting for approval of the integration plan.
+
+- 2026-12-08 Stage 1 (phase 7a) body segmentation: new `src/tryon/segmentation.py` (multiclass class model on a person crop in a latest-frame-wins thread + pose-guided, confidence-aware body-part map with UNKNOWN), app/CLI wiring (`--segmentation`, off by default), opt-in `runtime.gil_switch_interval_ms`, `scripts/evaluate_segmentation.py`, `scripts/compare_segmentation.py`, 36 new tests. Full report: `docs/INTEGRATION_IMPLEMENTATION_REPORT.md`. Quality gate: ruff clean, format clean, 139 passed, 2 failed (pre-existing on `main`, see below). Not connected to rendering yet (Stage 6).
+- Pre-existing failing tests on `main` (commit `c892e5a`), reproduced in a clean worktree: `test_wardrobe.py::test_category_registry_maps_phone_app_taxonomy[long_sleeved_dress-...]` (dress maps to `longsleeve`, test expects `tshirt`) and `test_category_registry_exposes_distinct_fitting_profiles` (expects fit category `dress`). Not touched in Stage 1.
+- Pre-existing performance issue found: the GL render loop (144 FPS) holds the GIL in `moderngl.Framebuffer.use` (~0.6 ms per call), starving the inference thread (pose infer ~21 ms in-app vs ~10 ms standalone). Opt-in mitigation `--gil-switch-ms 0.5` measured; renderer fix belongs to Stage 6.
+- `assets/LICENSES.md` still lacks the 3 CC-BY-4.0 GLBs found in the Stage 0 audit (planned for Stage 3).
 
 ## Report template (use for every task)
 **What changed:**

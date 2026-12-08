@@ -77,3 +77,17 @@ Evidence: `scripts/evaluate_garments.py` rendered all five GLBs across 18 cases 
 Decision: Reject PBD_Taichi code and the `taichi` dependency; reject all Softwear code/assets; use Drakit0 only for the multiclass-segmenter idea; use FashionCraft only as an offline GUI authoring tool. Cloth physics (previously OUT in docs/00) is added to scope at the user's request as an independent numpy XPBD solver written from the published papers.
 Why: PBD_Taichi has no license and `taichi` has no Linux aarch64 wheel (probed 2026-12-08); Softwear's HEAD does not build and its "physics" is a sway scalar; FashionCraft has no headless mode and its GLB export has no skin weights.
 Evidence: `docs/THIRD_PARTY_INTEGRATION_AUDIT.md`.
+
+## D-017 Body-part map = pose geometry first, class model as an aged hint, own thread (2026-12-08)
+Decision: Estimate body parts per pose frame from the pose person mask + 2D bone capsules + pose depth, with confidence and an explicit UNKNOWN; run `selfie_multiclass_256x256` on a person crop in its own latest-frame-wins thread and use it only as a hint weighted by age and joint motion. Off by default.
+Why: the class model costs ~90 ms (8x pose) at any input size; inline scheduling stalled pose for 150 ms (p95 gap) while the thread schedule did not reduce pose updates. Crop halves false person pixels when turned (39% to 20%).
+Alternatives: run inline every N frames (stutter), use only the class mask (no torso/arm split), treat segmentation as depth (rejected: it has no depth).
+
+## D-018 Class-hint and visibility rules changed after real-video evidence (2026-12-08)
+Decision: no "clothes are not head" rule (head coverings are clothes on the head), and soft visibility for parts (penalty between 0.2 and 0.6, excluded below 0.2) instead of a hard 0.5 cut.
+Why: on the Stage 0 recording the first rule turned a headscarf into UNKNOWN (9.6% to 20%), and wrists were below 0.5 visibility in 66-83% of frames although hands were visible. Both are covered by regression tests.
+
+## D-019 Opt-in GIL switch interval for the live app (2026-12-08)
+Decision: add `runtime.gil_switch_interval_ms` / `--gil-switch-ms` (default unchanged, 5 ms) and recommend 0.5 ms, pending user approval.
+Why: a profile inside the app showed the 144 FPS render thread holding the GIL in `moderngl.Framebuffer.use` (~0.6 ms per call), starving the inference thread (pose infer 21.7 ms in-app vs ~10 ms standalone; labelling 33-51 ms vs ~3 ms). At 0.5 ms: pose infer 15.3 ms, labelling 4.9 ms, pose FPS 20.3 with segmentation on, render 140 FPS (from 143).
+Alternatives: fix GL-call GIL use in the renderer (Stage 6 scope), a separate process for inference (complex).

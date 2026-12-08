@@ -111,7 +111,7 @@ Action: add the three missing rows (one-file docs fix; no license blocker found)
 
 ## 6. Open questions / not yet verified
 
-- License text of the MediaPipe `selfie_multiclass_256x256` model card. Must be read before downloading the model into `models/`.
+- ~~License of the `selfie_multiclass_256x256` model.~~ Resolved 2026-12-08: Apache-2.0 (see `assets/LICENSES.md`).
 - MediaPipe 1.3.0 wheel for Linux aarch64 / Python 3.12. Already deferred to Phase 7 (D-003); the multiclass segmenter adds no new package.
 - FashionCraft v0.2.6 has not been launched yet. Its export quality is unverified until Stage 3.
-- Laptop cost of a second MediaPipe model in the inference thread: to be measured with `scripts/benchmark_pose.py` before enabling by default.
+- ~~Laptop cost of a second MediaPipe model.~~ Measured 2026-12-08: ~90 ms per call; see `docs/INTEGRATION_IMPLEMENTATION_REPORT.md` Stage 1.
