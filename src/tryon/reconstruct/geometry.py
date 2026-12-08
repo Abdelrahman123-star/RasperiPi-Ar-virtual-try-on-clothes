@@ -96,8 +96,16 @@ def vertex_normals(pos: np.ndarray, tri: np.ndarray) -> np.ndarray:
     for c in range(3):
         welded[:, c] = np.bincount(grp, weights=acc[:, c])
     n = welded[grp]
-    ln = np.linalg.norm(n, axis=1, keepdims=True)
-    return (n / np.maximum(ln, 1e-12)).astype(np.float32)
+    ln = np.linalg.norm(n, axis=1)
+    # Where front and back meet at a sharp fold their normals cancel; fall back to the vertex's own
+    # (unwelded) normal, and to the horizontal outward direction if even that is degenerate.
+    acc_len = np.linalg.norm(acc, axis=1)
+    weak = ln < 1e-3 * np.maximum(acc_len, 1e-12)
+    n[weak] = acc[weak]
+    radial = pos * np.array([1.0, 0.0, 1.0])
+    still = np.linalg.norm(n, axis=1) < 1e-12
+    n[still] = radial[still] + np.array([0.0, 0.0, 1e-6])
+    return (n / np.linalg.norm(n, axis=1, keepdims=True)).astype(np.float32)
 
 
 @dataclass

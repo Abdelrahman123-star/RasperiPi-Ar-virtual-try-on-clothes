@@ -72,7 +72,8 @@ def find_photo_pair(input_dir: Path) -> tuple[Path, Path]:
         hits = sorted(
             p
             for p in input_dir.iterdir()
-            if p.is_file() and p.stem.lower() == stem and p.suffix.lower() in _PHOTO_EXT
+            # "front.jpg.jpeg" (extension added twice by Windows) is accepted too
+            if p.is_file() and p.name.lower().split(".")[0] == stem and p.suffix.lower() in _PHOTO_EXT
         )
         if not hits:
             raise ReconstructionError(f"no '{stem}.jpg/.png' photo in {input_dir}")

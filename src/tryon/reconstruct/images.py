@@ -116,39 +116,57 @@ def segment_garment(rgb: np.ndarray) -> Segmentation:
     bg_spread = float(np.median(np.linalg.norm(border - bg, axis=1)))
     chk.metrics["background_spread"] = bg_spread
     if bg_spread > 12.0:
-        chk.warnings.append(f"background is not plain (colour spread {bg_spread:.1f}); segmentation may fail")
+        chk.warnings.append(f"patterned background (spread {bg_spread:.1f}); textured mode used")
 
-    dist = np.linalg.norm(lab - bg, axis=2)
-    dist_u8 = np.clip(dist * (255.0 / max(float(dist.max()), 1e-3)), 0, 255).astype(np.uint8)
-    otsu, _ = cv2.threshold(dist_u8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    # Otsu alone can split the garment's own colours (e.g. navy vs white stripes); anything clearly
-    # farther from the background than its own noise is garment, so cap the threshold.
-    noise_floor = 3.0 * bg_spread + 6.0
-    thr = float(
-        np.clip(float(otsu) * float(dist.max()) / 255.0, noise_floor, max(15.0, 4.0 * bg_spread + 8.0))
-    )
-    fg = dist > thr
-
-    gc_mask = np.full(fg.shape, cv2.GC_PR_BGD, np.uint8)
-    gc_mask[fg] = cv2.GC_PR_FGD
-    core = cv2.erode(fg.astype(np.uint8), np.ones((5, 5), np.uint8), iterations=2) > 0
-    gc_mask[core] = cv2.GC_FGD
-    gc_mask[dist < max(2.5 * bg_spread + 3.0, 0.4 * thr)] = cv2.GC_BGD
+    textured = bg_spread > 12.0
+    if textured:
+        # Patterned surface (carpet, wood, fabric): a single background colour is not enough and a
+        # distance rule would mark shaded garment as background. Smooth the texture, seed the garment
+        # with pixels farther from the background than 98 % of the border pixels, and let GrabCut
+        # learn a multi-colour background model from the photo border only.
+        small = cv2.bilateralFilter(small, 9, 40, 7)
+        lab = cv2.cvtColor(small, cv2.COLOR_RGB2LAB).astype(np.float32)
+        border = _border_pixels(lab)
+        bg = np.median(border, axis=0)
+        dist = np.linalg.norm(lab - bg, axis=2)
+        bd = np.sort(np.linalg.norm(border - bg, axis=1))
+        fg = _largest_component((dist > bd[int(0.98 * (len(bd) - 1))]).astype(np.uint8) * 255) > 0
+        gc_mask = np.full(fg.shape, cv2.GC_PR_BGD, np.uint8)
+        gc_mask[fg] = cv2.GC_PR_FGD
+        core = cv2.erode(fg.astype(np.uint8), np.ones((5, 5), np.uint8), iterations=3) > 0
+        gc_mask[core] = cv2.GC_FGD
+    else:
+        dist = np.linalg.norm(lab - bg, axis=2)
+        dist_u8 = np.clip(dist * (255.0 / max(float(dist.max()), 1e-3)), 0, 255).astype(np.uint8)
+        otsu, _ = cv2.threshold(dist_u8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        # Otsu alone can split the garment's own colours (e.g. navy vs white stripes); anything
+        # clearly farther from the background than its own noise is garment, so cap the threshold.
+        noise_floor = 3.0 * bg_spread + 6.0
+        thr = float(
+            np.clip(float(otsu) * float(dist.max()) / 255.0, noise_floor, max(15.0, 4.0 * bg_spread + 8.0))
+        )
+        fg = dist > thr
+        gc_mask = np.full(fg.shape, cv2.GC_PR_BGD, np.uint8)
+        gc_mask[fg] = cv2.GC_PR_FGD
+        core = cv2.erode(fg.astype(np.uint8), np.ones((5, 5), np.uint8), iterations=2) > 0
+        gc_mask[core] = cv2.GC_FGD
+        gc_mask[dist < max(2.5 * bg_spread + 3.0, 0.4 * thr)] = cv2.GC_BGD
     b = max(2, round(0.02 * min(gc_mask.shape)))
     gc_mask[:b] = gc_mask[-b:] = cv2.GC_BGD
     gc_mask[:, :b] = gc_mask[:, -b:] = cv2.GC_BGD
     if np.any(gc_mask == cv2.GC_FGD) and np.any(gc_mask == cv2.GC_BGD):
         bgd = np.zeros((1, 65), np.float64)
         fgd = np.zeros((1, 65), np.float64)
-        cv2.grabCut(small, gc_mask, None, bgd, fgd, 4, cv2.GC_INIT_WITH_MASK)
+        cv2.grabCut(small, gc_mask, None, bgd, fgd, 6 if textured else 4, cv2.GC_INIT_WITH_MASK)
         seg_small = np.isin(gc_mask, (cv2.GC_FGD, cv2.GC_PR_FGD)).astype(np.uint8) * 255
     else:
         seg_small = fg.astype(np.uint8) * 255
 
     k = max(3, round(0.006 * max(small.shape[:2])) | 1)
-    seg_small = cv2.morphologyEx(
-        seg_small, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
-    )
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    seg_small = cv2.morphologyEx(seg_small, cv2.MORPH_OPEN, kernel)
+    if textured:
+        seg_small = cv2.morphologyEx(seg_small, cv2.MORPH_CLOSE, kernel)
     seg_small = _fill_holes(_largest_component(seg_small))
     mask = seg_small
     if f < 1:
