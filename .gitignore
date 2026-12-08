@@ -12,3 +12,9 @@ data/recordings/
 data/cache/
 assets/test_videos/*.mp4
 *.egg-info/
+# Private wardrobe data: user photos and garments generated from them (never commit)
+data/wardrobe/
+data/test_inputs/
+data/wardrobe_inputs/
+# Blender auto-backups
+*.blend1
