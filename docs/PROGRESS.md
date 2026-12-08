@@ -68,6 +68,7 @@
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | webcam `0` (`tryon.app --mode gl`, Phase 7 visual changes) | 1280x720 (infer 256) | pose_landmarker_lite.task | 22.1 | 34.8 | 144.0 | 20.3 | n/a | 8 s live GL smoke test; 13 cached wardrobe items; no runtime failure |
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | webcam `0` (`evaluate_fit.py`, Phase 7 visual changes) | 1280x720 (infer 256) | pose_landmarker_lite.task | n/a | 11.4 | 13.1 | n/a | n/a | 200 evaluated; overlap 89.3%, spill 19.0%, shoulder error 48.3 px, jitter mean 1.70 px / p95 5.53 px, dropouts 0, facing flips 0 |
 | 2026-12-08 | Windows AMD64 (HP ZBook G6) | Stage 0 recording (`tryon.app --halo-garment`, synthetic-photo T-shirt) | 1280x720 (infer 256) | pose_landmarker_lite.task | 30.2 | 21.4 | 28.4 | 124.9 | n/a | Stage B: 13,034-vert photo-reconstructed tee via HALO loader (load 18 ms); offscreen frame 4.19 ms p50 vs 2.68 ms without garment |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam (`tryon.app --halo-garment data/wardrobe/tshirt_001`, live user, ~90 s) | 1280x720 (infer 256) | pose_landmarker_lite.task | 20.2 | 21.2 | 29.6 | 144.0 | n/a | First real-photo T-shirt (15,000 verts, 29,260 tris, load 58 ms); scale = size-M estimate (no tape measurement) |
 
 - 2026-12-08 Stage 0 third-party integration audit (AR-only, no Pi work): cloned FashionCraft, Softwear, Drakit0 Try-On and PBD_Taichi to `..\HALO-AR-References\` (outside this repo). Results in `docs/THIRD_PARTY_INTEGRATION_AUDIT.md`. PBD_Taichi has no license and `taichi` has no aarch64 wheel, so it was rejected; Softwear has no portable code; Drakit0 contributes the multiclass-segmenter idea; FashionCraft is usable only as an offline GUI tool. 3 of 5 GLBs are missing from `assets/LICENSES.md` (all CC-BY-4.0). No source code changed; no tests run because nothing executable changed. Waiting for approval of the integration plan.
 
@@ -95,3 +96,10 @@
 - Measured: build 2.1 s; load 18 ms / refit 37 ms; frame +1.5 ms on laptop; live 124.9 render FPS / 30.2 pose FPS. Synthetic accuracy: length 71.5/72 cm, neck drop 9.4/9 cm.
 - Quality gate: ruff check + format clean; pytest 148 passed, 2 failed (pre-existing `test_wardrobe.py` taxonomy failures, unrelated).
 - Open: no real photos tested yet; standing live webcam test with the user pending; shoulder ridge in side view; see docs/GARMENT_RECONSTRUCTION_STAGE_B_REPORT.md. Decisions D-022..D-024.
+
+## 2026-12-08 Stage B on the first real photo pair (data/test_inputs/tshirt_001)
+- Real flat-lay photos on a patterned carpet: the plain-background segmenter failed (carpet in the mask, shaded shirt removed); validation marked the item invalid. Added a textured-background mode (bilateral smoothing, garment seeds beyond the 98th percentile of border colour distance, GrabCut with border-only background seeds, close + open). Plain-background path unchanged.
+- Fixed zero normals where front/back meet at a fold (fallback to unwelded / horizontal normal); the pipeline now also accepts `front.jpg.jpeg`-style names.
+- Result `tshirt_001`: valid, outline IoU 0.95, build 3.4 s. Live webcam session ~90 s: render 144 FPS, pose 20.2 FPS. Scale is the size-M estimate (chest 52 cm -> length 82 cm, likely too large); armpit confidence 0.32 on the wearer-left side.
+- Deleted (user request): all of `data/recordings/` (Stage 0 video + landmark JSON, Stage 1 frames) and the AR screenshots made from that video. User photos and generated garments kept.
+- Open: user feedback from the live session; real chest measurement for scale; armpit landmark on fitted women's tees.
