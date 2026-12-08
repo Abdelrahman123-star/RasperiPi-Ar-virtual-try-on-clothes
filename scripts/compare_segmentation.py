@@ -15,7 +15,7 @@ Part-map metrics: UNKNOWN share of person pixels, mean confidence, frame-to-fram
 Results are split into front-facing (|yaw| < 30 deg) and turned frames.
 
 Example:
-  python scripts/compare_segmentation.py --video data/recordings/stage0_webcam_motion_20261206.mp4
+  python scripts/compare_segmentation.py --video <your own local video file>
 """
 
 from __future__ import annotations
@@ -77,9 +77,7 @@ def main() -> int:
     )
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument(
-        "--video", default=str(ROOT / "data" / "recordings" / "stage0_webcam_motion_20261206.mp4")
-    )
+    ap.add_argument("--video", required=True, help="local video file (no recording is bundled)")
     ap.add_argument("--profile", default="laptop")
     ap.add_argument("--stride", type=int, default=2, help="use every Nth frame")
     ap.add_argument("--max-frames", type=int, default=0, help="0 = whole video")
