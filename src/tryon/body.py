@@ -178,6 +178,7 @@ class BodyState:
     tracking_confidence: float = 1.0  # 1.0 tracked/held, fades to 0.0 on loss
     shape: BodyShape = BodyShape()
     measurements: BodyMeasurements = BodyMeasurements()
+    frame_size_px: tuple[int, int] = (0, 0)  # (width, height) of the frame image_joints_px refer to
 
 
 def mp_world_to_project(world_landmarks: np.ndarray) -> np.ndarray:
@@ -327,6 +328,21 @@ def _derived_joints(joints_m: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.nd
     )
 
 
+def _mask_scale(state: BodyState) -> tuple[float, float] | None:
+    """(sx, sy): frame pixel -> mask pixel. MediaPipe returns the mask at inference resolution
+    (e.g. 256 px wide) while image_joints_px are full-frame pixels."""
+    if state.mask is None or state.mask.size == 0:
+        return None
+    mh, mw = state.mask.shape[:2]
+    fw, fh = state.frame_size_px
+    if fw > 0 and fh > 0:
+        return mw / float(fw), mh / float(fh)
+    # frame size unknown: only safe when the joints already fit inside the mask
+    if float(np.max(state.image_joints_px[:, 0])) <= mw and float(np.max(state.image_joints_px[:, 1])) <= mh:
+        return 1.0, 1.0
+    return None
+
+
 def _measure_mask_chest_ratio(state: BodyState) -> float | None:
     """Estimate actual torso width / shoulder-joint span from the segmentation mask."""
     if state.mask is None or state.mask.size == 0:
@@ -343,11 +359,10 @@ def _measure_mask_chest_ratio(state: BodyState) -> float | None:
     sh_y = 0.5 * (float(sh_l[1]) + float(sh_r[1]))
     hip_y = 0.5 * (float(hip_l[1]) + float(hip_r[1]))
     chest_y = sh_y + 0.30 * max(hip_y - sh_y, 60.0)
-    # Normalize against full frame using shoulder midpoint ratio if mask is smaller than frame.
-    max_x = max(float(np.max(state.image_joints_px[:, 0])), 1.0)
-    max_y = max(float(np.max(state.image_joints_px[:, 1])), 1.0)
-    scale_x = mw / max(max_x, float(mw)) if max_x > mw else 1.0
-    scale_y = mh / max(max_y, float(mh)) if max_y > mh else 1.0
+    scale = _mask_scale(state)
+    if scale is None:
+        return None
+    scale_x, scale_y = scale
     row = int(np.clip(chest_y * scale_y, 0, mh - 1))
     cols = np.flatnonzero(state.mask[row] > 127)
     if len(cols) < 10:
@@ -367,10 +382,10 @@ def _measure_mask_hip_ratio(state: BodyState) -> float | None:
     span_px = abs(float(hip_l[0] - hip_r[0]))
     if span_px < 15.0:
         return None
-    max_x = max(float(np.max(state.image_joints_px[:, 0])), 1.0)
-    max_y = max(float(np.max(state.image_joints_px[:, 1])), 1.0)
-    sx = mw / max_x if max_x > mw else 1.0
-    sy = mh / max_y if max_y > mh else 1.0
+    scale = _mask_scale(state)
+    if scale is None:
+        return None
+    sx, sy = scale
     cx = 0.5 * (float(hip_l[0]) + float(hip_r[0])) * sx
     row = int(np.clip(0.5 * (float(hip_l[1]) + float(hip_r[1])) * sy, 0, mh - 1))
     on = state.mask[row] > 127
@@ -519,6 +534,7 @@ def predict_body_state(
         tracking_confidence=cur.tracking_confidence,
         shape=cur.shape,
         measurements=cur.measurements,
+        frame_size_px=cur.frame_size_px,
     )
 
 
@@ -552,6 +568,7 @@ def blend_body_states(
         tracking_confidence=(1.0 - a) * displayed.tracking_confidence + a * target.tracking_confidence,
         shape=target.shape,
         measurements=target.measurements,
+        frame_size_px=target.frame_size_px,
     )
 
 
@@ -856,6 +873,7 @@ class BodyModel:
             tracking_confidence=float(np.clip(conf, 0.0, 1.0)),
             shape=s.shape,
             measurements=s.measurements,
+            frame_size_px=s.frame_size_px,
         )
 
     def update(
@@ -945,6 +963,7 @@ class BodyModel:
             neck=neck,
             spine=spine,
             tracking_confidence=conf,
+            frame_size_px=(int(frame_width_px), int(frame_height_px)),
         )
         state = BodyState(
             t=state.t,
@@ -972,6 +991,7 @@ class BodyModel:
                 self.profile,
             ),
             measurements=measurements,
+            frame_size_px=state.frame_size_px,
         )
         self._last_t = t_s
         self._last_state = state

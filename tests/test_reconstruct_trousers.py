@@ -212,7 +212,42 @@ def test_hip_outline_ratio_from_person_mask() -> None:
     st = BodyState.__new__(BodyState)
     object.__setattr__(st, "mask", mask)
     object.__setattr__(st, "image_joints_px", joints)
+    object.__setattr__(st, "frame_size_px", (640, 480))
     assert _measure_mask_hip_ratio(st) == pytest.approx(1.5, abs=0.04)
     mask[250:350, 0:640] = 255  # outline leaves the frame -> unknown
     assert _measure_mask_hip_ratio(st) is None
     assert default_body_profile().hip_width_ratio == 1.0
+
+
+def test_hip_outline_ratio_with_inference_resolution_mask() -> None:
+    """Live case: 1280x720 frame joints, MediaPipe mask at 256x144 (inference width)."""
+    from tryon.body import LEFT_SHOULDER, RIGHT_SHOULDER, _measure_mask_chest_ratio
+
+    joints = np.zeros((33, 2), np.float32)
+    joints[:, 0], joints[:, 1] = 640.0, 200.0
+    joints[LEFT_SHOULDER] = (720.0, 250.0)
+    joints[RIGHT_SHOULDER] = (560.0, 250.0)  # span 160 px
+    joints[LEFT_HIP] = (690.0, 500.0)
+    joints[RIGHT_HIP] = (590.0, 500.0)  # span 100 px
+    mask = np.zeros((144, 256), np.uint8)
+    mask[40:110, 128 - 16 : 128 + 16] = 255  # torso 32 mask px = 160 frame px wide
+    mask[90:110, 128 - 17 : 128 + 17] = 255  # hips 34 mask px = 170 frame px wide
+    st = BodyState.__new__(BodyState)
+    object.__setattr__(st, "mask", mask)
+    object.__setattr__(st, "image_joints_px", joints)
+    object.__setattr__(st, "frame_size_px", (1280, 720))
+    assert _measure_mask_hip_ratio(st) == pytest.approx(1.7, abs=0.06)
+    assert _measure_mask_chest_ratio(st) == pytest.approx(1.0, abs=0.05)
+    object.__setattr__(st, "frame_size_px", (0, 0))  # unknown frame size: no guessing
+    assert _measure_mask_hip_ratio(st) is None
+
+
+def test_pants_drawn_when_hips_visible_but_knees_below_frame() -> None:
+    from tryon.body import LEFT_KNEE, RIGHT_KNEE
+    from tryon.render.garment_pass import GarmentRenderPass
+
+    vis = np.ones(33, np.float32)
+    vis[[LEFT_KNEE, RIGHT_KNEE]] = 0.05
+    assert GarmentRenderPass._should_draw(None, "pants", vis)  # noqa: SLF001
+    vis[LEFT_HIP] = 0.2
+    assert not GarmentRenderPass._should_draw(None, "pants", vis)  # noqa: SLF001

@@ -160,3 +160,7 @@ Why: MediaPipe hip joints sit inside the body (~20 cm apart), so joint distance 
 ## D-034 Layering a top over a bottom (2026-12-08)
 Decision: when a top and a bottom are worn together, the top is moved out 4 mm along its normals (renderer offset) and the bottom's part above the hip line is pulled 8 mm toward the body axis in geometry (hidden under the top).
 Why: both garments hug the hips with the same minimum ease (1-2 mm apart), so the jeans showed through the back of the T-shirt. A negative normal offset on the bottom was tried and rejected: it pushes the inner shell (plain inside colour) out through the photo texture.
+
+## D-035 Person-outline measurements use the real frame size; bottoms need hips only (2026-12-08)
+Decision: BodyState carries frame_size_px; mask measurements scale frame pixels to the mask with mw/frame_w, mh/frame_h (no guess when unknown). Pants/shorts are drawn when both hips are visible (>= 0.45); the knee condition is dropped.
+Why: live session: hip_width_ratio never measured (mask 256 px wide vs 1280 px joints), jeans hidden in 39 % of frames because the knees were below a laptop camera's view. GarmentRig already poses invisible knees hanging down, so no spikes.

@@ -13,10 +13,8 @@ import numpy as np
 
 from tryon.body import (
     LEFT_HIP,
-    LEFT_KNEE,
     LEFT_SHOULDER,
     RIGHT_HIP,
-    RIGHT_KNEE,
     RIGHT_SHOULDER,
     BodyProfile,
     BodyShape,
@@ -186,9 +184,10 @@ class GarmentRenderPass:
 
     def _should_draw(self, garment_type: str, vis: np.ndarray) -> bool:
         if garment_type in ("pants", "shorts"):
-            hips_ok = min(float(vis[LEFT_HIP]), float(vis[RIGHT_HIP])) >= 0.45
-            knees_ok = max(float(vis[LEFT_KNEE]), float(vis[RIGHT_KNEE])) >= 0.35
-            return hips_ok and knees_ok
+            # Hips are enough: knees below the frame (close to a laptop camera) are posed hanging
+            # straight down by GarmentRig._sanitize_low_vis_limbs. Requiring a visible knee hid the
+            # jeans in 39 % of frames of a live session.
+            return min(float(vis[LEFT_HIP]), float(vis[RIGHT_HIP])) >= 0.45
         # One clearly visible shoulder is enough: when the user turns sideways the far shoulder is
         # hidden behind the body and its visibility drops, which used to erase the whole top.
         return max(float(vis[LEFT_SHOULDER]), float(vis[RIGHT_SHOULDER])) >= _MIN_VIS
