@@ -28,7 +28,7 @@ from tryon.garments.skeleton import BONE_NAMES
 from tryon.garments.textures import GarmentTexture
 from tryon.reconstruct.geometry import DEFAULT_THICKNESS_M, pose_geometry
 from tryon.reconstruct.gltf_io import HALO_FORMAT, read_halo_glb
-from tryon.reconstruct.tshirt import TeeParams, fit_chest_flat_m, scale_tee_params
+from tryon.reconstruct.tshirt import TeeParams, fit_tee_to_body, scale_tee_params_xy
 
 log = logging.getLogger(__name__)
 
@@ -106,15 +106,17 @@ def load_halo_garment(
     params = TeeParams.from_dict(ex["tee_params"])
     panel = g.panel
     size_k = 1.0
+    fit = None
     if ex.get("fit_mode") == "fit_to_body":
-        # No tape measurement was given: keep the photographed proportions and size the chest to
-        # this wearer's calibrated chest + ease (the hash was checked on the stored panel above).
-        size_k = fit_chest_flat_m(profile) / max(float(ex["chest_flat_m"]), 1e-3)
-        if abs(size_k - 1.0) > 1e-4:
-            params = scale_tee_params(params, size_k)
-            panel = panel.copy()
-            panel[:, :2] *= np.float32(size_k)
-    if abs(size_k - 1.0) <= 1e-4 and _profile_close(profile, ex.get("reference_profile", {})):
+        # No tape measurement: fit the photographed garment to this wearer's measured body
+        # (shoulders, chest, hip line from the pose landmarks). Hash was checked on the stored panel.
+        fit = fit_tee_to_body(params, float(ex["chest_flat_m"]), profile)
+        params = scale_tee_params_xy(params, fit.kx, fit.ky)
+        panel = panel.copy()
+        panel[:, 0] *= np.float32(fit.kx)
+        panel[:, 1] *= np.float32(fit.ky)
+        size_k = float(np.sqrt(fit.kx * fit.ky))
+    if fit is None and _profile_close(profile, ex.get("reference_profile", {})):
         positions, normals = g.positions, g.normals
     else:
         posed = pose_geometry(
@@ -160,7 +162,7 @@ def load_halo_garment(
         cache_path=glb_path,
     )
     log.info(
-        "Loaded HALO garment %s (%d verts, %d tris, fit=%s, size x%.3f, length %.1f cm) from %s",
+        "Loaded HALO garment %s (%d verts, %d tris, fit=%s, scale x%.3f, length %.1f cm) from %s",
         mesh.name,
         v,
         len(g.indices),

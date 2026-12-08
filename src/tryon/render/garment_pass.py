@@ -74,8 +74,8 @@ class GarmentRenderPass:
             fragment_shader=(SHADER_DIR / "garment.frag").read_text(encoding="utf-8"),
         )
         self._items: list[_GpuGarment] = []
-        self.frames_drawn = 0  # garment draws (diagnostics for the session summary)
-        self.frames_hidden_low_vis = 0  # draws skipped because the body part was not visible
+        # Diagnostics for the session summary, per garment type: draws vs skips (part not visible).
+        self.draw_counts: dict[str, list[int]] = {}
         self._rig = GarmentRig(default_body_profile())
         self._mask_tex: moderngl.Texture | None = None
         self._mask_size: tuple[int, int] = (0, 0)
@@ -272,10 +272,11 @@ class GarmentRenderPass:
         self._prog["u_bend_factors"].value = compute_arm_bend_factors(joints_cam, vis)
 
         for item in self._items:
+            counts = self.draw_counts.setdefault(item.mesh.garment_type, [0, 0])
             if not self._should_draw(item.mesh.garment_type, vis):
-                self.frames_hidden_low_vis += 1
+                counts[1] += 1
                 continue
-            self.frames_drawn += 1
+            counts[0] += 1
             skin_mats = item.rig.compute_skin_matrices(joints_cam, visibility=vis)
             self._prog["u_bones"].write(to_gl_matrix_array(skin_mats, pad_to=MAX_SHADER_BONES))
             self._prog["u_color"].value = item.color

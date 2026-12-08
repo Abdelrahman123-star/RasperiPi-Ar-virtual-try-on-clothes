@@ -267,14 +267,18 @@ def _handle_calibration(
     state: BodyState | None,
     profile_path: Path,
     worker: InferenceWorker,
+    persist: bool = True,
 ) -> BodyProfile | None:
     if state is None or not calibrator.active:
         return None
     new_profile = calibrator.update(state)
     if new_profile is not None:
-        new_profile.save(profile_path)
         worker.set_profile(new_profile)
-        log.info("Saved calibrated body profile to %s: %s", profile_path, new_profile)
+        if persist:
+            new_profile.save(profile_path)
+            log.info("Saved calibrated body profile to %s: %s", profile_path, new_profile)
+        else:
+            log.info("Auto-calibrated body (kept in memory only): %s", new_profile)
     return new_profile
 
 
@@ -478,6 +482,11 @@ def _run_gl_loop(
     frames_total = 0
     frames_no_body = 0  # tracking lost: garment not shown
     frames_fading = 0  # tracking lost: garment held / fading
+    # Auto-calibration: measure the person in front of the camera (pose landmarks) as soon as they
+    # face it, so garments are fitted to them without pressing C. Kept in memory only.
+    auto_calib_done = False
+    auto_calib_running = False
+    next_auto_try_s = 1.0
     loaded_profile = BodyProfile.load(profile_path)
     active_profile = loaded_profile or default_body_profile()
     if loaded_profile is None:
@@ -535,7 +544,26 @@ def _run_gl_loop(
             glide_alpha = 1.0 - math.exp(-dt_loop / smooth_tau) if smooth_tau > 1e-4 else 1.0
             state = blend_body_states(displayed_state, raw_state, glide_alpha)
             displayed_state = state
-            new_prof = _handle_calibration(calibrator, raw_state, profile_path, worker)
+            if (
+                not auto_calib_done
+                and not calibrator.active
+                and raw_state is not None
+                and now_s >= next_auto_try_s
+                and raw_state.facing_front
+                and raw_state.tracking_confidence >= 0.99
+            ):
+                calibrator.start(now_s)
+                auto_calib_running = True
+            new_prof = _handle_calibration(
+                calibrator, raw_state, profile_path, worker, persist=not auto_calib_running
+            )
+            if auto_calib_running and not calibrator.active:
+                auto_calib_running = False
+                if new_prof is not None:
+                    auto_calib_done = True
+                else:
+                    next_auto_try_s = now_s + 2.0
+                    log.info("Auto-calibration: %s", calibrator.status_message)
             if new_prof is not None:
                 active_profile = new_prof
                 outfit_label = _load_outfit(
@@ -591,6 +619,7 @@ def _run_gl_loop(
             for action in renderer.pop_actions():
                 if action == "calibrate":
                     calibrator.start(now_s)
+                    auto_calib_running = False  # manual C: saved to disk as before
                 elif action == "reset":
                     worker.request_reset()
                     displayed_state = None
@@ -666,21 +695,20 @@ def _run_gl_loop(
                         use_wardrobe,
                         halo_garment,
                     )
-            if not renderer.config.vsync:
-                sleep_s = target_period - (time.perf_counter() - loop_start)
-                if sleep_s > 0.001:
-                    time.sleep(sleep_s)
+            # Cap the loop at render.target_fps even with vsync: on a 144 Hz screen vsync alone let
+            # the loop run at 144 FPS, which holds the GIL and slows the pose thread (camera is 30 FPS).
+            sleep_s = target_period - (time.perf_counter() - loop_start)
+            if sleep_s > 0.001:
+                time.sleep(sleep_s)
     finally:
-        gs = renderer.garment_stats
         log.info(
-            "Garment visibility: frames=%d no_body=%d (%.1f%%) fading=%d (%.1f%%) drawn=%d hidden_low_vis=%d",
+            "Tracking: frames=%d no_body=%d (%.1f%%) fading=%d (%.1f%%) | garments drawn/hidden: %s",
             frames_total,
             frames_no_body,
             100.0 * frames_no_body / max(frames_total, 1),
             frames_fading,
             100.0 * frames_fading / max(frames_total, 1),
-            gs["drawn"],
-            gs["hidden_low_vis"],
+            ", ".join(f"{k} {d}/{h}" for k, (d, h) in renderer.garment_stats.items()),
         )
         sync_worker.stop()
         renderer.close()

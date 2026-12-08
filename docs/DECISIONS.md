@@ -130,3 +130,16 @@ Alternatives: keep size labels (sizes differ by brand and cut), estimate size fr
 ## D-027 Keep the top visible when one shoulder is hidden; longer tracking hold (2026-12-08)
 Decision: tops are drawn when max(L, R shoulder visibility) >= 0.30 (was min); body hold 0.60 s + fade 0.40 s (was 0.30 + 0.30). The app logs per-session counts of frames with no body, fading, drawn and hidden.
 Why: the user saw the garment "erase" while moving: turning sideways hides one shoulder, and motion blur drops single tracking frames. Counts make the effect measurable instead of guessed.
+
+## D-028 Fit reconstructed tops to the wearer's landmarks, not just scale them (2026-12-08)
+Decision: in fit_to_body mode the loader fits width and length separately from the measured body: shoulder seams 3 cm outside the shoulder joints, chest never tighter than body + 1.2 cm (flat), hem 4 cm below the MediaPipe hip line; length/width factors may differ by at most 20 % so prints are not distorted. Replaces the uniform chest scaling of D-026.
+Why: user feedback after D-026: still "a very big T-shirt" that "turns with me but does not fit me" (shoulders). Measured on a 0.32 m-shoulder profile: shoulder span 38 cm, chest 39 cm flat, length 59 cm (was 64 cm uniform, 82 cm size-M).
+Alternatives: keep photographed length (long shirts stay dress-like on short torsos), per-vertex shrink-wrap to the body (needs a body surface we do not track).
+
+## D-029 Automatic in-memory body calibration at session start (2026-12-08)
+Decision: the GL loop starts the existing BodyCalibrator by itself when a front-facing, fully tracked person is seen, retries every 2 s until it succeeds, then refits the garments. The result stays in memory; only the manual C key still saves body_profile.json.
+Why: the user never pressed C, so garments were fitted to the default body. Keeping auto results in memory avoids writing data about whoever stands in front of the mirror.
+
+## D-030 Render loop capped at render.target_fps even with vsync (2026-12-08)
+Decision: the loop sleeps to target_fps (60) regardless of vsync.
+Why: on the 144 Hz laptop screen vsync allowed ~141-144 FPS against a 30 FPS camera; the extra frames hold the GIL in moderngl calls and slow pose inference (PROGRESS 2026-12-08). Effect to be measured in the next live session.

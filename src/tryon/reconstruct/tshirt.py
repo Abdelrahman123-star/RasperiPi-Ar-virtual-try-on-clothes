@@ -42,6 +42,9 @@ ARM_RADIUS_M = 0.05
 # "Fit to me" sizing (no tape measurement): the garment's flat chest = the wearer's half chest
 # circumference + this ease, i.e. ~7 cm of room around the chest (a regular-fit T-shirt).
 FIT_EASE_FLAT_M = 0.035
+# Fitted sizing from the camera's body landmarks (see fit_tee_to_body).
+FIT_SHOULDER_MARGIN_M = 0.03  # shoulder seam this far outside each shoulder joint (deltoid)
+HEM_BELOW_HIP_M = 0.04  # regular T-shirt hem a little below the hip joints
 
 
 def _smoothstep(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
@@ -222,45 +225,92 @@ def build_tee_params(mask: np.ndarray, lm: TeeLandmarks, scale: float, front_nec
     )
 
 
-def scale_tee_params(p: TeeParams, k: float) -> TeeParams:
-    """Uniformly resize the garment (about the shoulder-point level, Y_g = 0) by factor k."""
+def scale_tee_params_xy(p: TeeParams, kx: float, ky: float) -> TeeParams:
+    """Resize the garment by kx (width) and ky (length) about the shoulder-point level (Y_g = 0)."""
+    a = np.array([kx, ky])
 
-    def sv(v: list[float]) -> list[float]:
-        return [float(x) * k for x in v]
+    def xs(v: list[float]) -> list[float]:
+        return [float(x) * kx for x in v]
 
-    def sp(s: SleeveParams) -> SleeveParams:
+    def ys(v: list[float]) -> list[float]:
+        return [float(y) * ky for y in v]
+
+    def pt(q: tuple[float, float]) -> tuple[float, float]:
+        return (float(q[0] * kx), float(q[1] * ky))
+
+    def sp(sl: SleeveParams) -> SleeveParams:
+        ax = a * np.asarray(sl.axis)
+        k_s = float(np.linalg.norm(ax))
+        ax /= max(k_s, 1e-9)
+        up = np.array([-ax[1], ax[0]])
+        if up[1] < 0:
+            up = -up
+        k_r = float(abs((a * np.asarray(sl.up)) @ up))  # width scale across the sleeve
         return SleeveParams(
-            mid=(s.mid[0] * k, s.mid[1] * k),
-            shoulder=(s.shoulder[0] * k, s.shoulder[1] * k),
-            armpit=(s.armpit[0] * k, s.armpit[1] * k),
-            axis=s.axis,
-            up=s.up,
-            length_m=s.length_m * k,
-            prof_s=sv(s.prof_s),
-            prof_lo=sv(s.prof_lo),
-            prof_hi=sv(s.prof_hi),
+            mid=pt(sl.mid),
+            shoulder=pt(sl.shoulder),
+            armpit=pt(sl.armpit),
+            axis=(float(ax[0]), float(ax[1])),
+            up=(float(up[0]), float(up[1])),
+            length_m=sl.length_m * k_s,
+            prof_s=[float(v) * k_s for v in sl.prof_s],
+            prof_lo=[float(v) * k_r for v in sl.prof_lo],
+            prof_hi=[float(v) * k_r for v in sl.prof_hi],
         )
 
     return TeeParams(
-        scale_m_per_px=p.scale_m_per_px * k,
+        scale_m_per_px=p.scale_m_per_px * math.sqrt(kx * ky),
         center_x_px=p.center_x_px,
         ref_y_px=p.ref_y_px,
-        prof_y=sv(p.prof_y),
-        prof_c=sv(p.prof_c),
-        prof_w=sv(p.prof_w),
-        top_x=sv(p.top_x),
-        top_front=sv(p.top_front),
-        top_back=sv(p.top_back),
-        neck_half_m=p.neck_half_m * k,
-        neck_center_m=p.neck_center_m * k,
-        hem_y_m=p.hem_y_m * k,
-        top_y_m=p.top_y_m * k,
-        armpit_y_m=p.armpit_y_m * k,
+        prof_y=ys(p.prof_y),
+        prof_c=xs(p.prof_c),
+        prof_w=xs(p.prof_w),
+        top_x=xs(p.top_x),
+        top_front=ys(p.top_front),
+        top_back=ys(p.top_back),
+        neck_half_m=p.neck_half_m * kx,
+        neck_center_m=p.neck_center_m * kx,
+        hem_y_m=p.hem_y_m * ky,
+        top_y_m=p.top_y_m * ky,
+        armpit_y_m=p.armpit_y_m * ky,
         sleeve_l=sp(p.sleeve_l),
         sleeve_r=sp(p.sleeve_r),
-        armhole_band_m=p.armhole_band_m * k,
+        armhole_band_m=p.armhole_band_m * math.sqrt(kx * ky),
         bind_arm_angle_deg=p.bind_arm_angle_deg,
     )
+
+
+def scale_tee_params(p: TeeParams, k: float) -> TeeParams:
+    """Uniformly resize the garment (about the shoulder-point level, Y_g = 0) by factor k."""
+    return scale_tee_params_xy(p, k, k)
+
+
+@dataclass
+class BodyFit:
+    kx: float  # width factor applied to the photographed garment
+    ky: float  # length factor
+    shoulder_span_m: float  # fitted garment shoulder-point span
+    chest_flat_m: float
+    length_m: float  # shoulder point to hem
+
+
+def fit_tee_to_body(p: TeeParams, chest_flat_m: float, profile: BodyProfile) -> BodyFit:
+    """Fit a photographed T-shirt to a measured body (from the camera's pose landmarks).
+
+    * width: shoulder seams sit just outside the wearer's shoulder joints, but the chest is never
+      tighter than the body + 1.2 cm (flat);
+    * length: the hem lands on the wearer's hip line (MediaPipe hip joints) + HEM_BELOW_HIP_M;
+    * the print keeps its look: length/width factors may differ by at most +-20 %.
+    """
+    span = float(p.sleeve_l.shoulder[0] - p.sleeve_r.shoulder[0])
+    kx_sh = (profile.shoulder_width_m + 2.0 * FIT_SHOULDER_MARGIN_M) / max(span, 1e-3)
+    kx_min = (body_chest_flat_m(profile) + 0.012) / max(chest_flat_m, 1e-3)
+    kx = max(kx_sh, kx_min)
+    # Y_g = 0 is the shoulder-point level, placed SHOULDER_SEAM_ABOVE_JOINT_M above the shoulder
+    # joints; the hip joints are torso_length below the shoulder joints.
+    hem_target = -(profile.torso_length_m + SHOULDER_SEAM_ABOVE_JOINT_M + HEM_BELOW_HIP_M)
+    ky = float(np.clip(hem_target / min(p.hem_y_m, -1e-3), 0.8 * kx, 1.2 * kx))
+    return BodyFit(kx, ky, span * kx, chest_flat_m * kx, (p.top_y_m - p.hem_y_m) * ky)
 
 
 def body_chest_flat_m(profile: BodyProfile) -> float:

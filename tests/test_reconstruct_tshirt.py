@@ -159,8 +159,15 @@ def test_cached_rerun_and_missing_photo(item: Path, tmp_path: Path) -> None:
         reconstruct_tshirt(tmp_path, out_root=tmp_path / "w", preview=False)
 
 
-def test_fit_to_body_sizes_chest_to_wearer(pair, tmp_path: Path) -> None:  # noqa: ANN001
-    from tryon.reconstruct.tshirt import TeeParams, fit_chest_flat_m
+def test_fit_to_body_uses_shoulders_chest_and_hips(pair, tmp_path: Path) -> None:  # noqa: ANN001
+    from tryon.reconstruct.tshirt import (
+        FIT_SHOULDER_MARGIN_M,
+        HEM_BELOW_HIP_M,
+        SHOULDER_SEAM_ABOVE_JOINT_M,
+        TeeParams,
+        body_chest_flat_m,
+        fit_tee_to_body,
+    )
 
     inp = tmp_path / "in"
     inp.mkdir()
@@ -170,17 +177,21 @@ def test_fit_to_body_sizes_chest_to_wearer(pair, tmp_path: Path) -> None:  # noq
     assert res.status == "valid"
     ex = read_halo_glb(res.out_dir / "garment.glb").extras
     assert ex["fit_mode"] == "fit_to_body"
-    small = replace(default_body_profile(), shoulder_width_m=0.32, hip_width_m=0.28, torso_length_m=0.46)
-    mesh_d, _ = load_halo_garment(res.out_dir, default_body_profile())
-    mesh_s, _ = load_halo_garment(res.out_dir, small)
-    # smaller wearer -> proportionally smaller garment (same photographed proportions)
-    k = fit_chest_flat_m(small) / fit_chest_flat_m(default_body_profile())
-    h_d = np.ptp(mesh_d.positions[:, 1])
-    h_s = np.ptp(mesh_s.positions[:, 1])
-    assert abs(h_s / h_d - k) < 0.03
     p = TeeParams.from_dict(ex["tee_params"])
-    assert abs(ex["chest_flat_m"] - fit_chest_flat_m(default_body_profile())) < 1e-3
-    assert p.hem_y_m < 0
+    small = replace(default_body_profile(), shoulder_width_m=0.32, hip_width_m=0.28, torso_length_m=0.46)
+    for prof in (default_body_profile(), small):
+        fit = fit_tee_to_body(p, ex["chest_flat_m"], prof)
+        assert fit.chest_flat_m >= body_chest_flat_m(prof) + 0.012 - 1e-6  # never tighter than the body
+        assert fit.shoulder_span_m >= prof.shoulder_width_m + 2 * FIT_SHOULDER_MARGIN_M - 1e-6
+        if abs(fit.ky / fit.kx - 1.0) < 0.199:  # not clamped: hem lands on the hip line
+            hem_y = prof.torso_length_m + SHOULDER_SEAM_ABOVE_JOINT_M + p.hem_y_m * fit.ky
+            assert abs(hem_y + HEM_BELOW_HIP_M) < 1e-6
+        mesh, _ = load_halo_garment(res.out_dir, prof)
+        # loader output follows the fit: lowest torso point near the hip line (bind hips at y = 0)
+        assert abs(float(mesh.positions[:, 1].min()) + HEM_BELOW_HIP_M) < 0.05
+    big_fit = fit_tee_to_body(p, ex["chest_flat_m"], default_body_profile())
+    small_fit = fit_tee_to_body(p, ex["chest_flat_m"], small)
+    assert small_fit.length_m < big_fit.length_m and small_fit.chest_flat_m < big_fit.chest_flat_m
 
 
 def test_top_stays_visible_with_one_shoulder_hidden() -> None:
