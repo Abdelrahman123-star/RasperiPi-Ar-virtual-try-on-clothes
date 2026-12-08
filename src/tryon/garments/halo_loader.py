@@ -26,6 +26,7 @@ from tryon.body import BodyProfile
 from tryon.garments.mesh import MAX_GARMENT_VERTICES, GarmentMesh, GarmentMetadata
 from tryon.garments.skeleton import BONE_NAMES
 from tryon.garments.textures import GarmentTexture
+from tryon.reconstruct.dress import DressParams, fit_dress_to_body, scale_dress_params_xy
 from tryon.reconstruct.geometry import DEFAULT_THICKNESS_M, pose_geometry
 from tryon.reconstruct.gltf_io import HALO_FORMAT, read_halo_glb
 from tryon.reconstruct.trousers import TrouserParams, fit_trousers_to_body, scale_trouser_params_xy
@@ -33,9 +34,9 @@ from tryon.reconstruct.tshirt import TeeParams, fit_tee_to_body, scale_tee_param
 
 log = logging.getLogger(__name__)
 
-SUPPORTED_CATEGORIES = ("tshirt", "jeans")
+SUPPORTED_CATEGORIES = ("tshirt", "jeans", "jacket", "dress")
 # renderer garment type per category: "pants" gets the hips/knees visibility rule and no torso morph
-_RUNTIME_TYPE = {"tshirt": "tshirt", "jeans": "pants"}
+_RUNTIME_TYPE = {"tshirt": "tshirt", "jeans": "pants", "jacket": "jacket", "dress": "dress"}
 
 
 class HaloGarmentError(ValueError):
@@ -110,10 +111,14 @@ def load_halo_garment(
     ids = joint_to_bone[ids]
 
     is_bottom = category == "jeans"
-    params: TeeParams | TrouserParams
-    params = (
-        TrouserParams.from_dict(ex["trouser_params"]) if is_bottom else TeeParams.from_dict(ex["tee_params"])
-    )
+    is_dress = category == "dress"
+    params: TeeParams | TrouserParams | DressParams
+    if is_bottom:
+        params = TrouserParams.from_dict(ex["trouser_params"])
+    elif is_dress:
+        params = DressParams.from_dict(ex["dress_params"])
+    else:
+        params = TeeParams.from_dict(ex["tee_params"])
     panel = g.panel
     size_k = 1.0
     kx = ky = None
@@ -125,6 +130,9 @@ def load_halo_garment(
             tfit = fit_trousers_to_body(params, profile)
             kx, ky = tfit.kx, tfit.ky
             params = scale_trouser_params_xy(params, kx, ky)
+        elif isinstance(params, DressParams):  # waist on the waist, fitted bust, hem above the ankles
+            kx, ky = fit_dress_to_body(params, profile)
+            params = scale_dress_params_xy(params, kx, ky)
         else:
             fit = fit_tee_to_body(params, float(ex["chest_flat_m"]), profile)
             kx, ky = fit.kx, fit.ky
@@ -146,9 +154,15 @@ def load_halo_garment(
         category=category,
         semantic_source="halo_reconstruct",
         calibration_status="photo_reconstruction",
-        regions=("hips", "left_leg", "right_leg") if is_bottom else ("torso", "left_sleeve", "right_sleeve"),
-        has_left_sleeve=not is_bottom,
-        has_right_sleeve=not is_bottom,
+        regions=(
+            ("hips", "left_leg", "right_leg")
+            if is_bottom
+            else ("torso", "hips")
+            if is_dress
+            else ("torso", "left_sleeve", "right_sleeve")
+        ),
+        has_left_sleeve=not (is_bottom or is_dress),
+        has_right_sleeve=not (is_bottom or is_dress),
         has_hem=True,
         has_neckline=not is_bottom,
         source_vertex_count=v,
@@ -206,6 +220,7 @@ def read_item_status(item_dir: Path) -> dict:
 
 LAYER_TOP_OFFSET_M = 0.004  # top moves out along its normals (renderer offset)
 LAYER_TUCK_M = 0.008  # bottom's waist region moves in toward the body axis (geometry)
+LAYER_OUTER_OFFSET_M = 0.010  # outer layer (jacket) extra offset over a T-shirt (thick fabric)
 
 
 def layer_outfit(meshes: list[GarmentMesh]) -> list[GarmentMesh]:
@@ -218,12 +233,20 @@ def layer_outfit(meshes: list[GarmentMesh]) -> list[GarmentMesh]:
     inner shell (plain inside colour) out through the photo-textured outer shell.
     """
     layers = {m.layer for m in meshes}
-    if not (0 in layers and any(layer > 0 for layer in layers)):
+    if len(layers) < 2:
         return list(meshes)
+    has_bottom = 0 in layers
+    has_mid = any(0 < layer < 2 for layer in layers)
     out = []
     for m in meshes:
         if m.layer > 0:
-            out.append(replace(m, normal_offset_m=m.normal_offset_m + LAYER_TOP_OFFSET_M))
+            off = LAYER_TOP_OFFSET_M if has_bottom else 0.0
+            if m.layer >= 2 and has_mid:  # jacket over a T-shirt
+                off += LAYER_OUTER_OFFSET_M
+            out.append(replace(m, normal_offset_m=m.normal_offset_m + off) if off else m)
+            continue
+        if not has_bottom:
+            out.append(m)
             continue
         if m.layer < 0 or m.garment_type not in ("pants", "shorts"):
             out.append(m)

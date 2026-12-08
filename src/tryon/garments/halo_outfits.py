@@ -33,7 +33,7 @@ OUTFITS_FILENAME = "outfits.json"
 # body slots each category covers; one garment per slot is worn (a dress covers top and bottom)
 _SLOTS = {
     "tshirt": ("top",),
-    "jacket": ("top",),
+    "jacket": ("outer",),  # over a T-shirt in outfits.json; on its own a top in the auto rules
     "jeans": ("bottom",),
     "dress": ("top", "bottom"),
 }

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from tryon.body import BodyProfile
+from tryon.reconstruct.dress import DressParams, wrap_dress
 from tryon.reconstruct.panels import LABEL_SEAM, OPEN_LABELS, PanelMesh
 from tryon.reconstruct.trousers import TrouserParams, wrap_trousers
 from tryon.reconstruct.tshirt import TeeParams, wrap_tee, zip_seams
@@ -39,7 +40,7 @@ def _boundary_edges(tri: np.ndarray) -> np.ndarray:
     return e[cnt[inv.ravel()] == 1]
 
 
-def build_topology(pm: PanelMesh, params: TeeParams | TrouserParams) -> GarmentGeometry:
+def build_topology(pm: PanelMesh, params: TeeParams | TrouserParams | DressParams) -> GarmentGeometry:
     """Outer front/back shells + inner shell + rims at the openings (topology only)."""
     xy = params.px_to_garment(pm.points_px)
     blocks, tris, offset = [], [], 0
@@ -121,7 +122,7 @@ class Posed:
 def pose_geometry(
     panel: np.ndarray,
     indices: np.ndarray,
-    params: TeeParams | TrouserParams,
+    params: TeeParams | TrouserParams | DressParams,
     profile: BodyProfile,
     thickness: float = DEFAULT_THICKNESS_M,
 ) -> Posed:
@@ -135,6 +136,8 @@ def pose_geometry(
     label = panel[:n_outer, 3].astype(np.int64)
     if isinstance(params, TrouserParams):
         wr = wrap_trousers(xy, side, params, profile)
+    elif isinstance(params, DressParams):
+        wr = wrap_dress(xy, side, params, profile)
     else:
         wr = wrap_tee(xy, side, params, profile)
     pos = wr.positions.astype(np.float64)

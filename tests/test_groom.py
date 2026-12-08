@@ -14,7 +14,7 @@ from tryon.garments.halo_loader import load_halo_garment
 from tryon.garments.skeleton import default_body_profile
 from tryon.reconstruct.gltf_io import read_halo_glb
 from tryon.reconstruct.groom import FABRICS, groom_cell
-from tryon.reconstruct.images import clean_texture_mask
+from tryon.reconstruct.images import EDGE_TRIM_PX, clean_texture_mask
 from tryon.reconstruct.pipeline import ScaleInput, reconstruct_tshirt
 
 PX_PER_M = 1000.0  # 1 mm per pixel
@@ -78,7 +78,8 @@ def test_clean_texture_mask_drops_background_fringe_keeps_edge_details() -> None
     rgb[100:200, 40:46] = (196, 180, 150)  # carpet fringe inside the outline on the left edge
     out = clean_texture_mask(rgb, mask)
     assert np.count_nonzero(out[100:200, 40:46]) < 0.2 * 600  # fringe dropped
-    assert np.count_nonzero(out[31:44, 50:190]) > 0.95 * 13 * 140  # waistband kept
+    t = EDGE_TRIM_PX  # documented texture-only edge trim
+    assert np.count_nonzero(out[30 + t : 44, 50:190]) > 0.95 * (14 - t) * 140  # waistband kept
     assert np.count_nonzero(out[60:240, 60:180]) == 180 * 120  # interior untouched
 
 

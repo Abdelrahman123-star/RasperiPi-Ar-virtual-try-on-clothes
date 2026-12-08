@@ -86,6 +86,12 @@ def detect_tee_landmarks(mask: np.ndarray, front_gray: np.ndarray) -> TeeLandmar
         r = _row_run(m[y], icx)
         if r is not None:
             runs[y] = r
+    if not runs:
+        raise ValueError("no garment at the centre column")
+    # Garment height is measured down the centre column: long sleeves (jackets) can hang below the
+    # hem. For T-shirts the hem is the lowest row anyway, so nothing changes for them.
+    y1 = max(runs)
+    height = y1 - y0
     lower = [runs[y] for y in range(y0 + int(0.55 * height), y0 + int(0.92 * height)) if y in runs]
     if len(lower) < 10:
         raise ValueError("no torso found below the sleeves")

@@ -15,7 +15,13 @@ import logging
 import sys
 from pathlib import Path
 
-from tryon.reconstruct.pipeline import ReconstructionError, ScaleInput, reconstruct_all, reconstruct_garment
+from tryon.reconstruct.pipeline import (
+    CATEGORIES,
+    ReconstructionError,
+    ScaleInput,
+    reconstruct_all,
+    reconstruct_garment,
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -33,7 +39,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument(
         "--category",
-        choices=("auto", "tshirt", "jeans"),
+        choices=("auto", *CATEGORIES),
         default="auto",
         help="garment type (default: detect)",
     )

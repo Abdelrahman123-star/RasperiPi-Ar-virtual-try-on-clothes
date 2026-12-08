@@ -32,7 +32,7 @@ def wardrobe(tmp_path: Path) -> Path:
     _fake_item(w, "tshirt_002", "tshirt")
     _fake_item(w, "jeans_001", "jeans")
     _fake_item(w, "jeans_bad", "jeans", status="invalid")
-    _fake_item(w, "dress_011", "dress")
+    _fake_item(w, "coat_9", "coat")  # no template for coats
     return w
 
 
@@ -45,7 +45,7 @@ def test_outfits_file_in_order_and_unwearable_items_skipped(wardrobe: Path) -> N
         wardrobe,
         [
             {"name": "casual", "items": ["tshirt_001", "jeans_001"]},
-            {"name": "evening", "items": ["dress_011"]},  # unsupported type -> whole outfit dropped
+            {"name": "evening", "items": ["coat_9"]},  # unsupported type -> whole outfit dropped
             {"name": "half", "items": ["tshirt_002", "missing_item", "jeans_bad"]},
         ],
     )
@@ -167,13 +167,15 @@ def test_outfits_flag_needs_gl_and_excludes_halo_garment(tmp_path: Path) -> None
         ("jeans_001", "jeans"),
         ("Trousers-2", "jeans"),
         ("item_7", None),
+        ("jacket_001", "jacket"),
+        ("Dress_011", "dress"),
     ],
 )
 def test_category_from_folder_name(name: str, expected: str | None) -> None:
     assert category_from_name(name) == expected
 
 
-@pytest.mark.parametrize("name", ["dress_011", "jacket_001", "Shirt_3", "hoodie"])
+@pytest.mark.parametrize("name", ["coat_011", "skirt_001", "Shirt_3", "hoodie"])
 def test_unsupported_folder_names_are_reported(name: str) -> None:
     with pytest.raises(ReconstructionError, match="not supported yet"):
         category_from_name(name)
@@ -187,15 +189,15 @@ def test_build_all_builds_good_folders_and_skips_bad_ones(tmp_path: Path) -> Non
     Image.fromarray(front).save(good / "front.png")
     Image.fromarray(back).save(good / "back.png")
     (inputs / "empty_item").mkdir()  # no photos
-    (inputs / "dress_011").mkdir()  # unsupported type (photos not even needed)
+    (inputs / "skirt_011").mkdir()  # unsupported type (photos not even needed)
 
     entries = {e.name: e for e in reconstruct_all(inputs, out_root=out, preview=False)}
-    assert set(entries) == {"jeans_042", "empty_item", "dress_011"}
+    assert set(entries) == {"jeans_042", "empty_item", "skirt_011"}
     assert entries["jeans_042"].result is not None
     assert entries["jeans_042"].result.status == "valid"
     assert (out / "jeans_042" / "garment.glb").is_file()
     assert entries["empty_item"].result is None and "no 'front" in entries["empty_item"].message
-    assert entries["dress_011"].result is None and "not supported" in entries["dress_011"].message
+    assert entries["skirt_011"].result is None and "not supported" in entries["skirt_011"].message
 
     again = {e.name: e for e in reconstruct_all(inputs, out_root=out, preview=False)}
     assert again["jeans_042"].result is not None and again["jeans_042"].result.cached
@@ -203,8 +205,8 @@ def test_build_all_builds_good_folders_and_skips_bad_ones(tmp_path: Path) -> Non
     assert [o.name for o in load_halo_outfits(out)] == ["jeans_042"]
 
 
-def test_unbuilt_jacket_says_not_supported(wardrobe: Path, caplog: pytest.LogCaptureFixture) -> None:
-    _write_outfits(wardrobe, [{"name": "jacket look", "items": ["jacket_001", "jeans_001"]}])
+def test_unbuilt_coat_says_not_supported(wardrobe: Path, caplog: pytest.LogCaptureFixture) -> None:
+    _write_outfits(wardrobe, [{"name": "coat look", "items": ["coat_001", "jeans_001"]}])
     (o,) = load_halo_outfits(wardrobe)
     assert [p.name for p in o.items] == ["jeans_001"]
-    assert "'jacket' is not supported yet" in caplog.text
+    assert "'coat' is not supported yet" in caplog.text

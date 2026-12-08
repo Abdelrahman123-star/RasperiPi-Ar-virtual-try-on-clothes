@@ -360,6 +360,9 @@ def _min_dist(lab: np.ndarray, centers: np.ndarray) -> np.ndarray:
     return np.min(np.stack(d), axis=0)
 
 
+EDGE_TRIM_PX = 2  # texture only; the geometry keeps the full outline
+
+
 def clean_texture_mask(rgb: np.ndarray, mask: np.ndarray, band_frac: float = 0.03) -> np.ndarray:
     """Texture-only mask: drop pixels near the outline that look like the BACKGROUND.
 
@@ -387,4 +390,8 @@ def clean_texture_mask(rgb: np.ndarray, mask: np.ndarray, band_frac: float = 0.0
     drop = (m > 0) & ~interior & (d_bg < 0.7 * d_fg) & (d_bg < 30.0)
     out = np.where(drop, 0, m).astype(np.uint8)
     out = cv2.morphologyEx(out, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    # Anti-aliased outline pixels are half garment, half background: neither palette claims them.
+    # On high contrast (black dress on white) they showed as white specks along the side seams, so
+    # the texture mask stops EDGE_TRIM_PX inside; the atlas fill extends the garment colour there.
+    out = cv2.erode(out, np.ones((3, 3), np.uint8), iterations=EDGE_TRIM_PX)
     return (_largest_component(out * 255) > 0).astype(np.uint8) * 255

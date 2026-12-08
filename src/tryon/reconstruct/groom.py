@@ -56,6 +56,24 @@ FABRICS = {
         crease_sigma_mm=8.0,
         relief_sigma_mm=(0.6, 3.0),
     ),
+    # jackets: woven/heavier fabric (denim, canvas, leather look). Fold shading is partly design
+    # (structured seams, yokes), so creases are evened out moderately; seams/pockets get relief.
+    "jacket": FabricLook(
+        roughness=0.84,
+        relief_strength=1.6,
+        crease_removal=0.5,
+        crease_sigma_mm=6.0,
+        relief_sigma_mm=(0.6, 2.5),
+    ),
+    # dresses: often light, draped fabric (lace, chiffon, jersey); shop photos are evenly lit, so
+    # mostly mild crease evening and fine relief (lace, seams)
+    "dress": FabricLook(
+        roughness=0.88,
+        relief_strength=1.0,
+        crease_removal=0.5,
+        crease_sigma_mm=4.0,
+        relief_sigma_mm=(0.5, 1.5),
+    ),
 }
 LIGHT_SIGMA_M = 0.06  # large-scale illumination (room light gradient)
 MAX_GAIN, MIN_GAIN = 1.7, 0.6

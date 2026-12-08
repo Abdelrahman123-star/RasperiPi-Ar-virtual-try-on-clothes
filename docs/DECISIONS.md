@@ -188,3 +188,19 @@ Why: a laptop camera rarely sees wrists/hips/knees, so the old "all joints" rule
 ## D-041 Chest outline ratio: torso run only, reject instead of clip (2026-12-08)
 Decision: the chest ratio (outline width at chest height / shoulder-joint span) uses only the continuous outline run through the body centre, and a value outside 0.85-1.35 is discarded (not measured) instead of clipped.
 Why: user report "T-shirt fit before calibration, too big after". At the laptop the arms touch the sides, the first-to-last outline pixel included both arms, the value hit the 1.35 clip in both live calibrations, and the T-shirt was widened ~35 %. Without a valid chest sample the default 1.0 is used (what fit before).
+
+## D-042 Jacket = T-shirt template with long sleeves; orientation from the sleeve gaps (2026-12-08)
+Decision: jackets reuse the T-shirt template (its sleeve wrap and elbow weights already handle any sleeve length); upright is chosen between the T-shirt guess and its flip by where the outline splits into sleeve | body | sleeve (lower part when upright). Height for landmarks is measured down the centre column.
+Why: a new template would duplicate ~500 lines; the only failures on the real jacket were orientation (upside down) and cuffs hanging below the hem. Landmark-confidence scoring was tried first and also accepted the upside-down view.
+
+## D-043 Dress = one tube with a two-part vertical scale and partial leg following (2026-12-08)
+Decision: bodice scaled so the narrowest row is on the wearer's waist, bust width fitted (+2 cm), skirt compressed only if the hem would pass the ankles; skirt follows the thighs up to 60 % at the sides and 0 % at the centre.
+Why: shop photos (mannequin, long legs) do not have flat-lay proportions: a uniform scale made the user's dress 1.97 m long, and fitting the narrow mannequin waist made the bust 61 cm flat. Side-only leg weights keep two bones per vertex, so the centre front cannot tear. No cloth simulation (Pi budget).
+
+## D-044 Outline edges are exempt from the strict-mesh midpoint test (2026-12-08)
+Decision: in `mesh_outline(strict_edges=True)` the midpoint check applies only to edges that bridge the shape, not to edges between neighbouring outline points.
+Why: on concave stretches (dress waist) the chord midpoint lies just outside the mask, the triangle was dropped and front + back notches formed see-through diamonds. The hole check did not see them (both corners are outline points). Bridging across slits (jeans legs) is still rejected.
+
+## D-045 Texture mask stops 2 px inside the outline (2026-12-08)
+Decision: `clean_texture_mask` erodes its result by 2 px; the atlas fill continues the garment colour to the outline. Geometry keeps the full outline.
+Why: anti-aliased edge pixels are half background; on a black dress on white they were bright. 2 px is < 1 % of the garment width at working size.

@@ -143,7 +143,12 @@ def mesh_outline(
         mids = 0.5 * (p + np.roll(p, 1, axis=1))
         mx = np.clip(mids[..., 0].round().astype(int), 0, w - 1)
         my = np.clip(mids[..., 1].round().astype(int), 0, h - 1)
-        keep &= np.all(mask[my, mx] > 0, axis=1)
+        # ...except edges between neighbouring outline points: they ARE the outline. Along a concave
+        # stretch (a dress waist) their midpoint lies just outside the mask, which used to drop the
+        # triangle and leave a notch (see-through diamonds on the side seams of a dark dress).
+        a, b = tri, np.roll(tri, 1, axis=1)
+        outline_edge = (a < nb) & (b < nb) & (((a - b) % nb == 1) | ((b - a) % nb == 1))
+        keep &= np.all((mask[my, mx] > 0) | outline_edge, axis=1)
     return points, nb, tri[keep].astype(np.int32)
 
 

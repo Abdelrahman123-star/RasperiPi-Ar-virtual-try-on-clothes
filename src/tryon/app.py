@@ -391,18 +391,16 @@ def _load_outfit(
             halo_loaded.append(load_halo_garment(h_dir, profile, groomed=halo_groomed))
         except HaloGarmentError as exc:  # one bad item must not stop the mirror
             log.warning("Skipping photo garment %s: %s", h_dir, exc)
-    for h_mesh, h_tex in zip(
-        layer_outfit([m for m, _ in halo_loaded]), [t for _, t in halo_loaded], strict=True
-    ):
+    layered = list(zip(layer_outfit([m for m, _ in halo_loaded]), [t for _, t in halo_loaded], strict=True))
+    for h_mesh, h_tex in layered:
         if h_mesh.layer == 0:
             halo_bottom = (h_mesh, h_tex)
         else:
             halo_top = (h_mesh, h_tex)
 
-    if halo_only:
-        chosen = [h for h in (halo_bottom, halo_top) if h is not None]
-        renderer.set_garments([(m, t.dominant_color, t) for m, t in chosen], profile)
-        return " / ".join(m.name for m, _ in chosen) or "no garments yet"
+    if halo_only:  # every item of the outfit (bottom, top, jacket), drawn in layer order
+        renderer.set_garments([(m, t.dominant_color, t) for m, t in layered], profile)
+        return " / ".join(m.name for m, _ in sorted(layered, key=lambda h: h[0].layer)) or "no garments yet"
 
     # Layer 0: Bottom (HALO bottom, wardrobe bottom or built-in pants/shorts fallback).
     if halo_bottom is not None:

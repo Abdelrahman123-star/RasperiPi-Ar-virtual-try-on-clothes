@@ -39,6 +39,7 @@ TEE_BONES = {
     BONE_R_THIGH,
 }
 TROUSER_BONES = {BONE_PELVIS, BONE_L_THIGH, BONE_L_SHIN, BONE_R_THIGH, BONE_R_SHIN}
+DRESS_BONES = {BONE_SPINE, BONE_PELVIS, BONE_L_THIGH, BONE_R_THIGH}
 MAX_VERTICES = 20_000
 MAX_TEXTURE = 1024
 
@@ -153,12 +154,16 @@ def validate_tee(
     profile: BodyProfile,
     beta: np.ndarray | None = None,
     measurements_cm: dict[str, float] | None = None,
+    what: str = "T-shirt",
+    allowed_bones: set[int] | None = None,
+    height_range_m: tuple[float, float] = (0.3, 1.2),
+    length_range_cm: tuple[float, float] = (40.0, 110.0),
 ) -> ValidationReport:
+    """Upper-body garments: T-shirt, jacket (long sleeves) and dress (what/bones/ranges)."""
     r = ValidationReport()
     tri = np.asarray(indices).reshape(-1, 3)
-    if not _check_basic(
-        r, positions, normals, uvs, bone_ids, bone_w, tri, texture_shape, TEE_BONES, "T-shirt"
-    ):
+    bones = TEE_BONES if allowed_bones is None else allowed_bones
+    if not _check_basic(r, positions, normals, uvs, bone_ids, bone_w, tri, texture_shape, bones, what):
         return r
 
     # coordinate system + proportions (meters, Y-up, +Z = front)
@@ -169,8 +174,9 @@ def validate_tee(
     r.metrics.update(
         {"width_m": float(hi[0] - lo[0]), "height_m": float(hi[1] - lo[1]), "depth_m": float(hi[2] - lo[2])}
     )
-    if not (0.3 < hi[1] - lo[1] < 1.2):
-        r.errors.append(f"height {hi[1] - lo[1]:.2f} m is not a T-shirt (expected 0.3-1.2 m)")
+    h0, h1 = height_range_m
+    if not (h0 < hi[1] - lo[1] < h1):
+        r.errors.append(f"height {hi[1] - lo[1]:.2f} m is not a {what} (expected {h0}-{h1} m)")
     if not (0.35 < hi[0] - lo[0] < 1.6):
         r.errors.append(f"width {hi[0] - lo[0]:.2f} m is implausible")
     if abs(float(outer[:, 0].mean())) > 0.04:
@@ -211,7 +217,7 @@ def validate_tee(
         length = measurements_cm.get("body_length_cm", 0.0)
         if not (30 <= chest <= 85):
             r.errors.append(f"flat chest width {chest:.1f} cm is implausible (check the scale input)")
-        if not (40 <= length <= 110):
+        if not (length_range_cm[0] <= length <= length_range_cm[1]):
             r.errors.append(f"body length {length:.1f} cm is implausible (check the scale input)")
     return r
 
