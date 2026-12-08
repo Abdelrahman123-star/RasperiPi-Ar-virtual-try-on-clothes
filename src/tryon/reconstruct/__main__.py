@@ -1,8 +1,11 @@
 """CLI: python -m tryon.reconstruct <folder with front + back photos> [--try-on]
+     python -m tryon.reconstruct --all [<folder of item folders>]
 
 Builds data/wardrobe/<item_id>/ (garment.glb, metadata.json, cloth sidecar, textures, preview)
 fully offline. T-shirt or jeans is detected from the outline (or set with --category). With
 --try-on it then opens the live AR mirror wearing the new garment (plus any --wear-with items).
+With --all every sub-folder of data/test_inputs/ is built as data/wardrobe/<folder name>/; the
+garment type comes from the folder name (tshirt_*, jeans_*) and unsupported types are reported.
 """
 
 from __future__ import annotations
@@ -12,13 +15,21 @@ import logging
 import sys
 from pathlib import Path
 
-from tryon.reconstruct.pipeline import ReconstructionError, ScaleInput, reconstruct_garment
+from tryon.reconstruct.pipeline import ReconstructionError, ScaleInput, reconstruct_all, reconstruct_garment
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m tryon.reconstruct", description=__doc__)
     ap.add_argument(
-        "input_dir", type=Path, help="folder with a front and a back photo (names containing front/back)"
+        "input_dir",
+        type=Path,
+        nargs="?",
+        default=None,
+        help="folder with a front and a back photo (names containing front/back); "
+        "with --all: the folder of item folders (default data/test_inputs/)",
+    )
+    ap.add_argument(
+        "--all", action="store_true", help="build every item folder (item id = folder name); skips failures"
     )
     ap.add_argument(
         "--category",
@@ -57,6 +68,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--source", default=None, help="camera index or video file for --try-on")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    if args.all:
+        return _build_all(args)
+    if args.input_dir is None:
+        ap.error("give a photo folder, or --all")
 
     try:
         res = reconstruct_garment(
@@ -90,6 +105,29 @@ def main(argv: list[str] | None = None) -> int:
             app_argv += ["--source", args.source]
         return int(app_main(app_argv) or 0)
     return 0
+
+
+def _build_all(args: argparse.Namespace) -> int:
+    if args.try_on or args.item_id or args.category != "auto":
+        print("--all ignores --try-on, --item-id and --category", file=sys.stderr)
+    try:
+        entries = reconstruct_all(
+            args.input_dir,
+            out_root=args.out_root,
+            force=args.force,
+            preview=not args.no_preview,
+            groom=not args.no_groom,
+        )
+    except ReconstructionError as exc:
+        print(f"FAILED: {exc}", file=sys.stderr)
+        return 2
+    ok = 0
+    for e in entries:
+        wearable = e.result is not None and e.result.status == "valid"
+        ok += wearable
+        print(f"  {'OK  ' if wearable else 'SKIP'} {e.name:<24} {e.message}")
+    print(f"{ok}/{len(entries)} items wearable. Try on: python -m tryon.app --mode gl --standalone --outfits")
+    return 0 if ok else 3
 
 
 if __name__ == "__main__":

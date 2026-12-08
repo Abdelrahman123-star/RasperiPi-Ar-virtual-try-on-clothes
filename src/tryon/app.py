@@ -45,7 +45,8 @@ from tryon.garments import (
     resolve_garment_mapping,
     texture_spec_from_item,
 )
-from tryon.garments.halo_loader import layer_outfit, load_halo_garment
+from tryon.garments.halo_loader import HaloGarmentError, layer_outfit, load_halo_garment
+from tryon.garments.halo_outfits import HaloOutfit, load_halo_outfits
 from tryon.pose import PoseTracker, compute_inference_size, create_pose_tracker
 from tryon.render import ModernGLRenderer, create_renderer
 from tryon.segmentation import SegmentationPipeline, create_segmentation_pipeline
@@ -60,6 +61,10 @@ log = logging.getLogger(__name__)
 # Demo top types ([T] switches) and Phase 5 textured style presets ([G] cycles).
 _TOP_TYPES: tuple[str, ...] = ("tshirt", "longsleeve")
 _TEXTURE_PRESETS = default_phase5_presets()
+
+
+# --outfits without a file name: data/wardrobe/outfits.json if present, else one outfit per item
+WARDROBE_OUTFITS_DEFAULT = Path("data/wardrobe/outfits.json")
 
 
 def _parse_source(value: str | int) -> int | str:
@@ -374,7 +379,12 @@ def _load_outfit(
     # own loader (generated weights + photo atlas, refit to this body, no auto-skin).
     halo_top: tuple[Any, Any] | None = None
     halo_bottom: tuple[Any, Any] | None = None
-    halo_loaded = [load_halo_garment(h_dir, profile, groomed=halo_groomed) for h_dir in halo_garment or []]
+    halo_loaded = []
+    for h_dir in halo_garment or []:
+        try:
+            halo_loaded.append(load_halo_garment(h_dir, profile, groomed=halo_groomed))
+        except HaloGarmentError as exc:  # one bad item must not stop the mirror
+            log.warning("Skipping photo garment %s: %s", h_dir, exc)
     for h_mesh, h_tex in zip(
         layer_outfit([m for m, _ in halo_loaded]), [t for _, t in halo_loaded], strict=True
     ):
@@ -495,8 +505,14 @@ def _run_gl_loop(
     duration_s: float,
     enable_remote_sync: bool = True,
     halo_garment: list[Path] | None = None,
+    halo_outfits: list[HaloOutfit] | None = None,
 ) -> collections.deque[float]:
     renderer = create_renderer(cfg)
+    # G key with --outfits: next photo outfit (loaded on the key press only, never per frame)
+    halo_outfit_idx = 0
+    if halo_outfits:
+        halo_garment = list(halo_outfits[0].items)
+        log.info("Outfit 1/%d: %s", len(halo_outfits), halo_outfits[0].name)
     frames_total = 0
     frames_no_body = 0  # tracking lost: garment not shown
     frames_fading = 0  # tracking lost: garment held / fading
@@ -662,8 +678,14 @@ def _run_gl_loop(
                         halo_groomed=halo_groomed,
                     )
                 elif action == "next_outfit":
-                    use_wardrobe = False
-                    preset_idx = (preset_idx + 1) % len(_TEXTURE_PRESETS)
+                    if halo_outfits:
+                        halo_outfit_idx = (halo_outfit_idx + 1) % len(halo_outfits)
+                        outfit = halo_outfits[halo_outfit_idx]
+                        halo_garment = list(outfit.items)
+                        log.info("Outfit %d/%d: %s", halo_outfit_idx + 1, len(halo_outfits), outfit.name)
+                    else:
+                        use_wardrobe = False
+                        preset_idx = (preset_idx + 1) % len(_TEXTURE_PRESETS)
                     outfit_label = _load_outfit(
                         renderer,
                         active_profile,
@@ -812,6 +834,7 @@ def run_app(
     mode: str = "gl",
     enable_remote_sync: bool = True,
     halo_garment: list[Path] | None = None,
+    halo_outfits: list[HaloOutfit] | None = None,
 ) -> int:
     """Start capture + inference threads and run the selected display loop ('gl' or 'cv2')."""
     frame_source, tracker, worker, calibrator, profile_path = _setup_pipeline(cfg, source_override)
@@ -831,6 +854,7 @@ def run_app(
                 duration_s,
                 enable_remote_sync,
                 halo_garment,
+                halo_outfits,
             )
     finally:
         _, pose_fps, p50_ms, p95_ms = worker.latest()
@@ -922,9 +946,20 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Wear a photo-reconstructed garment folder data/wardrobe/<item_id>/ (repeat for top + bottom)",
     )
+    ap.add_argument(
+        "--outfits",
+        nargs="?",
+        type=Path,
+        const=WARDROBE_OUTFITS_DEFAULT,
+        default=None,
+        help="Switch photo outfits with G: data/wardrobe/outfits.json (or the given file); "
+        "without the file every built item is its own outfit",
+    )
     args = ap.parse_args(argv)
-    if args.halo_garment is not None and args.mode != "gl":
-        ap.error("--halo-garment needs the 3D renderer (--mode gl)")
+    if (args.halo_garment is not None or args.outfits is not None) and args.mode != "gl":
+        ap.error("--halo-garment/--outfits need the 3D renderer (--mode gl)")
+    if args.halo_garment is not None and args.outfits is not None:
+        ap.error("use either --halo-garment or --outfits")
 
     cfg = apply_segmentation_override(load_config(args.profile), args.segmentation)
     logging.basicConfig(
@@ -933,6 +968,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     switch_ms = apply_runtime_settings(cfg, args.gil_switch_ms)
     log.info("Python thread switch interval: %.2f ms", switch_ms)
+    halo_outfits = None
+    if args.outfits is not None:
+        wardrobe_dir = PROJECT_ROOT / "data" / "wardrobe"  # item names are folders in here
+        outfits_file = None if args.outfits == WARDROBE_OUTFITS_DEFAULT else args.outfits
+        try:
+            halo_outfits = load_halo_outfits(wardrobe_dir, outfits_file)
+        except ValueError as exc:
+            ap.error(str(exc))
+        if not halo_outfits:
+            ap.error(f"no wearable outfits in {wardrobe_dir} (build: python -m tryon.reconstruct --all)")
+        log.info("Photo outfits (G = next): %s", ", ".join(o.name for o in halo_outfits))
     return run_app(
         cfg,
         source_override=args.source,
@@ -940,6 +986,7 @@ def main(argv: list[str] | None = None) -> int:
         mode=args.mode,
         enable_remote_sync=not args.standalone,
         halo_garment=args.halo_garment,
+        halo_outfits=halo_outfits,
     )
 
 

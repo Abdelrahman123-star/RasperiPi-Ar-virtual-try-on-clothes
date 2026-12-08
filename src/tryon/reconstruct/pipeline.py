@@ -75,6 +75,30 @@ SIZE_CHEST_FLAT_CM = {"XS": 46.0, "S": 49.0, "M": 52.0, "L": 55.0, "XL": 58.0, "
 _PHOTO_EXT = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
 CATEGORIES = ("tshirt", "jeans")
 _ID_PREFIX = {"tshirt": "tee", "jeans": "jeans"}
+TEST_INPUTS_DIR = PROJECT_ROOT / "data" / "test_inputs"
+# --all: garment type from words in the folder name, checked in this order ("tshirt" before the
+# unsupported "shirt"). Folders with none of these words are detected from the outline.
+_NAME_CATEGORY = (
+    ("tshirt", "tshirt"),
+    ("t-shirt", "tshirt"),
+    ("tee", "tshirt"),
+    ("jeans", "jeans"),
+    ("trousers", "jeans"),
+    ("pants", "jeans"),
+)
+# no template yet: reported instead of being built as the wrong shape
+UNSUPPORTED_NAMES = (
+    "dress",
+    "jacket",
+    "coat",
+    "blazer",
+    "hoodie",
+    "sweater",
+    "longsleeve",
+    "shirt",
+    "skirt",
+    "shorts",
+)
 
 
 class ReconstructionError(RuntimeError):
@@ -694,3 +718,61 @@ def reconstruct_garment(
     if not b.rep.ok:
         log.error("Generated garment failed validation: %s", b.rep.errors)
     return Result(item_id, out_dir, status, t)
+
+
+def category_from_name(name: str) -> str | None:
+    """Category from a folder name ('jeans_001' -> 'jeans'); None = detect from the outline.
+
+    Raises ReconstructionError for garment types that have no template yet (dress, jacket, ...)."""
+    low = name.lower()
+    for word, category in _NAME_CATEGORY:
+        if word in low:
+            return category
+    for word in UNSUPPORTED_NAMES:
+        if word in low:
+            raise ReconstructionError(f"'{word}' is not supported yet (supported: {', '.join(CATEGORIES)})")
+    return None
+
+
+@dataclass
+class BatchEntry:
+    name: str
+    result: Result | None  # None = skipped or failed
+    message: str
+
+
+def reconstruct_all(
+    inputs_root: Path | None = None,
+    out_root: Path | None = None,
+    force: bool = False,
+    preview: bool = True,
+    groom: bool = True,
+) -> list[BatchEntry]:
+    """Build every sub-folder of data/test_inputs/ as data/wardrobe/<folder name>/.
+
+    Unchanged items come from the cache; a folder that fails is reported and the rest continue."""
+    root = Path(inputs_root) if inputs_root is not None else TEST_INPUTS_DIR
+    if not root.is_dir():
+        raise ReconstructionError(f"input folder not found: {root}")
+    entries: list[BatchEntry] = []
+    for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+        try:
+            category = category_from_name(folder.name)
+            res = reconstruct_garment(
+                folder,
+                category=category,
+                item_id=folder.name,
+                out_root=out_root,
+                force=force,
+                preview=preview,
+                groom=groom,
+            )
+        except ReconstructionError as exc:
+            log.warning("%s: skipped: %s", folder.name, exc)
+            entries.append(BatchEntry(folder.name, None, str(exc)))
+            continue
+        msg = "cached" if res.cached else "built"
+        if res.status != "valid":
+            msg += f", status={res.status} (see {res.out_dir / 'metadata.json'})"
+        entries.append(BatchEntry(folder.name, res, msg))
+    return entries
