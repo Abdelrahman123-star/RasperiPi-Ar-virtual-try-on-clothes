@@ -70,6 +70,7 @@
 | 2026-12-08 | Windows AMD64 (HP ZBook G6) | Stage 0 recording (`tryon.app --halo-garment`, synthetic-photo T-shirt) | 1280x720 (infer 256) | pose_landmarker_lite.task | 30.2 | 21.4 | 28.4 | 124.9 | n/a | Stage B: 13,034-vert photo-reconstructed tee via HALO loader (load 18 ms); offscreen frame 4.19 ms p50 vs 2.68 ms without garment |
 | 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam (`tryon.app --halo-garment data/wardrobe/tshirt_001`, live user, ~90 s) | 1280x720 (infer 256) | pose_landmarker_lite.task | 20.2 | 21.2 | 29.6 | 144.0 | n/a | First real-photo T-shirt (15,000 verts, 29,260 tris, load 58 ms); scale = size-M estimate (no tape measurement) |
 | 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam MSMF (`tryon.app --halo-garment tshirt_001`, live user, ~6 min) | 1280x720 (infer 256) | pose_landmarker_lite.task | 29.5 | 20.4 | 32.8 | 141.3 | n/a | After D-025..D-027: pose 20.2 -> 29.5 FPS; no body 7.3 % of frames, fading 2.6 %; not calibrated (default body, tee 75 cm) |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam MSMF (`tryon.app --halo-garment tshirt_001`, live user, ~73 s) | 1280x720 (infer 256) | pose_landmarker_lite.task | 23.9 | 12.5 | 19.4 | 58.4 | n/a | After D-028..D-030: loop capped 60 FPS -> inference p50 20.4 -> 12.5 ms; auto-calibrated in 26 s (shoulder 0.31 m); tee 61.4 cm; body lost 0.1 %, fading 0.7 %; tee drawn 4234 / hidden 0 |
 
 - 2026-12-08 Stage 0 third-party integration audit (AR-only, no Pi work): cloned FashionCraft, Softwear, Drakit0 Try-On and PBD_Taichi to `..\HALO-AR-References\` (outside this repo). Results in `docs/THIRD_PARTY_INTEGRATION_AUDIT.md`. PBD_Taichi has no license and `taichi` has no aarch64 wheel, so it was rejected; Softwear has no portable code; Drakit0 contributes the multiclass-segmenter idea; FashionCraft is usable only as an offline GUI tool. 3 of 5 GLBs are missing from `assets/LICENSES.md` (all CC-BY-4.0). No source code changed; no tests run because nothing executable changed. Waiting for approval of the integration plan.
 
@@ -110,3 +111,9 @@
 - Live session (~6 min): pose 29.5 FPS (was 20.2), render 141 FPS, body lost in 7.3 % of frames, fading 2.6 %. The user did not calibrate, so the default body was used (tee 75 cm; 64 cm expected on a 0.32 m-shoulder profile).
 - Limitation of the counters: `hidden_low_vis` (26,932) counts all garment layers, including the pants hidden when hips/knees are out of view; per-layer counts are needed.
 - Next (approved direction "do everything right"): cap the render loop to 60 FPS (GIL starvation, PROGRESS 2026-12-08), then phase 7a realism stages (silhouette occlusion, lighting match, stability).
+
+## 2026-12-08 Landmark fit + auto-calibration live check (D-028..D-030)
+- Auto-calibration needed 5 attempts (26 s) before 20 valid frames (wrists/hips visibility >= 0.6); result in memory only: shoulder 0.31 m, hip 0.20 m, torso 0.48 m, upper arm 0.21 m, forearm 0.18 m. The tee was refitted to 61.4 cm (63.2 cm on the default body).
+- 60 FPS cap: render 58.4 FPS, pose inference p50 12.5 ms / p95 19.4 ms (was 20.4 / 32.8 at 141 FPS). Pose FPS 23.9 (camera-limited; 30.5 FPS measured in good light).
+- Tracking loss fell to 0.1 % no-body + 0.7 % fading (was 7.3 % + 2.6 %); the tee was never hidden by the visibility rule (4234 drawn / 0 hidden). The default pants were hidden in 33 % of frames (hips/knees out of view), which inflated the earlier hidden count.
+- Waiting for the user's visual feedback (fit at shoulders/hips, hand occluders with O toggle).
