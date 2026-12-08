@@ -43,6 +43,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out-root", type=Path, default=None, help="override data/wardrobe/")
     ap.add_argument("--force", action="store_true", help="rebuild even if the inputs did not change")
     ap.add_argument("--no-preview", action="store_true", help="skip the offscreen engine render")
+    ap.add_argument(
+        "--no-groom", action="store_true", help="keep the raw photo texture (no de-lighting/relief)"
+    )
     ap.add_argument("--try-on", action="store_true", help="open the live AR mirror wearing this garment")
     ap.add_argument(
         "--wear-with",
@@ -66,6 +69,7 @@ def main(argv: list[str] | None = None) -> int:
             out_root=args.out_root,
             force=args.force,
             preview=not args.no_preview,
+            groom=not args.no_groom,
         )
     except ReconstructionError as exc:
         print(f"FAILED: {exc}", file=sys.stderr)

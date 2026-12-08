@@ -264,6 +264,8 @@ class ModernGLRenderer:
             log.info("Render view mode: %s", self.view_mode)
         elif key == glfw.KEY_G:
             self._actions.append("next_outfit")
+        elif key == glfw.KEY_B:
+            self._actions.append("toggle_groom")
         elif key == glfw.KEY_T:
             self._actions.append("next_top")
         elif key == glfw.KEY_1:

@@ -343,26 +343,48 @@ def refine_back_rowwise(
     return Alignment(rgb, mask, al.matrix, _mask_iou(mask, front_mask))
 
 
-def clean_texture_mask(rgb: np.ndarray, mask: np.ndarray, band_frac: float = 0.03) -> np.ndarray:
-    """Texture-only mask: drop pixels near the outline whose colour does not belong to the garment.
+def _palette(lab: np.ndarray, k: int = 4) -> np.ndarray:
+    """k dominant Lab colours (k-means) of an (N, 3) sample."""
+    pts = lab.reshape(-1, 3).astype(np.float32)
+    if len(pts) > 20000:
+        pts = pts[np.random.default_rng(0).choice(len(pts), 20000, replace=False)]
+    k = max(1, min(k, len(pts)))
+    crit = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_MAX_ITER, 30, 0.5)
+    _, _, centers = cv2.kmeans(pts, k, None, crit, 2, cv2.KMEANS_PP_CENTERS)
+    return centers
 
-    Long-pile backgrounds (carpet fringe) end up inside the segmented outline as a thin strip. For
-    the texture those pixels are treated as missing, and the atlas fill extends the garment's own
-    colour over them. The geometry keeps the full outline.
+
+def _min_dist(lab: np.ndarray, centers: np.ndarray) -> np.ndarray:
+    w = np.array([0.5, 1.0, 1.0], np.float32)  # lightness counts less (shading)
+    d = [np.linalg.norm((lab - c) * w, axis=-1) for c in centers]
+    return np.min(np.stack(d), axis=0)
+
+
+def clean_texture_mask(rgb: np.ndarray, mask: np.ndarray, band_frac: float = 0.03) -> np.ndarray:
+    """Texture-only mask: drop pixels near the outline that look like the BACKGROUND.
+
+    Long-pile backgrounds (carpet fringe) end up inside the segmented outline as a thin strip. The
+    background colours are sampled in a ring just outside the outline and the garment colours in
+    its interior (4 clusters each); an edge pixel is dropped only if it is clearly closer to the
+    background, so real edge details (waistband, hems, stitching) are kept. Dropped pixels are
+    filled with the garment's own colour by the atlas fill. The geometry keeps the full outline.
     """
     m = (mask > 0).astype(np.uint8)
     ys, xs = np.nonzero(m)
     if len(xs) == 0:
         return mask
-    band = max(3, round(band_frac * max(np.ptp(xs), np.ptp(ys))))
+    size = max(np.ptp(xs), np.ptp(ys))
+    band = max(3, round(band_frac * size))
     interior = cv2.erode(m, np.ones((3, 3), np.uint8), iterations=band) > 0
-    if np.count_nonzero(interior) < 100:
+    ring_out = cv2.dilate(m, np.ones((3, 3), np.uint8), iterations=max(6, band)) > 0
+    ring_in = cv2.dilate(m, np.ones((3, 3), np.uint8), iterations=max(2, band // 4)) > 0
+    ring = ring_out & ~ring_in
+    if np.count_nonzero(interior) < 100 or np.count_nonzero(ring) < 100:
         return mask
     lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
-    g_med = np.median(lab[interior], axis=0)
-    dist = np.linalg.norm(lab - g_med, axis=2)
-    thr = float(np.percentile(dist[interior], 97))
-    drop = (m > 0) & ~interior & (dist > thr)
+    d_bg = _min_dist(lab, _palette(lab[ring]))
+    d_fg = _min_dist(lab, _palette(lab[interior]))
+    drop = (m > 0) & ~interior & (d_bg < 0.7 * d_fg) & (d_bg < 30.0)
     out = np.where(drop, 0, m).astype(np.uint8)
-    out = cv2.morphologyEx(out, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    out = cv2.morphologyEx(out, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     return (_largest_component(out * 255) > 0).astype(np.uint8) * 255

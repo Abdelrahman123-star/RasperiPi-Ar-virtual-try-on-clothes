@@ -53,13 +53,14 @@ def render_preview(
     out_path: Path,
     profile: BodyProfile | None = None,
     size: tuple[int, int] = (640, 720),
+    groomed: bool = True,
 ) -> None:
     """Four views of one generated item, or of an outfit when given several item folders."""
     from tryon.render.renderer import ModernGLRenderer, RenderConfig  # GL import only when rendering
 
     profile = profile or default_body_profile()
     dirs = item_dir if isinstance(item_dir, list) else [item_dir]
-    loaded = [load_halo_garment(d, profile, allow_invalid=True) for d in dirs]
+    loaded = [load_halo_garment(d, profile, allow_invalid=True, groomed=groomed) for d in dirs]
     loaded = list(zip(layer_outfit([m for m, _ in loaded]), [t for _, t in loaded], strict=True))
     w, h = size
     bg = np.full((h, w, 3), 205, dtype=np.uint8)

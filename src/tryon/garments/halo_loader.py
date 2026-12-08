@@ -61,9 +61,12 @@ def _top2(joints: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, np.ndarr
 
 
 def load_halo_garment(
-    item_dir: Path, profile: BodyProfile, allow_invalid: bool = False
+    item_dir: Path, profile: BodyProfile, allow_invalid: bool = False, groomed: bool = True
 ) -> tuple[GarmentMesh, GarmentTexture]:
-    """Load data/wardrobe/<item_id>/ as a renderer-ready (GarmentMesh, GarmentTexture)."""
+    """Load data/wardrobe/<item_id>/ as a renderer-ready (GarmentMesh, GarmentTexture).
+
+    groomed=False shows the raw photo texture without relief/material maps (before/after demo);
+    garments built without grooming are always raw."""
     item_dir = Path(item_dir)
     glb_path = item_dir / "garment.glb" if item_dir.is_dir() else item_dir
     if not glb_path.exists():
@@ -167,13 +170,19 @@ def load_halo_garment(
         bind_arm_angle_deg=float(ex.get("bind_arm_angle_deg", 17.5)),
         metadata=meta,
     )
-    plain = np.median(g.texture_rgb[-4:].reshape(-1, 3), axis=0) / 255.0
+    use_groom = groomed and g.raw_rgb is not None
+    albedo = g.texture_rgb if (use_groom or g.raw_rgb is None) else g.raw_rgb
+    plain = np.median(albedo[-4:].reshape(-1, 3), axis=0) / 255.0
     tex = GarmentTexture(
-        name=f"{mesh.name}_photo",
+        name=f"{mesh.name}_{'groomed' if use_groom else 'photo'}",
         pattern="photo",
-        rgb=np.ascontiguousarray(g.texture_rgb, np.uint8),
+        rgb=np.ascontiguousarray(albedo, np.uint8),
         dominant_color=tuple(float(c) for c in np.clip(plain / 0.85, 0.0, 1.0)),
         cache_path=glb_path,
+        normal_rgb=None
+        if not use_groom or g.normal_rgb is None
+        else np.ascontiguousarray(g.normal_rgb, np.uint8),
+        orm_rgb=None if not use_groom or g.orm_rgb is None else np.ascontiguousarray(g.orm_rgb, np.uint8),
     )
     log.info(
         "Loaded HALO garment %s (%d verts, %d tris, fit=%s, scale x%.3f, length %.1f cm) from %s",

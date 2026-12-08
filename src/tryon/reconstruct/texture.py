@@ -28,6 +28,7 @@ class TextureAtlas:
     back_rgba: np.ndarray
     plain_rgb: tuple[int, int, int]
     back_gain: tuple[float, float, float]
+    cell_masks: tuple[np.ndarray, np.ndarray] | None = None  # front / back mask at cell size (uint8)
 
     def uv(self, pts_px: np.ndarray, side: np.ndarray) -> np.ndarray:
         """glTF-style UV (v = 0 at the top) for front (+1) / back (-1) panel points."""
@@ -90,11 +91,13 @@ def build_atlas(
     cw = ATLAS_W // 2
     ch = min(round(cw * (y1 - y0) / max(x1 - x0, 1)), MAX_ATLAS_H - STRIP_H)
 
+    def cell_mask(m: np.ndarray) -> np.ndarray:
+        return cv2.resize(m[y0:y1, x0:x1], (cw, ch), interpolation=cv2.INTER_NEAREST)
+
     def cell(img: np.ndarray, m: np.ndarray) -> np.ndarray:
         # resize to the final cell first, then fill the background there (cheap at 512 px)
         c = cv2.resize(img[y0:y1, x0:x1], (cw, ch), interpolation=cv2.INTER_AREA)
-        cm = cv2.resize(m[y0:y1, x0:x1], (cw, ch), interpolation=cv2.INTER_NEAREST)
-        return fill_background(c, cm)
+        return fill_background(c, cell_mask(m))
 
     atlas = np.zeros((ch + STRIP_H, ATLAS_W, 3), np.uint8)
     atlas[:ch, :cw] = cell(front, front_mask)
@@ -117,4 +120,5 @@ def build_atlas(
         back_rgba=rgba(back_m, back_mask),
         plain_rgb=plain,
         back_gain=gain,
+        cell_masks=(cell_mask(front_mask), cell_mask(back_mask)),
     )

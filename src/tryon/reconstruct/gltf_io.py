@@ -5,7 +5,9 @@ The file is a standard skinned glTF that Blender or any viewer can open:
   custom attribute `_HALO_PANEL` (panel coordinates, see geometry.py);
 * a skin whose joints are the 11 runtime bones in runtime index order with runtime names, so
   JOINTS_0 values are runtime bone indices directly; joint nodes carry the bind-pose bone frames;
-* one embedded PNG (the front|back|plain atlas), double-sided material;
+* embedded PNGs: the front|back|plain albedo atlas and, for groomed garments, a tangent-space
+  normal map and an ORM map (glTF occlusion + metallicRoughness) in the same layout, plus the raw
+  (ungroomed) photo atlas referenced from extras["raw_albedo_texture"]; double-sided material;
 * `asset.extras["halo"]` with the format marker and the garment metadata.
 """
 
@@ -42,6 +44,9 @@ class HaloGlb:
     inverse_bind: np.ndarray  # (J, 4, 4)
     texture_rgb: np.ndarray  # (H, W, 3) uint8, row 0 = top
     extras: dict[str, Any]
+    normal_rgb: np.ndarray | None = None  # tangent-space normal map, same layout as texture_rgb
+    orm_rgb: np.ndarray | None = None  # R occlusion, G roughness, B metallic
+    raw_rgb: np.ndarray | None = None  # ungroomed photo atlas
 
 
 class _Builder:
@@ -100,9 +105,38 @@ def write_halo_glb(path: Path, g: HaloGlb, mesh_name: str = "HALO_Tshirt") -> No
     ibm = b.accessor(
         np.stack([np.asarray(m, np.float32).T for m in g.inverse_bind]).reshape(-1, 16), "MAT4", 5126, None
     )
-    buf = io.BytesIO()
-    Image.fromarray(g.texture_rgb).save(buf, format="PNG")
-    img_view = b.image(buf.getvalue())
+
+    def png(rgb: np.ndarray) -> int:
+        buf = io.BytesIO()
+        Image.fromarray(np.ascontiguousarray(rgb, np.uint8)).save(buf, format="PNG")
+        return b.image(buf.getvalue())
+
+    images = [{"bufferView": png(g.texture_rgb), "mimeType": "image/png"}]
+    material: dict[str, Any] = {
+        "name": "HALO_Fabric",
+        "doubleSided": True,
+        "pbrMetallicRoughness": {
+            "baseColorTexture": {"index": 0},
+            "metallicFactor": 0.0,
+            "roughnessFactor": 0.9,
+        },
+    }
+    extras = dict(g.extras)
+    for key, arr in (("normal", g.normal_rgb), ("orm", g.orm_rgb), ("raw", g.raw_rgb)):
+        if arr is None:
+            continue
+        if arr.shape != g.texture_rgb.shape:
+            raise ValueError(f"{key} map {arr.shape} does not match the albedo atlas {g.texture_rgb.shape}")
+        images.append({"bufferView": png(arr), "mimeType": "image/png"})
+        tex_i = len(images) - 1
+        if key == "normal":
+            material["normalTexture"] = {"index": tex_i}
+        elif key == "orm":
+            material["occlusionTexture"] = {"index": tex_i}
+            material["pbrMetallicRoughness"]["metallicRoughnessTexture"] = {"index": tex_i}
+            material["pbrMetallicRoughness"]["roughnessFactor"] = 1.0
+        else:
+            extras["raw_albedo_texture"] = tex_i
 
     n_j = len(g.joint_names)
     # node 0 = root, nodes 1..J = joints (children of root), node J+1 = mesh
@@ -111,7 +145,7 @@ def write_halo_glb(path: Path, g: HaloGlb, mesh_name: str = "HALO_Tshirt") -> No
         nodes.append({"name": name, "matrix": _col_major(m)})
     nodes.append({"name": mesh_name, "mesh": 0, "skin": 0})
     gltf: dict[str, Any] = {
-        "asset": {"version": "2.0", "generator": "HALO reconstruct", "extras": {"halo": g.extras}},
+        "asset": {"version": "2.0", "generator": "HALO reconstruct", "extras": {"halo": extras}},
         "scene": 0,
         "scenes": [{"nodes": [0]}],
         "nodes": nodes,
@@ -129,20 +163,10 @@ def write_halo_glb(path: Path, g: HaloGlb, mesh_name: str = "HALO_Tshirt") -> No
                 "primitives": [{"attributes": attrs, "indices": idx, "material": 0, "mode": 4}],
             }
         ],
-        "materials": [
-            {
-                "name": "HALO_Fabric",
-                "doubleSided": True,
-                "pbrMetallicRoughness": {
-                    "baseColorTexture": {"index": 0},
-                    "metallicFactor": 0.0,
-                    "roughnessFactor": 0.9,
-                },
-            }
-        ],
-        "textures": [{"source": 0, "sampler": 0}],
+        "materials": [material],
+        "textures": [{"source": i, "sampler": 0} for i in range(len(images))],
         "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}],
-        "images": [{"bufferView": img_view, "mimeType": "image/png"}],
+        "images": images,
         "accessors": b.accessors,
         "bufferViews": b.views,
         "buffers": [{"byteLength": len(b.blob)}],
@@ -210,11 +234,19 @@ def read_halo_glb(path: Path) -> HaloGlb:
         m = gltf["nodes"][j].get("matrix")
         frames.append(np.asarray(m, np.float64).reshape(4, 4).T if m else np.eye(4))
     ibm = _read(gltf, blob, skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)
-    img = gltf["images"][gltf["textures"][0]["source"]]
-    view = gltf["bufferViews"][img["bufferView"]]
-    o = int(view.get("byteOffset", 0))
-    png = blob[o : o + int(view["byteLength"])]
-    tex = np.asarray(Image.open(io.BytesIO(png)).convert("RGB"))
+
+    def image(tex_i: int | None) -> np.ndarray | None:
+        if tex_i is None:
+            return None
+        img = gltf["images"][gltf["textures"][int(tex_i)]["source"]]
+        view = gltf["bufferViews"][img["bufferView"]]
+        o = int(view.get("byteOffset", 0))
+        png = blob[o : o + int(view["byteLength"])]
+        return np.asarray(Image.open(io.BytesIO(png)).convert("RGB"))
+
+    mat = (gltf.get("materials") or [{}])[0]
+    pbr = mat.get("pbrMetallicRoughness", {})
+    tex = image(pbr.get("baseColorTexture", {}).get("index", 0))
     return HaloGlb(
         positions=_read(gltf, blob, a["POSITION"]).astype(np.float32),
         normals=_read(gltf, blob, a["NORMAL"]).astype(np.float32),
@@ -228,4 +260,7 @@ def read_halo_glb(path: Path) -> HaloGlb:
         inverse_bind=ibm.astype(np.float32),
         texture_rgb=tex,
         extras=extras,
+        normal_rgb=image(mat.get("normalTexture", {}).get("index")),
+        orm_rgb=image(pbr.get("metallicRoughnessTexture", {}).get("index")),
+        raw_rgb=image(extras.get("raw_albedo_texture")),
     )

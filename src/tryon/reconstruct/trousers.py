@@ -213,7 +213,12 @@ def trim_waist(mask: np.ndarray, lm: TrouserLandmarks) -> np.ndarray:
     out = mask.copy()
     (x0, y0), (x1, y1) = lm.waist_left, lm.waist_right
     xs = np.arange(mask.shape[1], dtype=np.float64)
-    line = y0 + (y1 - y0) * (xs - x0) / max(x1 - x0, 1e-6)
+    if abs(y1 - y0) < 0.08 * abs(x1 - x0):
+        # nearly level: a flat-lay waistband top is horizontal; the higher "corner" is usually the
+        # back waistband peeking out, so cut level with the lower one
+        line = np.full_like(xs, max(y0, y1))
+    else:  # clearly tilted photo: follow the corners
+        line = y0 + (y1 - y0) * (xs - x0) / max(x1 - x0, 1e-6)
     rows = np.arange(mask.shape[0])[:, None]
     out[rows < np.floor(line)[None, :]] = 0
     return out

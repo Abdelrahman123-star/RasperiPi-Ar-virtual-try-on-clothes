@@ -26,6 +26,7 @@ from tryon.garments.skeleton import BONE_NAMES, GarmentRig, default_body_profile
 from tryon.reconstruct.cloth import build_cloth, write_cloth
 from tryon.reconstruct.geometry import DEFAULT_THICKNESS_M, build_topology, pose_geometry
 from tryon.reconstruct.gltf_io import HALO_FORMAT, HaloGlb, write_halo_glb
+from tryon.reconstruct.groom import groom_atlas
 from tryon.reconstruct.images import (
     align_back_to_front,
     clean_texture_mask,
@@ -244,7 +245,14 @@ def _build_tshirt(front, mask_f, back, mask_b, scale, tick, t0) -> tuple[_Built,
     posed = pose_geometry(geo.panel, geo.indices, params, ref_profile)
     t0 = tick("geometry", t0)
 
-    atlas = build_atlas(front, mask_f, al.back_rgb, al.back_mask)
+    # texture masks without background fringe (geometry keeps the full outline)
+    atlas = build_atlas(
+        front,
+        clean_texture_mask(front, mask_f),
+        al.back_rgb,
+        clean_texture_mask(al.back_rgb, al.back_mask),
+        crop_mask=mask_f,
+    )
     n = geo.n_outer
     side = geo.panel[:n, 2]
     uvs = np.concatenate([atlas.uv(geo.pts_px[:n], side), atlas.plain_uv(n)])
@@ -477,8 +485,9 @@ def reconstruct_tshirt(
     out_root: Path | None = None,
     force: bool = False,
     preview: bool = True,
+    groom: bool = True,
 ) -> Result:
-    return reconstruct_garment(input_dir, "tshirt", item_id, scale, out_root, force, preview)
+    return reconstruct_garment(input_dir, "tshirt", item_id, scale, out_root, force, preview, groom)
 
 
 def reconstruct_garment(
@@ -489,13 +498,22 @@ def reconstruct_garment(
     out_root: Path | None = None,
     force: bool = False,
     preview: bool = True,
+    groom: bool = True,
 ) -> Result:
-    """Build data/wardrobe/<item_id>/ from front/back photos. category None = detect from the outline."""
+    """Build data/wardrobe/<item_id>/ from front/back photos. category None = detect from the outline.
+
+    groom: de-light the photo texture and add fabric relief/material maps (groom.py); the raw
+    photo atlas is stored too."""
     scale = scale or ScaleInput()
     if category is not None and category not in CATEGORIES:
         raise ReconstructionError(f"unknown category '{category}' (use one of {', '.join(CATEGORIES)})")
     front_p, back_p = find_photo_pair(Path(input_dir))
-    settings = {"version": PIPELINE_VERSION, "scale": asdict(scale), "category": category or "auto"}
+    settings = {
+        "version": PIPELINE_VERSION,
+        "scale": asdict(scale),
+        "category": category or "auto",
+        "groom": groom,
+    }
     if category == "tshirt" and scale.waist_width_cm is None and scale.inseam_cm is None:
         # keep the T-shirt digest identical to earlier builds (cache stays valid)
         settings["scale"] = {
@@ -557,6 +575,10 @@ def reconstruct_garment(
     warnings = list(front_chk["warnings"]) + list(back_chk["warnings"])
     warnings += seg_f.check.warnings + seg_b.check.warnings + b.meta["warnings"]
 
+    gr = groom_atlas(b.atlas, category, s) if groom else None
+    if gr is not None:
+        t0 = tick("groom", t0)
+
     out_dir.mkdir(parents=True, exist_ok=True)
     inp = out_dir / "input"
     inp.mkdir(exist_ok=True)
@@ -600,8 +622,11 @@ def reconstruct_garment(
             joint_names=list(BONE_NAMES),
             bind_frames=rig.bind_frames,
             inverse_bind=rig.inv_bind_frames,
-            texture_rgb=b.atlas.rgb,
+            texture_rgb=gr.albedo if gr is not None else b.atlas.rgb,
             extras=extras,
+            normal_rgb=None if gr is None else gr.normal,
+            orm_rgb=None if gr is None else gr.orm,
+            raw_rgb=None if gr is None else gr.raw,
         ),
         mesh_name="HALO_Jeans" if category == "jeans" else "HALO_Tshirt",
     )
@@ -636,6 +661,19 @@ def reconstruct_garment(
             **b.meta["mesh_extra"],
         },
         "inferred_not_observed": b.meta["inferred_not_observed"],
+        "grooming": (
+            {"applied": False}
+            if gr is None
+            else {
+                "applied": True,
+                "steps": [
+                    "de-lighting (photo light + crease shading)",
+                    "fabric relief normal map",
+                    "ORM map",
+                ],
+                "metrics": {k: round(v, 4) for k, v in gr.metrics.items()},
+            }
+        ),
         "validation": b.rep.to_dict(),
         "warnings": warnings,
         "timings_ms": t,
@@ -645,6 +683,8 @@ def reconstruct_garment(
             from tryon.reconstruct.preview import render_preview
 
             render_preview(out_dir, out_dir / "preview.png")
+            if gr is not None:  # before/after comparison
+                render_preview(out_dir, out_dir / "preview_raw.png", groomed=False)
             t0 = tick("preview", t0)
         except Exception as exc:  # noqa: BLE001 - preview needs an OpenGL context; never fail the item for it
             meta["warnings"].append(f"preview not rendered: {exc}")

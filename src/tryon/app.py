@@ -362,6 +362,7 @@ def _load_outfit(
     outer_idx: int = 0,
     use_wardrobe: bool = True,
     halo_garment: list[Path] | None = None,
+    halo_groomed: bool = True,
 ) -> str:
     tops, bottoms, outers = _partition_wardrobe(wardrobe_items or [])
     preset_label, top_preset_tex, bot_preset_tex = _TEXTURE_PRESETS[preset_idx % len(_TEXTURE_PRESETS)]
@@ -373,7 +374,7 @@ def _load_outfit(
     # own loader (generated weights + photo atlas, refit to this body, no auto-skin).
     halo_top: tuple[Any, Any] | None = None
     halo_bottom: tuple[Any, Any] | None = None
-    halo_loaded = [load_halo_garment(h_dir, profile) for h_dir in halo_garment or []]
+    halo_loaded = [load_halo_garment(h_dir, profile, groomed=halo_groomed) for h_dir in halo_garment or []]
     for h_mesh, h_tex in zip(
         layer_outfit([m for m, _ in halo_loaded]), [t for _, t in halo_loaded], strict=True
     ):
@@ -499,6 +500,7 @@ def _run_gl_loop(
     frames_total = 0
     frames_no_body = 0  # tracking lost: garment not shown
     frames_fading = 0  # tracking lost: garment held / fading
+    halo_groomed = True  # B key: groomed photo garments vs raw photo texture
     # Auto-calibration: measure the person in front of the camera (pose landmarks) as soon as they
     # face it, so garments are fitted to them without pressing C. Kept in memory only.
     auto_calib_done = False
@@ -536,6 +538,7 @@ def _run_gl_loop(
         outer_idx,
         use_wardrobe,
         halo_garment,
+        halo_groomed=halo_groomed,
     )
     render_times: collections.deque[float] = collections.deque(maxlen=60)
     last_item: tuple[int, np.ndarray] | None = None
@@ -593,6 +596,7 @@ def _run_gl_loop(
                     outer_idx,
                     use_wardrobe,
                     halo_garment,
+                    halo_groomed=halo_groomed,
                 )
             cur_items, cur_ver, w_status = sync_worker.snapshot()
             if cur_ver != last_w_ver:
@@ -607,6 +611,7 @@ def _run_gl_loop(
                     outer_idx,
                     use_wardrobe,
                     halo_garment,
+                    halo_groomed=halo_groomed,
                 )
             if last_item is not None:
                 frames_total += 1
@@ -640,6 +645,22 @@ def _run_gl_loop(
                 elif action == "reset":
                     worker.request_reset()
                     displayed_state = None
+                elif action == "toggle_groom" and halo_garment:
+                    # before/after demo: groomed photo garment vs the raw photo texture
+                    halo_groomed = not halo_groomed
+                    log.info("Photo garments: %s", "groomed" if halo_groomed else "raw photo")
+                    outfit_label = _load_outfit(
+                        renderer,
+                        active_profile,
+                        preset_idx,
+                        top_idx,
+                        w_items,
+                        bottom_idx,
+                        outer_idx,
+                        use_wardrobe,
+                        halo_garment,
+                        halo_groomed=halo_groomed,
+                    )
                 elif action == "next_outfit":
                     use_wardrobe = False
                     preset_idx = (preset_idx + 1) % len(_TEXTURE_PRESETS)
@@ -653,6 +674,7 @@ def _run_gl_loop(
                         outer_idx,
                         use_wardrobe,
                         halo_garment,
+                        halo_groomed=halo_groomed,
                     )
                 elif action == "next_top":
                     use_wardrobe = False
@@ -668,6 +690,7 @@ def _run_gl_loop(
                         outer_idx,
                         use_wardrobe,
                         halo_garment,
+                        halo_groomed=halo_groomed,
                     )
                 elif action == "next_top_item":
                     use_wardrobe = True
@@ -682,6 +705,7 @@ def _run_gl_loop(
                         outer_idx,
                         use_wardrobe,
                         halo_garment,
+                        halo_groomed=halo_groomed,
                     )
                 elif action == "next_bottom_item":
                     use_wardrobe = True
@@ -696,6 +720,7 @@ def _run_gl_loop(
                         outer_idx,
                         use_wardrobe,
                         halo_garment,
+                        halo_groomed=halo_groomed,
                     )
                 elif action == "next_outer_item":
                     _, _, outers = _partition_wardrobe(w_items)
@@ -711,6 +736,7 @@ def _run_gl_loop(
                         outer_idx,
                         use_wardrobe,
                         halo_garment,
+                        halo_groomed=halo_groomed,
                     )
             # Cap the loop at render.target_fps even with vsync: on a 144 Hz screen vsync alone let
             # the loop run at 144 FPS, which holds the GIL and slows the pose thread (camera is 30 FPS).
