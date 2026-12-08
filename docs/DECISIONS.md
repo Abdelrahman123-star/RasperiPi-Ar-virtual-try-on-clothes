@@ -184,3 +184,7 @@ Why: a build is 3-7 s of NumPy/OpenCV work; in a thread it would hold the GIL an
 ## D-040 Calibrate from what the camera sees; keep proportions, guard the scale (2026-12-08)
 Decision: calibration requires only the shoulders; other segments are measured when visible and otherwise estimated from the shoulder width; a shoulder span outside 0.28-0.46 m rescales all measured lengths together; outline hip ratios outside 1.0-2.0 are dropped.
 Why: a laptop camera rarely sees wrists/hips/knees, so the old "all joints" rule never passed, and lengths from invisible knees were noise. MediaPipe's world landmarks were measured live at ~0.6x scale when seated close, while their proportions stayed consistent, so a single rescale fixes size without distorting shape. Ranges are wide adult limits, not tuned to one person.
+
+## D-041 Chest outline ratio: torso run only, reject instead of clip (2026-12-08)
+Decision: the chest ratio (outline width at chest height / shoulder-joint span) uses only the continuous outline run through the body centre, and a value outside 0.85-1.35 is discarded (not measured) instead of clipped.
+Why: user report "T-shirt fit before calibration, too big after". At the laptop the arms touch the sides, the first-to-last outline pixel included both arms, the value hit the 1.35 clip in both live calibrations, and the T-shirt was widened ~35 %. Without a valid chest sample the default 1.0 is used (what fit before).

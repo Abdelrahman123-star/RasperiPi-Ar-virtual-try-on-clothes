@@ -96,6 +96,8 @@ MIN_SEGMENT_SAMPLES = 5  # frames a segment must be seen in to count as measured
 # the person sits close to the camera (measured live: shoulders 0.21 m, hips 0.12 m, every segment
 # ~0.6x). Proportions stay right, so all measured lengths are rescaled together into this range.
 SHOULDER_SPAN_RANGE_M = (0.28, 0.46)  # adult shoulder-joint span
+# torso outline width at chest height / shoulder-joint span; outside = arms merged or bad mask
+CHEST_RATIO_RANGE = (0.85, 1.35)
 # outline hip width / hip-joint span; seated, the hip-level outline includes arms/lap (2.6 measured)
 HIP_WIDTH_RATIO_RANGE = (1.0, 2.0)
 
@@ -382,11 +384,19 @@ def _measure_mask_chest_ratio(state: BodyState) -> float | None:
         return None
     scale_x, scale_y = scale
     row = int(np.clip(chest_y * scale_y, 0, mh - 1))
-    cols = np.flatnonzero(state.mask[row] > 127)
-    if len(cols) < 10:
+    # Torso only: the continuous outline run that contains the body centre. Arms held away from the
+    # body are separate runs and are ignored; arms pressed against it make the run too wide, which is
+    # rejected below instead of being clipped (a clipped 1.35 made T-shirts ~35 % too wide, D-041).
+    on = state.mask[row] > 127
+    cx = int(np.clip(0.5 * (float(sh_l[0]) + float(sh_r[0])) * scale_x, 0, mw - 1))
+    if not on[cx]:
         return None
-    mask_w_px = float(cols[-1] - cols[0]) / max(scale_x, 1e-4)
-    return float(np.clip(mask_w_px / sh_span_px, 0.85, 1.35))
+    left = cx - int(np.argmin(on[cx::-1])) + 1 if not on[: cx + 1].all() else 0
+    right = cx + int(np.argmin(on[cx:])) - 1 if not on[cx:].all() else mw - 1
+    if right - left < 10:
+        return None
+    ratio = (float(right - left) / max(scale_x, 1e-4)) / sh_span_px
+    return ratio if CHEST_RATIO_RANGE[0] <= ratio <= CHEST_RATIO_RANGE[1] else None
 
 
 def _measure_mask_hip_ratio(state: BodyState) -> float | None:

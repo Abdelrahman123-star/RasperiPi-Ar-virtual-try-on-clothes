@@ -4,6 +4,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from tryon.body import (
     LEFT_ANKLE,
@@ -26,6 +27,7 @@ from tryon.body import (
     BodyModel,
     BodyProfile,
     BodyShape,
+    BodyState,
     blend_body_states,
     compute_focal_px,
     compute_raw_yaw,
@@ -425,3 +427,31 @@ def test_calibration_corrects_a_shrunken_mediapipe_scale():
     assert profile.chest_width_ratio == 1.35
     assert any("scale corrected" in m for m in measured)
     assert estimated == ["forearm", "thigh", "shin"]
+
+
+def _chest_state(mask: np.ndarray) -> BodyState:
+
+    joints = np.zeros((33, 2), np.float32)
+    joints[:, 0], joints[:, 1] = 320.0, 100.0
+    joints[LEFT_SHOULDER] = (370.0, 100.0)
+    joints[RIGHT_SHOULDER] = (270.0, 100.0)  # span 100 px
+    joints[LEFT_HIP] = (350.0, 300.0)
+    joints[RIGHT_HIP] = (290.0, 300.0)  # chest row = 100 + 0.3 * 200 = 160
+    st = BodyState.__new__(BodyState)
+    object.__setattr__(st, "mask", mask)
+    object.__setattr__(st, "image_joints_px", joints)
+    object.__setattr__(st, "frame_size_px", (640, 480))
+    return st
+
+
+def test_chest_ratio_ignores_arms_beside_the_body():
+    from tryon.body import _measure_mask_chest_ratio
+
+    mask = np.zeros((480, 640), np.uint8)
+    mask[100:320, 270:370] = 255  # torso 100 px = shoulder span -> ratio 1.0
+    mask[100:320, 240:262] = 255  # arms held a little away: separate outline runs
+    mask[100:320, 378:400] = 255
+    assert _measure_mask_chest_ratio(_chest_state(mask)) == pytest.approx(1.0, abs=0.03)
+    # arms pressed against the body (laptop): one run 160 px -> implausible, rejected not clipped
+    mask[100:320, 240:400] = 255
+    assert _measure_mask_chest_ratio(_chest_state(mask)) is None

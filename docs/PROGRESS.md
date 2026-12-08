@@ -158,3 +158,7 @@
 - Live run 1 (before the guards): calibrated on the 2nd attempt (~10 s) but MediaPipe's scale was ~0.6x (shoulders 0.21 m, hips 0.12 m, hip ratio 2.6) -> tee shrank to x0.69. Live run 2 (with guards): calibrated on the 1st attempt, all 7 segments measured, shoulders 0.29 m (no correction needed), tee refitted 63.2 -> 61.6 cm, jeans 120.6 -> 105.5 cm; tracking lost 0.2 %, jeans drawn 1352/1444 frames, render 58.2 FPS, pose 23.5 FPS.
 - Tests: 4 new calibration tests in `tests/test_body.py`. Full suite 189 passed, 6 failed (2 old test_wardrobe + 4 test_garments from the deleted demo GLBs, unchanged).
 - Not verified: whether the fitted sizes match the user's real body (needs the user's eye / a tape measure).
+
+## 2026-12-08 Fix: T-shirt too big after calibration (D-041)
+- User report: the tee fit before calibration and was too big after. Cause: the calibrated chest_width_ratio was 1.35 in both live runs = the clip ceiling, because the outline row at chest height included the arms resting against the body. Now only the torso run is measured and implausible values are discarded. Test: `test_chest_ratio_ignores_arms_beside_the_body`. Live re-check of the fit by the user pending.
+- "G does not change the outfit": correct behaviour for a wardrobe with one wearable outfit (jacket/dress not buildable yet); next work adds jacket and dress templates.
