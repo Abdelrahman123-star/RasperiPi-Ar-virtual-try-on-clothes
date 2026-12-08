@@ -157,3 +157,39 @@ def test_cached_rerun_and_missing_photo(item: Path, tmp_path: Path) -> None:
     with pytest.raises(ReconstructionError, match="back"):
         (tmp_path / "front.png").write_bytes((item / "input" / "front.png").read_bytes())
         reconstruct_tshirt(tmp_path, out_root=tmp_path / "w", preview=False)
+
+
+def test_fit_to_body_sizes_chest_to_wearer(pair, tmp_path: Path) -> None:  # noqa: ANN001
+    from tryon.reconstruct.tshirt import TeeParams, fit_chest_flat_m
+
+    inp = tmp_path / "in"
+    inp.mkdir()
+    Image.fromarray(pair[0]).save(inp / "front.png")
+    Image.fromarray(pair[1]).save(inp / "back.png")
+    res = reconstruct_tshirt(inp, item_id="fit", out_root=tmp_path / "w", preview=False)
+    assert res.status == "valid"
+    ex = read_halo_glb(res.out_dir / "garment.glb").extras
+    assert ex["fit_mode"] == "fit_to_body"
+    small = replace(default_body_profile(), shoulder_width_m=0.32, hip_width_m=0.28, torso_length_m=0.46)
+    mesh_d, _ = load_halo_garment(res.out_dir, default_body_profile())
+    mesh_s, _ = load_halo_garment(res.out_dir, small)
+    # smaller wearer -> proportionally smaller garment (same photographed proportions)
+    k = fit_chest_flat_m(small) / fit_chest_flat_m(default_body_profile())
+    h_d = np.ptp(mesh_d.positions[:, 1])
+    h_s = np.ptp(mesh_s.positions[:, 1])
+    assert abs(h_s / h_d - k) < 0.03
+    p = TeeParams.from_dict(ex["tee_params"])
+    assert abs(ex["chest_flat_m"] - fit_chest_flat_m(default_body_profile())) < 1e-3
+    assert p.hem_y_m < 0
+
+
+def test_top_stays_visible_with_one_shoulder_hidden() -> None:
+    from tryon.body import LEFT_SHOULDER, RIGHT_SHOULDER
+    from tryon.pose import NUM_LANDMARKS
+    from tryon.render.garment_pass import GarmentRenderPass
+
+    vis = np.full(NUM_LANDMARKS, 0.9, np.float32)
+    vis[RIGHT_SHOULDER] = 0.05  # turned sideways: far shoulder hidden
+    assert GarmentRenderPass._should_draw(None, "tshirt", vis)  # noqa: SLF001
+    vis[LEFT_SHOULDER] = 0.05
+    assert not GarmentRenderPass._should_draw(None, "tshirt", vis)  # noqa: SLF001

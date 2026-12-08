@@ -583,6 +583,12 @@ class ModernGLRenderer:
         if swap_buffers:
             glfw.swap_buffers(self._window)
 
+    @property
+    def garment_stats(self) -> dict[str, int]:
+        """Garment draw diagnostics since start: drawn vs hidden (body part not visible)."""
+        gp = self._garment_pass
+        return {"drawn": gp.frames_drawn, "hidden_low_vis": gp.frames_hidden_low_vis}
+
     def read_framebuffer_rgb(self) -> np.ndarray:
         """Read back current framebuffer pixels as (H, W, 3) uint8 RGB (top-to-bottom, tests only)."""
         w, h = glfw.get_framebuffer_size(self._window)

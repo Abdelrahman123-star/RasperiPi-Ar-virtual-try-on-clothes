@@ -28,13 +28,22 @@ def machine_name() -> str:
     return f"{platform.system()} {platform.machine()}"
 
 
-def default_capture_backend() -> int | None:
-    """OpenCV backend constant to use for webcams, or None for OpenCV's default."""
+def capture_backends() -> list[int | None]:
+    """OpenCV webcam backends to try in order (None = OpenCV's default).
+
+    Windows: Media Foundation first (measured 2026-12-08 on the HP ZBook webcam at 1280x720:
+    30.5 FPS, opens in 1.1 s) and DirectShow as fallback (20.2 FPS, 2.6 s). See D-025.
+    """
     if is_windows():
         import cv2
 
-        return cv2.CAP_DSHOW
-    return None
+        return [cv2.CAP_MSMF, cv2.CAP_DSHOW]
+    return [None]
+
+
+def default_capture_backend() -> int | None:
+    """First-choice OpenCV backend for webcams, or None for OpenCV's default."""
+    return capture_backends()[0]
 
 
 def process_rss_bytes() -> int | None:

@@ -48,8 +48,8 @@ body:
   facing_front_yaw_deg: 80.0   # yaw below this angle can return to FRONT state
   max_yaw_rate_rad_s: 6.0  # clamp yaw angular velocity (rad/s) against 180-deg spikes
   hip_blend_width_m: 0.09  # blend hip yaw when projected shoulder x-span falls below this (m)
-  hold_timeout_s: 0.30     # hold last pose on tracking loss (seconds)
-  fade_duration_s: 0.30    # fade confidence to 0 after hold timeout (seconds)
+  hold_timeout_s: 0.60     # hold last pose on tracking loss (seconds); motion blur drops single frames
+  fade_duration_s: 0.40    # fade confidence to 0 after hold timeout (seconds)
   fade_in_duration_s: 0.20 # smooth fade-in duration when re-acquiring after loss (seconds)
   observation_max_world_step_m: 0.35 # reject implausible single-frame metric jumps
   observation_max_image_step_px: 180.0 # reject implausible single-frame pixel jumps

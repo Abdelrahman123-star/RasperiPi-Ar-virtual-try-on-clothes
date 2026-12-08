@@ -74,6 +74,8 @@ class GarmentRenderPass:
             fragment_shader=(SHADER_DIR / "garment.frag").read_text(encoding="utf-8"),
         )
         self._items: list[_GpuGarment] = []
+        self.frames_drawn = 0  # garment draws (diagnostics for the session summary)
+        self.frames_hidden_low_vis = 0  # draws skipped because the body part was not visible
         self._rig = GarmentRig(default_body_profile())
         self._mask_tex: moderngl.Texture | None = None
         self._mask_size: tuple[int, int] = (0, 0)
@@ -187,7 +189,9 @@ class GarmentRenderPass:
             hips_ok = min(float(vis[LEFT_HIP]), float(vis[RIGHT_HIP])) >= 0.45
             knees_ok = max(float(vis[LEFT_KNEE]), float(vis[RIGHT_KNEE])) >= 0.35
             return hips_ok and knees_ok
-        return min(float(vis[LEFT_SHOULDER]), float(vis[RIGHT_SHOULDER])) >= _MIN_VIS
+        # One clearly visible shoulder is enough: when the user turns sideways the far shoulder is
+        # hidden behind the body and its visibility drops, which used to erase the whole top.
+        return max(float(vis[LEFT_SHOULDER]), float(vis[RIGHT_SHOULDER])) >= _MIN_VIS
 
     def _upload_mask(self, mask: np.ndarray | None) -> bool:
         if mask is None or mask.ndim != 2 or mask.size == 0:
@@ -269,7 +273,9 @@ class GarmentRenderPass:
 
         for item in self._items:
             if not self._should_draw(item.mesh.garment_type, vis):
+                self.frames_hidden_low_vis += 1
                 continue
+            self.frames_drawn += 1
             skin_mats = item.rig.compute_skin_matrices(joints_cam, visibility=vis)
             self._prog["u_bones"].write(to_gl_matrix_array(skin_mats, pad_to=MAX_SHADER_BONES))
             self._prog["u_color"].value = item.color

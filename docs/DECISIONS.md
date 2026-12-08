@@ -114,5 +114,19 @@ Why: the first, length-conserving roll lowered the centre-front more than the si
 Alternatives: length-conserving roll with a fade-out (more parameters, same artefact near the top), cloth simulation (Stage F).
 
 ## D-024 Validation captures: preview without occluders, opt-in AR screenshots (2026-12-08)
-Decision: `preview.png` is rendered by the real engine with depth-only arm occluders off (no person in the preview); the live app gets opt-in `--screenshot-dir/--screenshot-every` (one extra render + PNG every N s, default off).
-Why: with occluders on, the preview shows arm-shaped holes that look like mesh defects; screenshots are needed for visual AR validation but disk I/O must never be in the normal per-frame path.
+Decision: `preview.png` is rendered by the real engine with depth-only arm occluders off (no person in the preview). Update 2026-12-08: the AR screenshot option was removed at the user's request; nothing from the webcam is ever written to disk by the app.
+Why: with occluders on, the preview shows arm-shaped holes that look like mesh defects.
+
+## D-025 Windows webcam: Media Foundation first, DirectShow fallback (2026-12-08)
+Decision: `platform.capture_backends()` returns [MSMF, DSHOW]; `FrameSource` uses the first that opens and delivers a frame. Replaces the DirectShow-only rule in docs/04.
+Why: measured on the HP ZBook webcam at 1280x720: MSMF 30.5 FPS, opens in 1.1 s; DSHOW 20.2 FPS (YUY2), 2.6 s. DirectShow capped pose tracking at ~20 FPS and made the mirror look choppy.
+Alternatives: DSHOW + MJPG (driver kept YUY2, still 20 FPS), lower resolution (worse image).
+
+## D-026 "Fit to me" garment size when no tape measurement is given (2026-12-08)
+Decision: without --chest-width-cm/--length-cm/--size, a reconstructed garment keeps its photographed proportions and the loader scales it so its flat chest = the wearer's calibrated body half-chest + 3.5 cm (FIT_EASE_FLAT_M). The size-M default was removed.
+Why: the size-M guess made a fitted women's T-shirt 82 cm long ("a mini dress"). Measured: on a 0.32 m-shoulder profile the same shirt is now 64 cm. Real fit still needs body calibration (C key); without it the default body is used and the app logs a warning.
+Alternatives: keep size labels (sizes differ by brand and cut), estimate size from the photo (no absolute scale in a photo).
+
+## D-027 Keep the top visible when one shoulder is hidden; longer tracking hold (2026-12-08)
+Decision: tops are drawn when max(L, R shoulder visibility) >= 0.30 (was min); body hold 0.60 s + fade 0.40 s (was 0.30 + 0.30). The app logs per-session counts of frames with no body, fading, drawn and hidden.
+Why: the user saw the garment "erase" while moving: turning sideways hides one shoulder, and motion blur drops single tracking frames. Counts make the effect measurable instead of guessed.

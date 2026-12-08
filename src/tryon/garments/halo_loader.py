@@ -28,7 +28,7 @@ from tryon.garments.skeleton import BONE_NAMES
 from tryon.garments.textures import GarmentTexture
 from tryon.reconstruct.geometry import DEFAULT_THICKNESS_M, pose_geometry
 from tryon.reconstruct.gltf_io import HALO_FORMAT, read_halo_glb
-from tryon.reconstruct.tshirt import TeeParams
+from tryon.reconstruct.tshirt import TeeParams, fit_chest_flat_m, scale_tee_params
 
 log = logging.getLogger(__name__)
 
@@ -104,11 +104,21 @@ def load_halo_garment(
     ids = joint_to_bone[ids]
 
     params = TeeParams.from_dict(ex["tee_params"])
-    if _profile_close(profile, ex.get("reference_profile", {})):
+    panel = g.panel
+    size_k = 1.0
+    if ex.get("fit_mode") == "fit_to_body":
+        # No tape measurement was given: keep the photographed proportions and size the chest to
+        # this wearer's calibrated chest + ease (the hash was checked on the stored panel above).
+        size_k = fit_chest_flat_m(profile) / max(float(ex["chest_flat_m"]), 1e-3)
+        if abs(size_k - 1.0) > 1e-4:
+            params = scale_tee_params(params, size_k)
+            panel = panel.copy()
+            panel[:, :2] *= np.float32(size_k)
+    if abs(size_k - 1.0) <= 1e-4 and _profile_close(profile, ex.get("reference_profile", {})):
         positions, normals = g.positions, g.normals
     else:
         posed = pose_geometry(
-            g.panel, g.indices, params, profile, float(ex.get("thickness_m", DEFAULT_THICKNESS_M))
+            panel, g.indices, params, profile, float(ex.get("thickness_m", DEFAULT_THICKNESS_M))
         )
         positions, normals = posed.positions, posed.normals
 
@@ -149,7 +159,16 @@ def load_halo_garment(
         dominant_color=tuple(float(c) for c in np.clip(plain / 0.85, 0.0, 1.0)),
         cache_path=glb_path,
     )
-    log.info("Loaded HALO garment %s (%d verts, %d tris) from %s", mesh.name, v, len(g.indices), glb_path)
+    log.info(
+        "Loaded HALO garment %s (%d verts, %d tris, fit=%s, size x%.3f, length %.1f cm) from %s",
+        mesh.name,
+        v,
+        len(g.indices),
+        ex.get("fit_mode", "measured"),
+        size_k,
+        (params.top_y_m - params.hem_y_m) * 100.0,
+        glb_path,
+    )
     return mesh, tex
 
 

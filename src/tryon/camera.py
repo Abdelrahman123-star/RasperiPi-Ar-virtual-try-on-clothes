@@ -14,7 +14,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from tryon.platform import default_capture_backend
+from tryon.platform import capture_backends
 
 log = logging.getLogger(__name__)
 
@@ -57,11 +57,17 @@ class FrameSource:
 
     def _open(self) -> cv2.VideoCapture:
         if isinstance(self.source, int):
-            backend = default_capture_backend()
-            cap = cv2.VideoCapture(self.source, backend) if backend else cv2.VideoCapture(self.source)
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
-            cap.set(cv2.CAP_PROP_FPS, self.fps)
+            cap = None
+            for backend in capture_backends():
+                cap = cv2.VideoCapture(self.source, backend) if backend else cv2.VideoCapture(self.source)
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+                cap.set(cv2.CAP_PROP_FPS, self.fps)
+                if cap.isOpened() and cap.read()[0]:
+                    log.info("Webcam %s opened with backend %s", self.source, cap.getBackendName())
+                    break
+                cap.release()
+            assert cap is not None
         else:
             cap = cv2.VideoCapture(str(self.source))
         if not cap.isOpened():

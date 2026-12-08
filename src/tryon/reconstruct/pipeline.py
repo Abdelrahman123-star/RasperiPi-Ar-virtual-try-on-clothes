@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from tryon.body import BodyProfile
 from tryon.config import PROJECT_ROOT
 from tryon.garments.skeleton import BONE_NAMES, GarmentRig, default_body_profile
 from tryon.reconstruct.cloth import build_cloth, write_cloth
@@ -33,7 +34,13 @@ from tryon.reconstruct.images import (
 from tryon.reconstruct.landmarks import TeeLandmarks, detect_tee_landmarks
 from tryon.reconstruct.panels import build_panel_mesh, front_neckline_y
 from tryon.reconstruct.texture import build_atlas
-from tryon.reconstruct.tshirt import WrapResult, build_tee_params, tee_weights
+from tryon.reconstruct.tshirt import (
+    FIT_EASE_FLAT_M,
+    WrapResult,
+    build_tee_params,
+    fit_chest_flat_m,
+    tee_weights,
+)
 from tryon.reconstruct.validate import validate_tee
 
 log = logging.getLogger(__name__)
@@ -55,7 +62,7 @@ class ReconstructionError(RuntimeError):
 class ScaleInput:
     chest_width_cm: float | None = None
     length_cm: float | None = None
-    size: str = "M"
+    size: str | None = None  # label size; only used when given and no measurement
 
 
 @dataclass
@@ -115,22 +122,31 @@ def measure_px(mask: np.ndarray, lm: TeeLandmarks) -> dict[str, float]:
     }
 
 
-def resolve_scale(px: dict[str, float], sc: ScaleInput) -> tuple[float, dict]:
+def resolve_scale(px: dict[str, float], sc: ScaleInput, ref_profile: BodyProfile) -> tuple[float, dict]:
+    """Metres per pixel + where it came from. fit_mode decides how the loader sizes the garment."""
     if sc.chest_width_cm:
-        return sc.chest_width_cm / 100.0 / px["chest_flat_px"], {
-            "source": "user chest width",
-            "estimate": False,
-        }
+        src = {"source": "user chest width", "estimate": False, "fit_mode": "measured"}
+        return sc.chest_width_cm / 100.0 / px["chest_flat_px"], src
     if sc.length_cm:
-        return sc.length_cm / 100.0 / px["body_length_px"], {"source": "user body length", "estimate": False}
-    size = sc.size.upper()
-    if size not in SIZE_CHEST_FLAT_CM:
-        raise ReconstructionError(f"unknown size '{sc.size}' (use one of {', '.join(SIZE_CHEST_FLAT_CM)})")
-    chest = SIZE_CHEST_FLAT_CM[size]
-    return chest / 100.0 / px["chest_flat_px"], {
-        "source": f"size {size} average chest {chest} cm",
+        src = {"source": "user body length", "estimate": False, "fit_mode": "measured"}
+        return sc.length_cm / 100.0 / px["body_length_px"], src
+    if sc.size:
+        size = sc.size.upper()
+        if size not in SIZE_CHEST_FLAT_CM:
+            raise ReconstructionError(
+                f"unknown size '{sc.size}' (use one of {', '.join(SIZE_CHEST_FLAT_CM)})"
+            )
+        chest = SIZE_CHEST_FLAT_CM[size]
+        src = {"source": f"size {size} average chest {chest} cm", "estimate": True, "fit_mode": "measured"}
+        return chest / 100.0 / px["chest_flat_px"], src
+    # No measurement: "fit to me". The garment keeps its photographed proportions and its chest is
+    # sized to the wearer's calibrated chest + ease at load time (rebuilt for every body profile).
+    src = {
+        "source": f"fit to wearer: body chest + {FIT_EASE_FLAT_M * 100:.1f} cm ease (flat)",
         "estimate": True,
+        "fit_mode": "fit_to_body",
     }
+    return fit_chest_flat_m(ref_profile) / px["chest_flat_px"], src
 
 
 def _prepare(path: Path) -> tuple[np.ndarray, dict]:
@@ -211,7 +227,7 @@ def reconstruct_tshirt(
             "low-confidence landmarks: " + ", ".join(f"{k}={v:.2f}" for k, v in sorted(low.items()))
         )
     px = measure_px(seg_f.mask, lm)
-    s, scale_src = resolve_scale(px, scale)
+    s, scale_src = resolve_scale(px, scale, default_body_profile())
     measurements = {k.replace("_px", "_cm"): round(v * s * 100.0, 1) for k, v in px.items()}
     t0 = tick("landmarks", t0)
 
@@ -289,6 +305,9 @@ def reconstruct_tshirt(
         "reference_profile": asdict(ref_profile),
         "tee_params": params.to_dict(),
         "layer": 1,
+        "fit_mode": scale_src["fit_mode"],
+        "chest_flat_m": float(px["chest_flat_px"] * s),
+        "fit_ease_flat_m": FIT_EASE_FLAT_M,
     }
     write_halo_glb(
         out_dir / "garment.glb",

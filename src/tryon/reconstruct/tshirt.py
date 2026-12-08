@@ -39,6 +39,9 @@ TEE_BIND_ARM_ANGLE_DEG = 17.5
 SHOULDER_SEAM_ABOVE_JOINT_M = 0.05  # shoulder seam sits on top of the shoulder
 MIN_EASE_M = 0.006  # never closer than this to the body ellipse (knit stretches)
 ARM_RADIUS_M = 0.05
+# "Fit to me" sizing (no tape measurement): the garment's flat chest = the wearer's half chest
+# circumference + this ease, i.e. ~7 cm of room around the chest (a regular-fit T-shirt).
+FIT_EASE_FLAT_M = 0.035
 
 
 def _smoothstep(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
@@ -217,6 +220,57 @@ def build_tee_params(mask: np.ndarray, lm: TeeLandmarks, scale: float, front_nec
         sleeve_r=sleeve(sl_img_l, -1),
         armhole_band_m=float(0.035 * (1.0 + (1.0 - arm_conf))),
     )
+
+
+def scale_tee_params(p: TeeParams, k: float) -> TeeParams:
+    """Uniformly resize the garment (about the shoulder-point level, Y_g = 0) by factor k."""
+
+    def sv(v: list[float]) -> list[float]:
+        return [float(x) * k for x in v]
+
+    def sp(s: SleeveParams) -> SleeveParams:
+        return SleeveParams(
+            mid=(s.mid[0] * k, s.mid[1] * k),
+            shoulder=(s.shoulder[0] * k, s.shoulder[1] * k),
+            armpit=(s.armpit[0] * k, s.armpit[1] * k),
+            axis=s.axis,
+            up=s.up,
+            length_m=s.length_m * k,
+            prof_s=sv(s.prof_s),
+            prof_lo=sv(s.prof_lo),
+            prof_hi=sv(s.prof_hi),
+        )
+
+    return TeeParams(
+        scale_m_per_px=p.scale_m_per_px * k,
+        center_x_px=p.center_x_px,
+        ref_y_px=p.ref_y_px,
+        prof_y=sv(p.prof_y),
+        prof_c=sv(p.prof_c),
+        prof_w=sv(p.prof_w),
+        top_x=sv(p.top_x),
+        top_front=sv(p.top_front),
+        top_back=sv(p.top_back),
+        neck_half_m=p.neck_half_m * k,
+        neck_center_m=p.neck_center_m * k,
+        hem_y_m=p.hem_y_m * k,
+        top_y_m=p.top_y_m * k,
+        armpit_y_m=p.armpit_y_m * k,
+        sleeve_l=sp(p.sleeve_l),
+        sleeve_r=sp(p.sleeve_r),
+        armhole_band_m=p.armhole_band_m * k,
+        bind_arm_angle_deg=p.bind_arm_angle_deg,
+    )
+
+
+def body_chest_flat_m(profile: BodyProfile) -> float:
+    """Half the chest circumference of the body proxy (what a skin-tight garment would measure flat)."""
+    a, b = body_half_axes(np.array([profile.torso_length_m - 0.12]), profile)
+    return float(_ellipse_perimeter(a, b)[0]) * 0.5
+
+
+def fit_chest_flat_m(profile: BodyProfile) -> float:
+    return body_chest_flat_m(profile) + FIT_EASE_FLAT_M
 
 
 # ---------------------------------------------------------------------------------------------

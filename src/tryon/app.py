@@ -473,14 +473,18 @@ def _run_gl_loop(
     duration_s: float,
     enable_remote_sync: bool = True,
     halo_garment: Path | None = None,
-    screenshot_dir: Path | None = None,
-    screenshot_every_s: float = 5.0,
 ) -> collections.deque[float]:
     renderer = create_renderer(cfg)
-    last_shot_t = -1e9
-    if screenshot_dir is not None:
-        screenshot_dir.mkdir(parents=True, exist_ok=True)
-    active_profile = BodyProfile.load(profile_path) or default_body_profile()
+    frames_total = 0
+    frames_no_body = 0  # tracking lost: garment not shown
+    frames_fading = 0  # tracking lost: garment held / fading
+    loaded_profile = BodyProfile.load(profile_path)
+    active_profile = loaded_profile or default_body_profile()
+    if loaded_profile is None:
+        log.warning(
+            "No body calibration yet: garments use a default body. Stand so your upper body is visible "
+            "and press C to calibrate (garments are then refitted to you)."
+        )
     wardrobe_cache_dir = _resolve_wardrobe_cache_dir(cfg)
     remote_repo = create_supabase_repository_from_env() if enable_remote_sync else None
     sync_worker = WardrobeSyncWorker(
@@ -560,17 +564,11 @@ def _run_gl_loop(
                     halo_garment,
                 )
             if last_item is not None:
-                if (
-                    screenshot_dir is not None
-                    and state is not None
-                    and now_s - last_shot_t >= screenshot_every_s
-                ):
-                    # Debug-only validation capture (opt-in flag): one extra render + PNG write every
-                    # N seconds, never in the normal mirror. Images contain the camera view: kept local.
-                    renderer.render_frame(last_item[0], last_item[1], state, swap_buffers=False)
-                    shot = renderer.read_framebuffer_rgb()
-                    cv2.imwrite(str(screenshot_dir / f"ar_{now_s:07.2f}s.png"), shot[:, :, ::-1])
-                    last_shot_t = now_s
+                frames_total += 1
+                if state is None:
+                    frames_no_body += 1
+                elif state.tracking_confidence < 0.999:
+                    frames_fading += 1
                 renderer.render_frame(last_item[0], last_item[1], state)
                 render_times.append(loop_start)
                 if loop_start - last_title_t >= 0.5:
@@ -673,6 +671,17 @@ def _run_gl_loop(
                 if sleep_s > 0.001:
                     time.sleep(sleep_s)
     finally:
+        gs = renderer.garment_stats
+        log.info(
+            "Garment visibility: frames=%d no_body=%d (%.1f%%) fading=%d (%.1f%%) drawn=%d hidden_low_vis=%d",
+            frames_total,
+            frames_no_body,
+            100.0 * frames_no_body / max(frames_total, 1),
+            frames_fading,
+            100.0 * frames_fading / max(frames_total, 1),
+            gs["drawn"],
+            gs["hidden_low_vis"],
+        )
         sync_worker.stop()
         renderer.close()
     return render_times
@@ -732,8 +741,6 @@ def run_app(
     mode: str = "gl",
     enable_remote_sync: bool = True,
     halo_garment: Path | None = None,
-    screenshot_dir: Path | None = None,
-    screenshot_every_s: float = 5.0,
 ) -> int:
     """Start capture + inference threads and run the selected display loop ('gl' or 'cv2')."""
     frame_source, tracker, worker, calibrator, profile_path = _setup_pipeline(cfg, source_override)
@@ -753,8 +760,6 @@ def run_app(
                 duration_s,
                 enable_remote_sync,
                 halo_garment,
-                screenshot_dir,
-                screenshot_every_s,
             )
     finally:
         _, pose_fps, p50_ms, p95_ms = worker.latest()
@@ -845,12 +850,6 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Wear a photo-reconstructed garment folder data/wardrobe/<item_id>/",
     )
-    ap.add_argument(
-        "--screenshot-dir", type=Path, default=None, help="Debug: save an AR frame PNG here every N seconds"
-    )
-    ap.add_argument(
-        "--screenshot-every", type=float, default=5.0, help="Seconds between --screenshot-dir saves"
-    )
     args = ap.parse_args(argv)
     if args.halo_garment is not None and args.mode != "gl":
         ap.error("--halo-garment needs the 3D renderer (--mode gl)")
@@ -869,8 +868,6 @@ def main(argv: list[str] | None = None) -> int:
         mode=args.mode,
         enable_remote_sync=not args.standalone,
         halo_garment=args.halo_garment,
-        screenshot_dir=args.screenshot_dir,
-        screenshot_every_s=args.screenshot_every,
     )
 
 

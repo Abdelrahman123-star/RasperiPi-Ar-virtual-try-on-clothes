@@ -26,7 +26,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--length-cm", type=float, default=None, help="measured body length (shoulder at neck to hem)"
     )
-    ap.add_argument("--size", default="M", help="label size used only if no measurement is given (estimate)")
+    ap.add_argument(
+        "--size", default=None, help="label size S/M/L... (rough average); default: fit to the wearer's body"
+    )
     ap.add_argument("--out-root", type=Path, default=None, help="override data/wardrobe/")
     ap.add_argument("--force", action="store_true", help="rebuild even if the inputs did not change")
     ap.add_argument("--no-preview", action="store_true", help="skip the offscreen engine render")
