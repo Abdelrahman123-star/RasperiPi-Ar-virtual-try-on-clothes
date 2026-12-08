@@ -69,6 +69,7 @@
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | webcam `0` (`evaluate_fit.py`, Phase 7 visual changes) | 1280x720 (infer 256) | pose_landmarker_lite.task | n/a | 11.4 | 13.1 | n/a | n/a | 200 evaluated; overlap 89.3%, spill 19.0%, shoulder error 48.3 px, jitter mean 1.70 px / p95 5.53 px, dropouts 0, facing flips 0 |
 | 2026-12-08 | Windows AMD64 (HP ZBook G6) | Stage 0 recording (`tryon.app --halo-garment`, synthetic-photo T-shirt) | 1280x720 (infer 256) | pose_landmarker_lite.task | 30.2 | 21.4 | 28.4 | 124.9 | n/a | Stage B: 13,034-vert photo-reconstructed tee via HALO loader (load 18 ms); offscreen frame 4.19 ms p50 vs 2.68 ms without garment |
 | 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam (`tryon.app --halo-garment data/wardrobe/tshirt_001`, live user, ~90 s) | 1280x720 (infer 256) | pose_landmarker_lite.task | 20.2 | 21.2 | 29.6 | 144.0 | n/a | First real-photo T-shirt (15,000 verts, 29,260 tris, load 58 ms); scale = size-M estimate (no tape measurement) |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam MSMF (`tryon.app --halo-garment tshirt_001`, live user, ~6 min) | 1280x720 (infer 256) | pose_landmarker_lite.task | 29.5 | 20.4 | 32.8 | 141.3 | n/a | After D-025..D-027: pose 20.2 -> 29.5 FPS; no body 7.3 % of frames, fading 2.6 %; not calibrated (default body, tee 75 cm) |
 
 - 2026-12-08 Stage 0 third-party integration audit (AR-only, no Pi work): cloned FashionCraft, Softwear, Drakit0 Try-On and PBD_Taichi to `..\HALO-AR-References\` (outside this repo). Results in `docs/THIRD_PARTY_INTEGRATION_AUDIT.md`. PBD_Taichi has no license and `taichi` has no aarch64 wheel, so it was rejected; Softwear has no portable code; Drakit0 contributes the multiclass-segmenter idea; FashionCraft is usable only as an offline GUI tool. 3 of 5 GLBs are missing from `assets/LICENSES.md` (all CC-BY-4.0). No source code changed; no tests run because nothing executable changed. Waiting for approval of the integration plan.
 
@@ -103,3 +104,9 @@
 - Result `tshirt_001`: valid, outline IoU 0.95, build 3.4 s. Live webcam session ~90 s: render 144 FPS, pose 20.2 FPS. Scale is the size-M estimate (chest 52 cm -> length 82 cm, likely too large); armpit confidence 0.32 on the wearer-left side.
 - Deleted (user request): all of `data/recordings/` (Stage 0 video + landmark JSON, Stage 1 frames) and the AR screenshots made from that video. User photos and generated garments kept.
 - Open: user feedback from the live session; real chest measurement for scale; armpit landmark on fitted women's tees.
+
+## 2026-12-08 AR fixes after user feedback (D-025..D-027)
+- Webcam MSMF-first backend, fit-to-me garment sizing, top drawn with one visible shoulder, 0.6 s hold + 0.4 s fade, per-session visibility counts, screenshot option removed (no webcam data written by the app), script default to the deleted recording removed.
+- Live session (~6 min): pose 29.5 FPS (was 20.2), render 141 FPS, body lost in 7.3 % of frames, fading 2.6 %. The user did not calibrate, so the default body was used (tee 75 cm; 64 cm expected on a 0.32 m-shoulder profile).
+- Limitation of the counters: `hidden_low_vis` (26,932) counts all garment layers, including the pants hidden when hips/knees are out of view; per-layer counts are needed.
+- Next (approved direction "do everything right"): cap the render loop to 60 FPS (GIL starvation, PROGRESS 2026-12-08), then phase 7a realism stages (silhouette occlusion, lighting match, stability).
