@@ -1,6 +1,6 @@
 # Plan: a mirror you can use without a keyboard, using the Kinect depth sensor
 
-Status: **approved 2026-12-10**; step 1 passed (95 % at 2.38 m); step 2 next. Physics and visual quality get their own plan later.
+Status: **approved 2026-12-10**; step 1 passed (95 % at 2.38 m); step 2 built, waiting for the live check. Physics and visual quality get their own plan later.
 
 ## Goal
 Someone walks up, is told where to stand, is measured automatically, changes clothes with their hand,

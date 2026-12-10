@@ -85,5 +85,7 @@ wardrobe:
 runtime:
   gil_switch_interval_ms: null  # null = Python default (5 ms). 0.5 measured to stop the render loop starving
                                 # the inference thread (docs/DECISIONS.md D-019); opt-in until approved
+guide:
+  enabled: true           # large "step back" / "hold still" messages on the mirror
 logging:
   level: INFO

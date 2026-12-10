@@ -48,6 +48,7 @@ DEPTH_WIDTH = 320
 DEPTH_HEIGHT = 240
 _DEPTH_SHIFT = 3  # the low 3 bits of each value are the player index
 _DEPTH_MAX_AGE_S = 0.5
+_E_NUI_DEVICE_IN_USE = 0x83010009
 
 # INuiFrameTexture COM vtable indices
 _VTBL_TEX_LOCK_RECT = 5
@@ -204,6 +205,11 @@ class KinectV1Capture:
         hr = _vtable_call(self._sensor, _VTBL_NUI_INITIALIZE, ctypes.c_long, ctypes.c_uint32)(flags)
         if hr != 0:
             self._release_com()
+            if hr & 0xFFFFFFFF == _E_NUI_DEVICE_IN_USE:
+                raise RuntimeError(
+                    "The Kinect is already in use by another program (for example an open mirror or "
+                    "scripts/check_depth.py window). Close it and try again."
+                )
             raise RuntimeError(
                 f"NuiInitialize failed (hr=0x{hr & 0xFFFFFFFF:08X}). "
                 "Ensure Kinect for Windows SDK v1.8 is installed and the Kinect power adapter is plugged in."

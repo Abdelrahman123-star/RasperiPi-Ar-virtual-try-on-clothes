@@ -49,6 +49,7 @@ from tryon.garments import (
 from tryon.garments.halo_loader import HaloGarmentError, layer_outfit, load_halo_garment
 from tryon.garments.halo_outfits import HaloOutfit, HaloWardrobe, scan_halo_wardrobe
 from tryon.garments.input_watcher import WardrobeInputWatcher
+from tryon.guide import GuideBanner, PositionGuide
 from tryon.pose import PoseTracker, compute_inference_size, create_pose_tracker
 from tryon.reconstruct.pipeline import WARDROBE_DIR, WARDROBE_INPUTS_DIR
 from tryon.reconstruct.report import notice_line
@@ -624,6 +625,9 @@ def _run_gl_loop(
     smooth_tau = float(cfg["smoothing"].get("render_smooth_tau_s", 0.022))
     # Short text on the mirror about the photo builds (the terminal is not visible on a TV).
     notice = _ScreenNotice()
+    # Large "step back" / "hold still" text for the person; there is no keyboard at a mirror.
+    guide = PositionGuide(frame_source.mirror) if cfg.get("guide", {}).get("enabled", True) else None
+    banner = GuideBanner()
     if input_watcher is not None:
         notice.show(notice_line(WARDROBE_DIR), now_s=0.0)
     try:
@@ -733,6 +737,10 @@ def _run_gl_loop(
                     frames_fading += 1
                 building = input_watcher is not None and input_watcher.building
                 screen = notice.apply(last_item[1], now_s, "Preparing new clothes..." if building else "")
+                if guide is not None:
+                    size = (last_item[1].shape[1], last_item[1].shape[0])
+                    guide.update(raw_state, now_s, size, frame_source.latest_depth())
+                    screen = banner.apply(screen, *guide.text(now_s))
                 renderer.render_frame(last_item[0], screen, state)
                 render_times.append(loop_start)
                 if loop_start - last_title_t >= 0.5:
