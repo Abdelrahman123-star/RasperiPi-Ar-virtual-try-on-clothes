@@ -101,6 +101,13 @@ def build_bind_joints(profile: BodyProfile, arm_angle_deg: float = 17.5) -> np.n
     return j
 
 
+def _cross(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """3-vector cross product; np.cross costs several times more and this runs every frame."""
+    ax, ay, az = a.tolist()
+    bx, by, bz = b.tolist()
+    return np.array([ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx], dtype=np.float32)
+
+
 def _safe_unit(vec: np.ndarray, fallback: np.ndarray) -> np.ndarray:
     n = float(np.linalg.norm(vec))
     if not math.isfinite(n) or n < 1e-5:
@@ -118,8 +125,8 @@ def _frame_from_y_and_x_hint(
     y_axis = _safe_unit(target - origin, np.array([0.0, 1.0, 0.0], dtype=np.float32))
     proj_x = x_hint - float(np.dot(x_hint, y_axis)) * y_axis
     x_axis = _safe_unit(proj_x, np.array([1.0, 0.0, 0.0], dtype=np.float32))
-    z_axis = _safe_unit(np.cross(x_axis, y_axis), np.array([0.0, 0.0, 1.0], dtype=np.float32))
-    x_axis = _safe_unit(np.cross(y_axis, z_axis), x_axis)
+    z_axis = _safe_unit(_cross(x_axis, y_axis), np.array([0.0, 0.0, 1.0], dtype=np.float32))
+    x_axis = _safe_unit(_cross(y_axis, z_axis), x_axis)
 
     m = np.eye(4, dtype=np.float32)
     m[:3, 0] = x_axis * float(scale_x)
@@ -141,8 +148,8 @@ def _frame_from_y_and_z_hint(
     if float(np.linalg.norm(proj_z)) < 1e-3:
         proj_z = fallback_z - float(np.dot(fallback_z, y_axis)) * y_axis
     z_axis = _safe_unit(proj_z, np.array([0.0, 0.0, 1.0], dtype=np.float32))
-    x_axis = _safe_unit(np.cross(y_axis, z_axis), np.array([1.0, 0.0, 0.0], dtype=np.float32))
-    z_axis = _safe_unit(np.cross(x_axis, y_axis), z_axis)
+    x_axis = _safe_unit(_cross(y_axis, z_axis), np.array([1.0, 0.0, 0.0], dtype=np.float32))
+    z_axis = _safe_unit(_cross(x_axis, y_axis), z_axis)
 
     m = np.eye(4, dtype=np.float32)
     m[:3, 0] = x_axis
@@ -150,6 +157,35 @@ def _frame_from_y_and_z_hint(
     m[:3, 2] = z_axis
     m[:3, 3] = origin
     return m
+
+
+def _swing(vec: np.ndarray, from_dir: np.ndarray, to_dir: np.ndarray) -> np.ndarray:
+    """Rotate vec by the shortest rotation that takes unit from_dir onto unit to_dir.
+
+    Used for arm roll: it changes smoothly with the arm, unlike projecting a fixed forward vector,
+    which spun the sleeve when the arm pointed at the camera.
+    """
+    w = _cross(from_dir, to_dir)
+    c = float(np.dot(from_dir, to_dir))
+    return vec + _cross(w, vec) + _cross(w, _cross(w, vec)) / max(1.0 + c, 1e-3)
+
+
+def _slerp(a: np.ndarray, b: np.ndarray, t: float) -> np.ndarray:
+    """Unit direction a fraction t of the angle from unit a to unit b."""
+    angle = math.acos(min(max(float(np.dot(a, b)), -1.0), 1.0))
+    if angle < 1e-4:
+        return b
+    return _safe_unit(math.sin((1.0 - t) * angle) * a + math.sin(t * angle) * b, b)
+
+
+def _blend_dir(a: np.ndarray, b: np.ndarray, t: float, side: np.ndarray) -> np.ndarray:
+    """Part-way (t) from unit a to unit b, bending through `side` the more the two oppose.
+
+    The bend point moves smoothly with b, so an arm held straight up cannot flip between two routes.
+    """
+    bend = max(-float(np.dot(a, b)), 0.0)
+    mid = _safe_unit(0.5 * (a + b) + bend * side, side)
+    return _slerp(a, mid, 2.0 * t) if t < 0.5 else _slerp(mid, b, 2.0 * t - 1.0)
 
 
 def _bone_endpoints(joints: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
@@ -191,7 +227,7 @@ def compute_bone_frames(
     torso_up = _safe_unit(sh_c - hip_c, np.array([0.0, 1.0, 0.0], dtype=np.float32))
     torso_right = _safe_unit(sh_vec, np.array([1.0, 0.0, 0.0], dtype=np.float32))
     # Torso forward vector (+Z when facing camera) keeps limb frames twist-free during 90 deg turns.
-    torso_fwd = _safe_unit(np.cross(torso_right, torso_up), np.array([0.0, 0.0, 1.0], dtype=np.float32))
+    torso_fwd = _safe_unit(_cross(torso_right, torso_up), np.array([0.0, 0.0, 1.0], dtype=np.float32))
 
     scale_x = 1.0
     if bind_shoulder_width is not None and bind_shoulder_width > 1e-3:
@@ -217,11 +253,35 @@ def compute_bone_frames(
         frames[BONE_SPINE, :3, 3] = sh_c - frames[BONE_SPINE, :3, 1] * float(bind_lengths[BONE_SPINE])
     frames[BONE_NECK] = _frame_from_y_and_x_hint(*endpoints[BONE_NECK], sh_vec, _sy(BONE_NECK), 1.0)
 
-    for limb_idx in range(BONE_L_UPPER_ARM, NUM_BONES):
+    # Arms: roll the upper arm from a sideways reference (its opposite points through the chest, which
+    # no arm does) and the forearm from the upper arm (an elbow never folds a full 180 degrees).
+    outward = _safe_unit(_cross(torso_up, torso_fwd), torso_right)
+    for upper, lower, sign in (
+        (BONE_L_UPPER_ARM, BONE_L_FOREARM, 1.0),
+        (BONE_R_UPPER_ARM, BONE_R_FOREARM, -1.0),
+    ):
+        roll_ref, dir_ref = torso_fwd, sign * outward
+        for idx in (upper, lower):
+            a, b = endpoints[idx]
+            direction = _safe_unit(b - a, -torso_up)
+            roll_ref = _swing(roll_ref, dir_ref, direction)
+            frames[idx] = _frame_from_y_and_z_hint(a, b, roll_ref, torso_up, _sy(idx))
+            dir_ref = direction
+
+    for limb_idx in range(BONE_R_FOREARM + 1, NUM_BONES):
         a, b = endpoints[limb_idx]
         frames[limb_idx] = _frame_from_y_and_z_hint(a, b, torso_fwd, torso_up, _sy(limb_idx))
 
     return frames, lengths
+
+
+ARM_VIS_FADE = (0.25, 0.65)  # elbow/wrist confidence: hanging pose below, fully tracked above
+
+
+def _trust(visibility: float) -> float:
+    lo, hi = ARM_VIS_FADE
+    u = min(max((visibility - lo) / (hi - lo), 0.0), 1.0)
+    return u * u * (3.0 - 2.0 * u)
 
 
 HIP_MIN_VISIBILITY = 0.5  # below this the hip landmarks are guessed and the torso length is ignored
@@ -263,12 +323,23 @@ class GarmentRig:
             (RIGHT_SHOULDER, RIGHT_ELBOW, RIGHT_WRIST, -1.0),
         ):
             hang_dir = _safe_unit(sign * sa * right - ca * up, np.array([0.0, -1.0, 0.0], dtype=np.float32))
-            if float(visibility[el_i]) < 0.45:
-                out[el_i] = out[sh_i] + float(self.profile.upper_arm_m) * hang_dir
-                out[wr_i] = out[el_i] + float(self.profile.forearm_m) * hang_dir
-            elif float(visibility[wr_i]) < 0.45:
-                arm_dir = _safe_unit(out[el_i] - out[sh_i], hang_dir)
-                out[wr_i] = out[el_i] + float(self.profile.forearm_m) * arm_dir
+            # Fade from the hanging pose to the tracked one as confidence rises; a hard switch made
+            # the sleeve jump whenever the value flickered around the threshold.
+            if min(float(visibility[el_i]), float(visibility[wr_i])) >= ARM_VIS_FADE[1]:
+                continue  # clearly tracked: nothing to blend (the usual case)
+            side = sign * right
+            upper = out[el_i] - out[sh_i]
+            fore = out[wr_i] - out[el_i]
+            upper_dir = _safe_unit(upper, hang_dir)
+            fore_dir = _safe_unit(fore, upper_dir)
+            t_el = _trust(float(visibility[el_i]))
+            upper_dir = _blend_dir(hang_dir, upper_dir, t_el, side)
+            upper_len = (1.0 - t_el) * float(self.profile.upper_arm_m) + t_el * float(np.linalg.norm(upper))
+            t_wr = t_el * _trust(float(visibility[wr_i]))
+            fore_dir = _blend_dir(upper_dir, fore_dir, t_wr, side)
+            fore_len = (1.0 - t_wr) * float(self.profile.forearm_m) + t_wr * float(np.linalg.norm(fore))
+            out[el_i] = out[sh_i] + upper_len * upper_dir
+            out[wr_i] = out[el_i] + fore_len * fore_dir
 
         # Keep off-screen knees/ankles hanging naturally downward so pants never spike upward.
         for hip_i, kn_i, an_i, sign in (

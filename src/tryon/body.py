@@ -100,6 +100,26 @@ SHOULDER_SPAN_RANGE_M = (0.28, 0.46)  # adult shoulder-joint span
 CHEST_RATIO_RANGE = (0.85, 1.35)
 # outline hip width / hip-joint span; seated, the hip-level outline includes arms/lap (2.6 measured)
 HIP_WIDTH_RATIO_RANGE = (1.0, 2.0)
+# Generous adult limits per segment. Outside them the number is a tracking error (seen live: torso
+# 1.63 m, thigh 1.22 m when calibrating with the body partly out of view).
+SEGMENT_RANGE_M = {
+    "shoulder_width_m": (0.27, 0.47),
+    "hip_width_m": (0.15, 0.45),
+    "torso_length_m": (0.35, 0.70),
+    "upper_arm_m": (0.20, 0.42),
+    "forearm_m": (0.18, 0.36),
+    "thigh_m": (0.30, 0.60),
+    "shin_m": (0.28, 0.55),
+}
+
+
+def impossible_segments(values: dict[str, float]) -> list[str]:
+    """Segments whose length no adult has (NaN = not measured, which is fine)."""
+    return [
+        f
+        for f, (lo, hi) in SEGMENT_RANGE_M.items()
+        if np.isfinite(values.get(f, math.nan)) and not lo <= values[f] <= hi
+    ]
 
 
 @dataclass(frozen=True)
@@ -138,6 +158,11 @@ class BodyProfile:
                 "shin_m",
             )
             kwargs = {k: float(data[k]) for k in req}
+            bad = impossible_segments(kwargs)
+            if bad:
+                found = ", ".join(f"{f.removesuffix('_m')} {kwargs[f]:.2f} m" for f in bad)
+                log.warning("Ignoring saved body profile %s: impossible %s. Press C again.", path, found)
+                return None
             if "chest_width_ratio" in data:
                 kwargs["chest_width_ratio"] = float(np.clip(float(data["chest_width_ratio"]), 0.85, 1.35))
             if "hip_width_ratio" in data:
@@ -782,6 +807,10 @@ def profile_from_samples(samples: list[dict[str, float]]) -> tuple[BodyProfile, 
         scale = float(np.clip(sh, *SHOULDER_SPAN_RANGE_M)) / sh
         values = {f: v * scale for f, v in values.items()}  # NaN stays NaN
         measured.append(f"scale corrected x{scale:.2f} (shoulder span {sh:.2f} m is not an adult size)")
+    for f in impossible_segments(values):  # estimate it like a segment that was not seen
+        measured.remove(f.removesuffix("_m"))
+        estimated.append(f"{f.removesuffix('_m')} (measured {values[f]:.2f} m is impossible)")
+        values[f] = math.nan
     # body proportions: unseen segments follow the measured shoulder width
     k = values["shoulder_width_m"] / DEFAULT_BODY_SEGMENTS_M["shoulder_width_m"]
     k = float(np.clip(k, 0.75, 1.3)) if np.isfinite(k) else 1.0

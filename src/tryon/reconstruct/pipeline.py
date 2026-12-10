@@ -77,7 +77,7 @@ from tryon.reconstruct.validate import DRESS_BONES, ValidationReport, validate_t
 log = logging.getLogger(__name__)
 
 WARDROBE_DIR = PROJECT_ROOT / "data" / "wardrobe"
-PIPELINE_VERSION = 3  # 3: stripes kept, no armpit ridge or thigh bulge, cluttered photos
+PIPELINE_VERSION = 4  # 4: short sleeves no longer balloon with raised arms
 PANEL_SPACING_M = 0.012
 TROUSER_SPACING_M = 0.016  # longer garment: coarser grid keeps it ~10k vertices (renderer budget)
 # Flat chest width (armpit to armpit) per size: rough retail averages, used only when the user gives

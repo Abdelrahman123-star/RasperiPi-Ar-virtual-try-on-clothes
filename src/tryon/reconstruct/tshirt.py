@@ -523,6 +523,11 @@ def wrap_tee(xy: np.ndarray, side: np.ndarray, p: TeeParams, profile: BodyProfil
     return WrapResult(pos.astype(np.float32), beta.astype(np.float32), s_arm.astype(np.float32), chest_ease)
 
 
+LONG_SLEEVE_M = 0.25  # shorter sleeves are T-shirt sleeves
+SHORT_SLEEVE_RAMP_M = 0.12  # distance from the shoulder joint over which the sleeve picks up the arm
+SHORT_SLEEVE_FOLLOW = 0.6  # share of the arm's rotation the cuff takes
+
+
 def tee_weights(
     xy: np.ndarray, wrap: WrapResult, p: TeeParams, profile: BodyProfile
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -531,13 +536,18 @@ def tee_weights(
     full = np.zeros((n, NUM_BONES), dtype=np.float64)
     t_h = np.clip((xy[:, 1] - p.hem_y_m) / max(p.top_y_m - p.hem_y_m, 1e-3), 0.0, 1.0)
     ws = _smoothstep(0.15, 0.68, t_h)
-    torso = 1.0 - wrap.beta.astype(np.float64)
+    sl = wrap.beta.astype(np.float64)
+    left = xy[:, 0] > 0
+    # A short sleeve hangs from the shoulder seam: its top stays with the body and even the cuff turns
+    # only part of the way with the arm. Following the arm fully made it balloon when raised.
+    short = np.where(left, p.sleeve_l.length_m, p.sleeve_r.length_m) < LONG_SLEEVE_M
+    along = _smoothstep(-0.02, SHORT_SLEEVE_RAMP_M, wrap.sleeve_s.astype(np.float64))
+    sl = np.where(short, sl * SHORT_SLEEVE_FOLLOW * along, sl)
+    torso = 1.0 - sl
     full[:, BONE_PELVIS] = torso * (1.0 - ws)
     full[:, BONE_SPINE] = torso * ws
     ua = profile.upper_arm_m
     wf = _smoothstep(0.85 * ua, 1.15 * ua, wrap.sleeve_s.astype(np.float64))
-    left = xy[:, 0] > 0
-    sl = wrap.beta.astype(np.float64)
     full[:, BONE_L_UPPER_ARM] = np.where(left, sl * (1.0 - wf), 0.0)
     full[:, BONE_L_FOREARM] = np.where(left, sl * wf, 0.0)
     full[:, BONE_R_UPPER_ARM] = np.where(~left, sl * (1.0 - wf), 0.0)

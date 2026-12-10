@@ -205,3 +205,12 @@
 **Verified:** user photos: `jeans_001`, `tshirt_001`, `tshirt_003`, `tshirt_004` build and their previews were inspected. `tshirt_002` (long-sleeved sweatshirt) fails, also as a jacket. Kinect run (nobody in view): a copied folder was ready in 24 s while running, a removed one was no longer wearable; render 57.6 FPS, pose 29.9 FPS, inference p50 13.8 / p95 14.8 ms. ruff clean; pytest 221 passed, 1 skipped.
 **Not verified:** garments on a person; the on-screen line seen by eye; starting with an empty wardrobe (code only, no test); Raspberry Pi.
 **Open:** faint horizontal bands on light and printed shirts; colours look greyer than the photos (black jeans look navy); striped trousers still lose part of the stripe (24,157 of 63,611 bright pixels, was 45,420).
+
+## 2026-12-10 Sleeve glitch investigation (plan only, no code changed)
+Plan in `docs/PLAN_SLEEVES.md`. Found: saved body profile is implausible (torso 1.63 m); sleeve twist flips up to 145 deg with the arm toward the camera; 75 deg jump at the elbow visibility threshold. Synthetic poses only, not verified on live video.
+
+## 2026-12-10 Sleeve glitch fixes (docs/PLAN_SLEEVES.md, D-052)
+**Measured (synthetic poses):** worst frame-to-frame sleeve rotation with ~2 deg noise, arm toward camera: 145 -> 17 deg. Elbow visibility 0.46 -> 0.44: 75 -> 6 deg. Skeleton cost per frame 1.02 -> 0.55 ms. The bad saved profile is now ignored with a warning. Renders of six arm poses inspected.
+**Checks:** ruff clean; pytest 227 passed, 1 skipped. Clothes rebuilt (builder version 4): 4 of 5 wearable.
+**Live Kinect runs:** render 23.6 FPS, pose 14.7-18.6 FPS, lower than earlier today (57.6 / 29.9). The laptop was on battery; render benchmark (no vsync, hidden) still 105 FPS. Cause not confirmed: recheck on mains power.
+**Not verified:** sleeves on a person; Raspberry Pi.
