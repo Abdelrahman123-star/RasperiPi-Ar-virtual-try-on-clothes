@@ -220,3 +220,6 @@ Plan in `docs/PLAN_SLEEVES.md`. Found: saved body profile is implausible (torso 
 **Fixed:** neck opening (builder version 5; inner shell and back faces hidden). Checked in renders and on the three T-shirt photos; ruff clean, pytest 229 passed, 1 skipped. 4 of 5 items wearable.
 **Not changed:** the stomach hole matches the arm cut-out (reproduced; gone with cut-outs off, key O). Needs the user's live check with O, standing further back.
 **Not verified:** on a person; Raspberry Pi.
+
+## 2026-12-10 Plan: hands-free use and Kinect depth (docs/PLAN_HANDS_FREE_DEPTH.md, no code changed)
+Probe: colour 30.2 FPS + depth 29.3 FPS at 640x480; depth-to-colour mapping 1.7 ms; only 18 % of pixels valid (0.80-1.00 m) in an uncontrolled scene, so a 2 m test is still needed. Waiting for approval. Physics/quality plan to follow separately.
