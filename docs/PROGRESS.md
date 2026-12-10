@@ -199,3 +199,9 @@
 **Verified:** `tshirt_001` and `jeans_001` now build; 6 s Kinect run loaded and drew both (143 tracked frames), render 58.0 FPS, pose 30.1 FPS, inference p50 19.6 / p95 24.2 ms. ruff clean; pytest 216 passed, 1 skipped.
 **Not verified:** how the outfit looks on the user (no visual check).
 **Open (seen in preview renders):** ridge across the T-shirt chest; trousers lose most of the white side stripes and bulge at the hips; jeans front and back are the same photo; trouser cuffs are cut off in the photo.
+
+## 2026-12-10 Automatic wardrobe (docs/PLAN_AUTO_WARDROBE.md)
+**What changed:** one bad folder no longer stops the batch; removed or failed items are hidden; `REPORT.txt` + on-screen line; garments appear even if the app started empty; better cut-out when floor or other items show; stripes near edges kept better; armpit ridge and thigh bulge fixed; builder version 3.
+**Verified:** user photos: `jeans_001`, `tshirt_001`, `tshirt_003`, `tshirt_004` build and their previews were inspected. `tshirt_002` (long-sleeved sweatshirt) fails, also as a jacket. Kinect run (nobody in view): a copied folder was ready in 24 s while running, a removed one was no longer wearable; render 57.6 FPS, pose 29.9 FPS, inference p50 13.8 / p95 14.8 ms. ruff clean; pytest 221 passed, 1 skipped.
+**Not verified:** garments on a person; the on-screen line seen by eye; starting with an empty wardrobe (code only, no test); Raspberry Pi.
+**Open:** faint horizontal bands on light and printed shirts; colours look greyer than the photos (black jeans look navy); striped trousers still lose part of the stripe (24,157 of 63,611 bright pixels, was 45,420).

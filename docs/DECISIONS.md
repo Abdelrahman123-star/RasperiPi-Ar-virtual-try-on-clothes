@@ -227,3 +227,9 @@ Finding for later GLB imports: `glb_loader` decimation averages UVs across seams
 Decision: if the border-colour method finds less than 20 % of the photo, `segment_garment` retries with GrabCut started from a frame 1.2 % inside the photo.
 Why: the user's bed photos had other items on the edges, so the border colour was not the background and all garments failed, leaving only demo tubes.
 Limit: shaded background enclosed between garment and clutter can be included. Alternative: require clean retakes only (rejected: the existing photos were usable).
+
+## D-051 Automatic wardrobe: hide, report and rebuild; never delete (2026-12-10)
+Decision: each batch build records per folder success/failure; the mirror hides items whose folder is gone or whose newest photos failed, writes `data/wardrobe/REPORT.txt` and draws one line on the camera picture.
+Why: the user adds clothes by copying photos and must never see an old or missing garment as success. One crashing folder had stopped all later ones.
+Cluttered photos: rectangle GrabCut, replaced by a sheet/garment colour-seeded GrabCut when the rectangle result is over 8 % bigger (it swallowed the sheet). Pale garments on pale sheets stay unreliable.
+Alternative: a learned background-removal model (rejected: new dependency, size and speed on the Pi).

@@ -51,6 +51,7 @@ from tryon.garments.halo_outfits import HaloOutfit, HaloWardrobe, scan_halo_ward
 from tryon.garments.input_watcher import WardrobeInputWatcher
 from tryon.pose import PoseTracker, compute_inference_size, create_pose_tracker
 from tryon.reconstruct.pipeline import WARDROBE_DIR, WARDROBE_INPUTS_DIR
+from tryon.reconstruct.report import notice_line
 from tryon.render import ModernGLRenderer, create_renderer
 from tryon.segmentation import SegmentationPipeline, create_segmentation_pipeline
 from tryon.wardrobe import (
@@ -513,6 +514,38 @@ def _format_gl_title(
     )
 
 
+class _ScreenNotice:
+    """Text drawn on a copy of the camera frame (the frame is already mirrored, so it reads right).
+
+    Costs nothing while there is no message; the copy reuses one buffer."""
+
+    def __init__(self, duration_s: float = 12.0) -> None:
+        self.duration_s = duration_s
+        self._text = ""
+        self._until = 0.0
+        self._canvas: np.ndarray | None = None
+
+    def show(self, text: str, now_s: float) -> None:
+        self._text, self._until = text, now_s + self.duration_s
+
+    def apply(self, frame: np.ndarray, now_s: float, busy_text: str = "") -> np.ndarray:
+        text = busy_text or (self._text if now_s < self._until else "")
+        if not text:
+            return frame
+        if self._canvas is None or self._canvas.shape != frame.shape:
+            self._canvas = np.empty_like(frame)
+        np.copyto(self._canvas, frame)
+        h, w = frame.shape[:2]
+        (tw, _), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 1.0, 1)
+        scale = min(w / 1100.0, 0.94 * w / max(tw, 1))
+        org = (int(0.03 * w), int(0.07 * h))
+        for color, thickness in (((0, 0, 0), 3), ((255, 255, 255), 1)):
+            cv2.putText(
+                self._canvas, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, color, thickness, cv2.LINE_AA
+            )
+        return self._canvas
+
+
 def _run_gl_loop(
     cfg: dict[str, Any],
     frame_source: FrameSource,
@@ -588,6 +621,10 @@ def _run_gl_loop(
     last_title_t = t0
     target_period = 1.0 / max(int(cfg["render"]["target_fps"]), 1)
     smooth_tau = float(cfg["smoothing"].get("render_smooth_tau_s", 0.022))
+    # Short text on the mirror about the photo builds (the terminal is not visible on a TV).
+    notice = _ScreenNotice()
+    if input_watcher is not None:
+        notice.show(notice_line(WARDROBE_DIR), now_s=0.0)
     try:
         while not renderer.should_close():
             loop_start = time.perf_counter()
@@ -645,7 +682,9 @@ def _run_gl_loop(
                 except ValueError as exc:
                     log.warning("Wardrobe not reloaded: %s", exc)
                 else:
+                    notice.show(notice_line(WARDROBE_DIR), now_s)
                     old_names = halo_wardrobe.item_names if halo_wardrobe is not None else set()
+                    halo_mode = halo_mode or bool(new_wardrobe.outfits())
                     for name in sorted(new_wardrobe.item_names - old_names):
                         log.info("New garment ready: %s (press G to switch)", name)
                     cur_name = (
@@ -691,7 +730,9 @@ def _run_gl_loop(
                     frames_no_body += 1
                 elif state.tracking_confidence < 0.999:
                     frames_fading += 1
-                renderer.render_frame(last_item[0], last_item[1], state)
+                building = input_watcher is not None and input_watcher.building
+                screen = notice.apply(last_item[1], now_s, "Preparing new clothes..." if building else "")
+                renderer.render_frame(last_item[0], screen, state)
                 render_times.append(loop_start)
                 if loop_start - last_title_t >= 0.5:
                     r_fps = _compute_fps(render_times)
@@ -1097,7 +1138,7 @@ def main(argv: list[str] | None = None) -> int:
                 "(e.g. tshirt_002, jeans_002). Showing the demo garments.",
                 WARDROBE_INPUTS_DIR,
             )
-            halo_wardrobe, halo_rescan = None, None
+            halo_wardrobe = None  # demo garments until the first photo garment is ready
     return run_app(
         cfg,
         source_override=args.source,

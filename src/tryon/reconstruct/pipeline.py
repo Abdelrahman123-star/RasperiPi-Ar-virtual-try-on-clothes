@@ -49,6 +49,7 @@ from tryon.reconstruct.images import (
 )
 from tryon.reconstruct.landmarks import TeeLandmarks, detect_tee_landmarks
 from tryon.reconstruct.panels import build_panel_mesh, front_neckline_y
+from tryon.reconstruct.report import ItemReport, write_report
 from tryon.reconstruct.texture import build_atlas
 from tryon.reconstruct.trousers import (
     HIP_FIT_EASE_FLAT_M,
@@ -76,7 +77,7 @@ from tryon.reconstruct.validate import DRESS_BONES, ValidationReport, validate_t
 log = logging.getLogger(__name__)
 
 WARDROBE_DIR = PROJECT_ROOT / "data" / "wardrobe"
-PIPELINE_VERSION = 2  # 2: lower shoulder seam + neck ceiling (tops sat on the face)
+PIPELINE_VERSION = 3  # 3: stripes kept, no armpit ridge or thigh bulge, cluttered photos
 PANEL_SPACING_M = 0.012
 TROUSER_SPACING_M = 0.016  # longer garment: coarser grid keeps it ~10k vertices (renderer budget)
 # Flat chest width (armpit to armpit) per size: rough retail averages, used only when the user gives
@@ -772,7 +773,10 @@ def reconstruct_garment(
     out_dir = (out_root or WARDROBE_DIR) / item_id
 
     builder = {"jeans": _build_trousers, "dress": _build_dress}.get(category, _build_tshirt)
-    b, s, t0 = builder(front, mask_f, back, mask_b, scale, tick, t0)
+    try:
+        b, s, t0 = builder(front, mask_f, back, mask_b, scale, tick, t0)
+    except ValueError as exc:  # outline the templates cannot read (e.g. sleeves along the body)
+        raise ReconstructionError(str(exc)) from exc
     warnings = list(front_chk["warnings"]) + list(back_chk["warnings"])
     if front_p.read_bytes() == back_p.read_bytes():
         warnings.append("front and back photos are the same image: the back shows the front design")
@@ -936,6 +940,7 @@ def reconstruct_all(
     if not root.is_dir():
         raise ReconstructionError(f"input folder not found: {root}")
     entries: list[BatchEntry] = []
+    report: dict[str, ItemReport] = {}
     for folder in sorted(p for p in root.iterdir() if p.is_dir()):
         try:
             category = category_from_name(folder.name)
@@ -948,12 +953,20 @@ def reconstruct_all(
                 preview=preview,
                 groom=groom,
             )
-        except ReconstructionError as exc:
+        except Exception as exc:  # noqa: BLE001 - one bad folder must never stop the others
+            if not isinstance(exc, ReconstructionError):
+                log.exception("%s: build crashed", folder.name)
             log.warning("%s: skipped: %s", folder.name, exc)
             entries.append(BatchEntry(folder.name, None, str(exc)))
+            report[folder.name] = ItemReport(False, str(exc))
             continue
         msg = "cached" if res.cached else "built"
         if res.status != "valid":
             msg += f", status={res.status} (see {res.out_dir / 'metadata.json'})"
         entries.append(BatchEntry(folder.name, res, msg))
+        meta = json.loads((res.out_dir / "metadata.json").read_text(encoding="utf-8"))
+        valid = res.status == "valid"
+        problem = "" if valid else "the generated 3D shape failed its checks"
+        report[folder.name] = ItemReport(valid, problem, meta.get("warnings", []))
+    write_report(Path(out_root) if out_root is not None else WARDROBE_DIR, root, report)
     return entries

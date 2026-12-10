@@ -38,3 +38,18 @@ def test_cluttered_border_still_finds_the_garment():
 def test_empty_sheet_is_still_rejected():
     img = np.full((800, 650, 3), 200, np.uint8)
     assert segment_garment(img).check.errors
+
+
+def test_floor_around_the_sheet_is_not_taken_with_the_garment():
+    rng = np.random.default_rng(1)
+    img = np.clip(np.array((130, 90, 55)) + rng.normal(0, 14, (800, 650, 3)), 0, 255).astype(np.uint8)
+    img[0:760, 60:650] = np.clip(208 + rng.normal(0, 4, (760, 590, 3)), 0, 255)  # sheet on a floor
+    truth = np.zeros((800, 650), bool)
+    truth[170:700, 200:480] = True
+    truth[170:320, 90:590] = True
+    img[truth] = (35, 35, 45)
+    seg = segment_garment(img)
+    found = seg.mask > 0
+    iou = np.count_nonzero(found & truth) / np.count_nonzero(found | truth)
+    assert not seg.check.errors, seg.check.errors
+    assert iou > 0.95, f"IoU {iou:.2f}"

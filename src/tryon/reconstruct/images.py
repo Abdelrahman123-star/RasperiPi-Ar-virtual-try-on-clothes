@@ -16,7 +16,9 @@ from PIL import Image, ImageOps
 WORK_MAX_SIDE = 1600  # working resolution: enough detail for a 1024 px texture atlas
 _SEG_MAX_SIDE = 640  # GrabCut resolution (speed); the mask is upsampled and refined after
 _MIN_PLAUSIBLE_AREA = 0.20  # a flat-lay garment fills at least this much; less = first method failed
-_RECT_MARGIN_FRAC = 0.012  # frame treated as sure background by the fallback
+_RECT_MARGIN_FRAC = 0.012  # frame treated as sure background by the fallbacks
+_SHEET_RING_FRAC = 0.12  # width of the outer band the sheet colour is sampled from
+_SWALLOWED_RATIO = 1.08  # rectangle result this much bigger = it took background with it
 
 
 @dataclass
@@ -145,6 +147,63 @@ def _reaches_rect_edge(mask: np.ndarray) -> bool:
     return float(np.count_nonzero(edge)) / float(edge.size) > 0.01
 
 
+def _colour_clusters(pixels: np.ndarray, k: int = 4) -> tuple[np.ndarray, np.ndarray]:
+    """k-means centres and the share of pixels in each."""
+    crit = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.5)
+    _, labels, centres = cv2.kmeans(pixels, k, None, crit, 4, cv2.KMEANS_PP_CENTERS)
+    return centres, np.bincount(labels.ravel(), minlength=k) / len(pixels)
+
+
+def _grabcut_from_colours(rgb: np.ndarray) -> np.ndarray:
+    """GrabCut seeded with two colour models: the sheet (outer band) and the garment (middle).
+
+    Works when floor or furniture shows around the sheet, where a rectangle start takes the whole
+    sheet as part of the garment. Lightness is down-weighted so shading on the sheet matters less.
+    """
+    cv2.setRNGSeed(0)
+    h, w = rgb.shape[:2]
+    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32) * np.array([0.5, 1.0, 1.0], np.float32)
+    m = _rect_margin(rgb.shape)
+    r = _SHEET_RING_FRAC
+    ring = np.zeros((h, w), bool)
+    ring[int(0.03 * h) : int(0.97 * h), int(0.03 * w) : int(0.97 * w)] = True  # skip the very edge
+    ring[int(r * h) : int((1 - r) * h), int(r * w) : int((1 - r) * w)] = False
+    centres, share = _colour_clusters(lab[ring][::7])
+    main = centres[int(np.argmax(share))]
+    sheet = [c for c in centres if np.linalg.norm(c - main) < 9.0]
+    middle = lab[int(0.3 * h) : int(0.65 * h), int(0.32 * w) : int(0.68 * w)].reshape(-1, 3)[::5]
+    centres, share = _colour_clusters(middle)
+    apart = [min(float(np.linalg.norm(c - s)) for s in sheet) for c in centres]
+    garment = [c for c, d, n in zip(centres, apart, share, strict=True) if d > 6.0 and n > 0.08]
+    if not garment:
+        garment = [centres[int(np.argmax(apart))]]
+    d_sheet = np.min([np.linalg.norm(lab - c, axis=2) for c in sheet], axis=0)
+    d_garment = np.min([np.linalg.norm(lab - c, axis=2) for c in garment], axis=0)
+    mask = np.where(d_garment < d_sheet, cv2.GC_PR_FGD, cv2.GC_PR_BGD).astype(np.uint8)
+    mask[:m], mask[-m:], mask[:, :m], mask[:, -m:] = (cv2.GC_BGD,) * 4
+    if not np.any(mask == cv2.GC_PR_FGD) or not np.any(mask == cv2.GC_PR_BGD):
+        return np.zeros((h, w), np.uint8)
+    models = np.zeros((1, 65), np.float64), np.zeros((1, 65), np.float64)
+    cv2.grabCut(rgb, mask, None, *models, 5, cv2.GC_INIT_WITH_MASK)
+    found = np.isin(mask, (cv2.GC_FGD, cv2.GC_PR_FGD)).astype(np.uint8) * 255
+    return found
+
+
+def _segment_cluttered(rgb: np.ndarray) -> np.ndarray | None:
+    """Cut-out for photos whose edges show other things; None when neither method finds a garment.
+
+    The rectangle start is the more accurate one, except when floor or furniture surrounds the sheet:
+    then it takes sheet and garment together, which shows as a much bigger outline than the
+    colour-seeded start finds.
+    """
+    rect, colour = (_clean_mask(f(rgb), textured=True) for f in (_grabcut_from_rect, _grabcut_from_colours))
+    area_rect, area_colour = np.count_nonzero(rect), np.count_nonzero(colour)
+    smallest = _MIN_PLAUSIBLE_AREA * rect.size
+    if area_colour >= smallest and (area_rect < smallest or area_rect > _SWALLOWED_RATIO * area_colour):
+        return colour
+    return rect if area_rect >= smallest else None
+
+
 def segment_garment(rgb: np.ndarray) -> Segmentation:
     """Segment a flat-lay garment from a plain background (border colour model + GrabCut)."""
     chk = PhotoCheck()
@@ -206,8 +265,8 @@ def segment_garment(rgb: np.ndarray) -> Segmentation:
     seg_small = _clean_mask(seg_small, textured)
     if np.count_nonzero(seg_small) < _MIN_PLAUSIBLE_AREA * seg_small.size:
         # Other things lie along the photo edges, so the border colour is not the background.
-        retry = _clean_mask(_grabcut_from_rect(small), textured=True)
-        if np.count_nonzero(retry) >= _MIN_PLAUSIBLE_AREA * retry.size:
+        retry = _segment_cluttered(small)
+        if retry is not None:
             seg_small = retry
             chk.warnings.append("cluttered photo edges; garment taken from the middle of the photo")
             if _reaches_rect_edge(retry):
@@ -407,6 +466,19 @@ def _min_dist(lab: np.ndarray, centers: np.ndarray) -> np.ndarray:
 EDGE_TRIM_PX = 2  # texture only; the geometry keeps the full outline
 
 
+def _shallow_fringe(like_bg: np.ndarray, mask01: np.ndarray, interior: np.ndarray) -> np.ndarray:
+    """Background-coloured patches that touch the outline and never reach the interior."""
+    n, labels = cv2.connectedComponents(like_bg.astype(np.uint8), connectivity=8)
+    if n <= 1:
+        return like_bg
+    edge = (mask01 > 0) & ~(cv2.erode(mask01, np.ones((3, 3), np.uint8), iterations=3) > 0)
+    fringe = np.zeros(n, bool)
+    fringe[np.unique(labels[edge])] = True
+    fringe[np.unique(labels[interior])] = False
+    fringe[0] = False
+    return fringe[labels]
+
+
 def clean_texture_mask(rgb: np.ndarray, mask: np.ndarray, band_frac: float = 0.03) -> np.ndarray:
     """Texture-only mask: drop pixels near the outline that look like the BACKGROUND.
 
@@ -415,6 +487,8 @@ def clean_texture_mask(rgb: np.ndarray, mask: np.ndarray, band_frac: float = 0.0
     its interior (4 clusters each); an edge pixel is dropped only if it is clearly closer to the
     background, so real edge details (waistband, hems, stitching) are kept. Dropped pixels are
     filled with the garment's own colour by the atlas fill. The geometry keeps the full outline.
+    A background-coloured patch counts as fringe only if it touches the outline and stays shallow: a
+    white side stripe with fabric outside it, or a sleeve band running inwards, is design.
     """
     m = (mask > 0).astype(np.uint8)
     ys, xs = np.nonzero(m)
@@ -431,7 +505,8 @@ def clean_texture_mask(rgb: np.ndarray, mask: np.ndarray, band_frac: float = 0.0
     lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
     d_bg = _min_dist(lab, _palette(lab[ring]))
     d_fg = _min_dist(lab, _palette(lab[interior]))
-    drop = (m > 0) & ~interior & (d_bg < 0.7 * d_fg) & (d_bg < 30.0)
+    like_bg = (m > 0) & (d_bg < 0.7 * d_fg) & (d_bg < 30.0)
+    drop = _shallow_fringe(like_bg, m, interior)
     out = np.where(drop, 0, m).astype(np.uint8)
     out = cv2.morphologyEx(out, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     # Anti-aliased outline pixels are half garment, half background: neither palette claims them.

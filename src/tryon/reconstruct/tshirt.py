@@ -110,6 +110,9 @@ class TeeParams:
         )
 
 
+ARMPIT_BLEND_M = 0.04  # rows under the armpit taken from a clean row below
+
+
 def build_tee_params(mask: np.ndarray, lm: TeeLandmarks, scale: float, front_neck_y_fn) -> TeeParams:  # noqa: ANN001
     """Measure the profiles the wrap needs from the outline mask and landmarks."""
     m = mask > 0
@@ -132,19 +135,34 @@ def build_tee_params(mask: np.ndarray, lm: TeeLandmarks, scale: float, front_nec
     arm_y = 0.5 * (sl_img_l.armpit[1] + sl_img_r.armpit[1])
     prof = []
     icx = round(cx)
+
+    def torso_run(y: int) -> tuple[int, int] | None:
+        row = m[y]
+        if not row[icx]:
+            return None
+        lx = rx = icx
+        while lx > 0 and row[lx - 1]:
+            lx -= 1
+        while rx < len(row) - 1 and row[rx + 1]:
+            rx += 1
+        return lx, rx
+
+    # Just under the armpit the sleeve is often still joined to the body in the photo; those rows
+    # are too wide and made a ridge round the chest. Blend from the armpit to a clean row instead.
+    clean_y = min(int(arm_y + ARMPIT_BLEND_M / scale), int(lm.hem_left[1]))
+    clean = torso_run(clean_y)
     for y in ys:
         if y < arm_y:
             lx, rx = armhole_x(sl_img_l, y), armhole_x(sl_img_r, y)
         else:
-            row = m[y]
-            if not row[icx]:
+            run = torso_run(int(y))
+            if run is None:
                 continue
-            lx = icx
-            while lx > 0 and row[lx - 1]:
-                lx -= 1
-            rx = icx
-            while rx < len(row) - 1 and row[rx + 1]:
-                rx += 1
+            lx, rx = run
+            if y < clean_y and clean is not None:
+                t = (y - arm_y) / max(clean_y - arm_y, 1e-6)
+                lx = (1.0 - t) * armhole_x(sl_img_l, arm_y) + t * clean[0]
+                rx = (1.0 - t) * armhole_x(sl_img_r, arm_y) + t * clean[1]
         gy = (ref_y - y) * scale
         prof.append((gy, 0.5 * (lx + rx - 2 * cx) * scale, 0.5 * (rx - lx) * scale))
     prof.sort()

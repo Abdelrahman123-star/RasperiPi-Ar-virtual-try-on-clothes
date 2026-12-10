@@ -53,9 +53,11 @@ HEM_BELOW_ANKLE_M = 0.04  # full-length hem a little below the ankle joints
 LEG_BLEND_M = 0.10  # hip ellipse -> leg tubes blend band below the crotch
 HIP_FIT_EASE_FLAT_M = 0.02  # fitted: flat seat width >= body half hip circumference + this
 LEG_MIN_GAP_M = 0.006
+HIP_FLARE_OF_RISE = 0.8  # share of the rise over which the hips widen to the legs
 # In a flat-lay the inner legs lie against each other below the real crotch, so the visible gap
 # starts too low. Pattern rule of thumb: rise (waist -> crotch) ~ 32 % of the waist -> hem length.
 RISE_FRACTION = 0.32
+CROTCH_TOLERANCE = 0.03  # a gap this close to the rule is a normal photo, not touching legs
 
 
 def leg_body_radius(t: np.ndarray) -> np.ndarray:
@@ -181,7 +183,7 @@ def detect_trouser_landmarks(mask: np.ndarray) -> TrouserLandmarks:
     hro, hri, bot_r = leg_hem(False)
     hem_y = max(bot_l, bot_r)
     rule_y = y_top + RISE_FRACTION * (hem_y - y_top)
-    if gap_y > rule_y:
+    if gap_y > rule_y + CROTCH_TOLERANCE * (hem_y - y_top):
         crotch_y = int(round(rule_y))
         conf["crotch"] = 0.4  # estimated from the rise rule, the photo shows the legs touching
     else:
@@ -445,6 +447,16 @@ def wrap_trousers(xy: np.ndarray, side: np.ndarray, p: TrouserParams, profile: B
     xn = np.clip((X - c) / w, -1.0, 1.0)
     a_b, b_b = body_half_axes(y_body, profile)
     a, b, gap = _garment_ellipse(2.0 * w, a_b, b_b)
+    # The leg tubes sit on the hip joints and can reach further out than the pelvis ellipse, which
+    # showed as a bulge at the top of the thighs. Widen the hips smoothly down to the leg width.
+    r_top = max(
+        float(np.interp(0.0, p.leg_y, np.abs(np.subtract(e_out, e_in)))) / math.pi
+        for e_in, e_out in ((p.l_in, p.l_out), (p.r_in, p.r_out))
+    )
+    r_top = max(r_top, float(leg_body_radius(np.zeros(1))[0]) + LEG_MIN_GAP_M)
+    leg_outer = max(abs(float(joints[i][0])) for i in (LEFT_HIP, RIGHT_HIP)) + r_top
+    toward_legs = 1.0 - _smoothstep(0.0, max(HIP_FLARE_OF_RISE * p.waist_y_m, 0.05), Y)
+    a = a + np.maximum(leg_outer - a, 0.0) * toward_legs
     hx, hz = _ellipse_point_at_arc(a, b, 0.5 * (1.0 - xn))
     hip = np.stack([hx, y_body, hz * side], axis=1)
 

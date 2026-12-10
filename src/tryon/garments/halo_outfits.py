@@ -26,6 +26,7 @@ from pathlib import Path
 
 from tryon.garments.halo_loader import SUPPORTED_CATEGORIES, read_item_status
 from tryon.reconstruct.pipeline import ReconstructionError, category_from_name
+from tryon.reconstruct.report import hidden_reason
 
 log = logging.getLogger(__name__)
 
@@ -84,6 +85,9 @@ def usable_item(item_dir: Path) -> tuple[str | None, str]:
         except ReconstructionError as exc:
             return None, str(exc)
         return None, "not built yet (run: python -m tryon.reconstruct --all)"
+    hidden = hidden_reason(item_dir)
+    if hidden is not None:
+        return None, hidden
     meta = read_item_status(item_dir)
     category = meta.get("category")
     if category not in SUPPORTED_CATEGORIES or category not in _SLOTS:
