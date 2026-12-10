@@ -233,4 +233,5 @@ Probe: colour 30.2 FPS + depth 29.3 FPS at 640x480; depth-to-colour mapping 1.7 
 
 ## 2026-12-10 Hands-free plan, step 2: "where to stand" messages
 **Built:** `src/tryon/guide.py` (step back / come closer / move left or right / show your hips / hold still / perfect), distance from depth when there is one, large text on the mirror; `guide.enabled` in config. pytest 251 passed, 1 skipped; ruff clean. Banner costs 0.15 ms per frame.
-**Not verified:** no live app run (the Kinect was in use by the user's check_depth window); messages not seen on a person; FPS with the guide not measured. Auto-calibration still starts in any position; step 3 ties it to the guide.
+**Live runs (2 x 20 s):** render 58.0 / 58.1 FPS, pose 29.9 / 30.2 FPS. Two automatic measurements gave torso 0.43 m and 0.60 m: auto-calibration still starts in any position (step 3).
+**Not verified:** the messages have not been checked by the user on screen.
