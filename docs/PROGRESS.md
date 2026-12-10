@@ -1,6 +1,7 @@
 # PROGRESS (agent updates this at the end of every task)
 
 ## Current status
+- 2026-12-10 (latest): branch `hands-free-depth` holds Kinect depth, hands-free use, quality + gravity and Pi preparation. Not merged, not pushed. Waiting for the user's live checks (`docs/CHECK_WHEN_BACK.md`). Phases 7-9 need a Pi, a server decision and test users.
 - 2026-12-10: `main` includes phase 7b + Kinect capture (D-049). PC quality step with Kinect in progress; waiting for the user's garment photos and live test.
 - Phase: 7b garment reconstruction, branch `phase-7b-garment-reconstruction` (7a Stages 2-7 paused on `phase-7a-ar-realism`). Stage A approved. Stage B (T-shirt pipeline) implemented and tested on synthetic photos + in the AR app, waiting for real photos and approval.
 - Last approved phase: 6 (Wardrobe integration and outfits)
