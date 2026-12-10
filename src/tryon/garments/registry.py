@@ -47,6 +47,10 @@ def resolve_garment_mapping(category: str, subtype: str | None = None) -> Garmen
     if any(k in sub for k in ("jean", "trouser", "pant", "chino", "jogger", "sweatpant")):
         return GarmentMapping(slot="bottom", garment_type="pants", fit_category="trousers")
 
+    # Dresses first: "long_sleeved_dress" must not be caught by the long-sleeve rule below.
+    if "dress" in cat:
+        return GarmentMapping(slot="top", garment_type="tshirt", fit_category="dress")
+
     # Long-sleeve tops (layer 1)
     if "long_sleeved" in cat or any(k in cat for k in ("longsleeve", "sweater", "hoodie", "sweatshirt")):
         return GarmentMapping(
@@ -58,8 +62,8 @@ def resolve_garment_mapping(category: str, subtype: str | None = None) -> Garmen
         )
 
     # Short-sleeve tops (layer 1)
-    if any(k in cat for k in ("shirt", "tee", "top", "vest", "sling", "polo", "dress")):
-        if "dress" in cat or "dress" in sub:
+    if any(k in cat for k in ("shirt", "tee", "top", "vest", "sling", "polo")):
+        if "dress" in sub:
             return GarmentMapping(slot="top", garment_type="tshirt", fit_category="dress")
         return GarmentMapping(slot="top", garment_type="tshirt", fit_category="tshirt")
 
