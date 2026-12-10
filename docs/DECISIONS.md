@@ -217,3 +217,8 @@ Why: at a laptop the hips are off-screen and MediaPipe guesses them; the torso s
 Decision: Support `--source kinect` (or `kinect:<index>`) on Windows via a `ctypes` COM wrapper (`src/tryon/platform/kinect_win.py`) calling `C:\Windows\System32\Kinect10.dll` (`INuiSensor` 640x480 RGB), routed from `FrameSource._open()`.
 Why: Xbox 360 Kinect v1 does not expose a standard Windows UVC webcam; reading `Kinect10.dll` directly avoids OBS/third-party virtual webcam bridges, adds zero pip dependencies, and keeps OS-specific code inside `src/tryon/platform/`. On Raspberry Pi OS (Linux), the built-in `gspca_kinect` driver exposes the Kinect as a normal `/dev/videoX` index (`--source 0`).
 Alternatives: OBS Studio + `obs-kinect` virtual camera (extra running app + added latency); legacy `KinectCam` DirectShow filter (unmaintained binary).
+
+## D-049 Merge phase 7b into main; PC + Kinect quality step before the Pi port (2026-12-10)
+Decision: At the user's request, `main` now contains phase 7 and 7b work plus Kinect capture, and garment quality is fixed on the PC with the Kinect (`config/kinect.yaml`) before the Phase 7 Pi port.
+Why: `main` was 29 commits behind, so Kinect testing used old garment code. 7b features are merged but not yet marked "approved". `phase-7a-ar-realism` is not on GitHub and is not included.
+Finding for later GLB imports: `glb_loader` decimation averages UVs across seams (pinholes, scrambled textures) and long-sleeve re-fitting creates side flaps (synthetic renders). Not fixed: the demo GLBs are removed.

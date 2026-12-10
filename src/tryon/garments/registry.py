@@ -32,7 +32,7 @@ def resolve_garment_mapping(category: str, subtype: str | None = None) -> Garmen
     # Outer layers (layer 3)
     if any(k in cat for k in ("outwear", "outer", "jacket", "coat", "blazer", "cardigan")):
         return GarmentMapping(
-            slot="outer", garment_type="jacket", fit_category="coat" if "coat" in cat else "jacket"
+            slot="outer", garment_type="jacket", fit_category="coat" if "coat" in f"{cat} {sub}" else "jacket"
         )
     if any(k in sub for k in ("jacket", "coat", "blazer", "cardigan", "windbreaker")):
         return GarmentMapping(slot="outer", garment_type="jacket", fit_category="jacket")

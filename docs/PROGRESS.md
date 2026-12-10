@@ -1,6 +1,7 @@
 # PROGRESS (agent updates this at the end of every task)
 
 ## Current status
+- 2026-12-10: `main` includes phase 7b + Kinect capture (D-049). PC quality step with Kinect in progress; waiting for the user's garment photos and live test.
 - Phase: 7b garment reconstruction, branch `phase-7b-garment-reconstruction` (7a Stages 2-7 paused on `phase-7a-ar-realism`). Stage A approved. Stage B (T-shirt pipeline) implemented and tested on synthetic photos + in the AR app, waiting for real photos and approval.
 - Last approved phase: 6 (Wardrobe integration and outfits)
 
@@ -186,3 +187,9 @@
 - Removed the 3 tests that loaded those specific GLB files. The GLB import code (`glb_loader.py`) stays (Blender garments); it has no asset-based test until a licensed GLB is added.
 - Deleted (not in git): `.venv-1` (unused Python 3.14 venv containing only pip) and the empty `data/recordings/` and `data/test_inputs/` (scripts recreate them). Kept `.agent/workflows/`: README says it is the copy for older Antigravity versions.
 - Full suite 203 passed, 2 failed (the 2 old `test_wardrobe` failures, unchanged).
+
+## 2026-12-10 Merge into main and Kinect profile (D-049)
+**What changed:** `main` fast-forwarded to `phase-7b-garment-reconstruction`, then Kinect capture merged; fixed the 2 old `test_wardrobe` failures (long-sleeved dress profile, coat subtype); added `config/kinect.yaml` (640x480, FOV 62 nominal, 960x720 window). Not pushed.
+**Verified:** ruff check and format clean; pytest 214 passed, 1 skipped. 8 s `tryon.app --profile kinect --demo --standalone`: Kinect opened, render 58.2 FPS, pose 30.2 FPS, inference p50 16.8 / p95 20.3 ms. `benchmark_render.py --profile kinect --no-vsync --hidden`: 106.5 FPS, p50 8.52 / p95 13.15 ms (synthetic pose, procedural garments).
+**Not verified:** nobody was in front of the Kinect (0 of 456 frames had a body), so fit, K clipping and occlusion are untested on the merged code. No photo garments exist on this PC yet. Pi not tested.
+**Next step:** user adds front/back photos, recalibrates with the Kinect and reports what looks wrong.
