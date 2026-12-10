@@ -75,6 +75,27 @@ _LIGHT_DIR = (0.25, 0.65, 0.72)
 _MIN_JOINT_VIS = 0.30
 
 
+def compute_aspect_viewport(fb_w: int, fb_h: int, frame_w: int, frame_h: int) -> tuple[int, int, int, int]:
+    """Return a centered (x, y, w, h) viewport preserving frame_w/frame_h inside (fb_w, fb_h)."""
+    if fb_w <= 0 or fb_h <= 0:
+        return (0, 0, max(fb_w, 0), max(fb_h, 0))
+    if frame_w <= 0 or frame_h <= 0:
+        return (0, 0, fb_w, fb_h)
+    target_aspect = frame_w / frame_h
+    fb_aspect = fb_w / fb_h
+    if abs(fb_aspect - target_aspect) < 1e-3:
+        return (0, 0, fb_w, fb_h)
+    if fb_aspect > target_aspect:
+        vp_h = fb_h
+        vp_w = max(1, int(round(fb_h * target_aspect)))
+        vp_x = (fb_w - vp_w) // 2
+        return (vp_x, 0, vp_w, vp_h)
+    vp_w = fb_w
+    vp_h = max(1, int(round(fb_w / target_aspect)))
+    vp_y = (fb_h - vp_h) // 2
+    return (0, vp_y, vp_w, vp_h)
+
+
 @dataclass(frozen=True)
 class CapsuleRadii:
     """Debug and occluder capsule radii in meters."""
@@ -528,6 +549,10 @@ class ModernGLRenderer:
 
         self._set_write_masks(color=True, depth=True)
         self._ctx.screen.clear(0.0, 0.0, 0.0, 1.0, depth=1.0)
+
+        h, w = frame_bgr.shape[:2]
+        if fb_w > 0 and fb_h > 0:
+            self._ctx.viewport = compute_aspect_viewport(fb_w, fb_h, w, h)
 
         # Pass 1: Video background (depth write OFF).
         self._upload_video_if_new(frame_id, frame_bgr, state.mask if state is not None else None)

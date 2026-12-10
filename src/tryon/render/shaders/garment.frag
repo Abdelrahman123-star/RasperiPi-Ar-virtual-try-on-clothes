@@ -48,29 +48,29 @@ vec3 perturb_normal(vec3 geom_n, vec3 view_dir, vec2 uv) {
 }
 
 void main() {
+    // Optional soft person-mask silhouette clipping (prevents garment spill outside the body).
+    float mask_alpha = 1.0;
+    if (u_use_mask > 0.5) {
+        vec2 ndc = v_clip_pos.xy / max(v_clip_pos.w, 1e-5);
+        vec2 screen_uv = clamp(vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5), vec2(0.0), vec2(1.0));
+        float person_m = texture(u_person_mask, screen_uv).r;
+        mask_alpha = smoothstep(0.22, 0.48, person_m);
+        if (mask_alpha < 0.05) {
+            discard;
+        }
+    }
+
     // Soft skin contact-shadow pre-pass: casts a gentle dark rim around collar, cuffs, and hem.
     if (u_shadow_pass > 0.5) {
         vec3 gn = normalize(gl_FrontFacing ? v_normal : -v_normal);
         vec3 vd = normalize(-v_view_pos);
         float rim = 1.0 - clamp(dot(gn, vd), 0.0, 1.0);
-        float shadow_a = smoothstep(0.25, 0.85, rim) * 0.26 * u_alpha;
+        float shadow_a = smoothstep(0.25, 0.85, rim) * 0.26 * u_alpha * mask_alpha;
         if (shadow_a < 0.01) {
             discard;
         }
         frag_color = vec4(0.02, 0.02, 0.03, shadow_a);
         return;
-    }
-
-    // Optional soft person-mask silhouette clipping (prevents garment spill outside the body).
-    float mask_alpha = 1.0;
-    if (u_use_mask > 0.5) {
-        vec2 ndc = v_clip_pos.xy / max(v_clip_pos.w, 1e-5);
-        vec2 screen_uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-        float person_m = texture(u_person_mask, screen_uv).r;
-        mask_alpha = smoothstep(0.15, 0.52, person_m);
-        if (mask_alpha < 0.02) {
-            discard;
-        }
     }
 
     // Flip normal on interior back-faces (visible inside open collars, cuffs, and hems).

@@ -10,11 +10,12 @@ import logging
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
 
-from tryon.platform import default_capture_backend
+from tryon.platform import default_capture_backend, open_kinect_capture, parse_kinect_source
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +43,7 @@ class FrameSource:
         self.width, self.height, self.fps = width, height, fps
         self.mirror = mirror
         self.loop_file = loop_file
-        self._cap: cv2.VideoCapture | None = None
+        self._cap: Any = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -55,8 +56,11 @@ class FrameSource:
     def is_file(self) -> bool:
         return self._is_file
 
-    def _open(self) -> cv2.VideoCapture:
-        if isinstance(self.source, int):
+    def _open(self) -> Any:
+        kinect_idx = parse_kinect_source(self.source)
+        if kinect_idx is not None:
+            cap = open_kinect_capture(kinect_idx)
+        elif isinstance(self.source, int):
             backend = default_capture_backend()
             cap = cv2.VideoCapture(self.source, backend) if backend else cv2.VideoCapture(self.source)
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)

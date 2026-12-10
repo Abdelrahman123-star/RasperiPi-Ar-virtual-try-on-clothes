@@ -35,6 +35,28 @@ GarmentInput = (
 SHADER_DIR = Path(__file__).resolve().parent / "shaders"
 _LIGHT_DIR = (0.25, 0.65, 0.72)
 _MIN_VIS = 0.30
+_MASK_RELEASE_DECAY = 0.45
+
+
+def smooth_person_mask(
+    mask: np.ndarray,
+    prev_smooth: np.ndarray | None,
+    kernel: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Dilate, lightly feather, and apply fast-attack/gentle-release temporal smoothing.
+
+    Fast attack (``maximum(blurred, decay * prev)``) prevents the mask from lagging behind
+    the forward-predicted garment and slicing the leading edge during movement.
+    """
+    arr_u8 = np.ascontiguousarray(mask, dtype=np.uint8)
+    dilated = cv2.dilate(arr_u8, kernel, iterations=1)
+    blurred = cv2.GaussianBlur(dilated, (3, 3), 0.9).astype(np.float32)
+    if prev_smooth is None or prev_smooth.shape != blurred.shape:
+        smooth = blurred
+    else:
+        smooth = np.maximum(blurred, _MASK_RELEASE_DECAY * prev_smooth)
+    out_u8 = np.ascontiguousarray(np.clip(smooth, 0.0, 255.0), dtype=np.uint8)
+    return smooth, out_u8
 
 
 @dataclass
@@ -79,7 +101,7 @@ class GarmentRenderPass:
         self._mask_size: tuple[int, int] = (0, 0)
         self._last_mask_id: int = -1
         self._smooth_mask: np.ndarray | None = None
-        self._mask_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        self._mask_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
         # Lightweight 8x12 Verlet proxy-cage cloth simulator uploaded as a tiny 12x8 RGB32F texture.
         self._cloth_sim = ClothProxySim(rings=CLOTH_RINGS, segs=CLOTH_SEGS)
         self._cloth_tex = ctx.texture((CLOTH_SEGS, CLOTH_RINGS), 3, dtype="f4")
@@ -196,22 +218,15 @@ class GarmentRenderPass:
         if self._mask_tex is None or self._mask_size != (mw, mh):
             if self._mask_tex is not None:
                 self._mask_tex.release()
-            self._mask_tex = self._ctx.texture((mw, mh), 1)
+            self._mask_tex = self._ctx.texture((mw, mh), 1, alignment=1)
             self._mask_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+            self._mask_tex.repeat_x = False
+            self._mask_tex.repeat_y = False
             self._mask_size = (mw, mh)
             self._last_mask_id = -1
         mid = id(mask)
         if mid != self._last_mask_id:
-            # Dilate slightly (loose garment room), soften edges, and apply temporal EMA
-            # so MediaPipe's low-res 256x144 segmentation mask never blinks along shirt edges.
-            arr_u8 = np.ascontiguousarray(mask, dtype=np.uint8)
-            dilated = cv2.dilate(arr_u8, self._mask_kernel, iterations=1)
-            blurred = cv2.GaussianBlur(dilated, (5, 5), 1.4).astype(np.float32)
-            if self._smooth_mask is None or self._smooth_mask.shape != blurred.shape:
-                self._smooth_mask = blurred
-            else:
-                self._smooth_mask = 0.72 * self._smooth_mask + 0.28 * blurred
-            out_u8 = np.ascontiguousarray(np.clip(self._smooth_mask, 0.0, 255.0), dtype=np.uint8)
+            self._smooth_mask, out_u8 = smooth_person_mask(mask, self._smooth_mask, self._mask_kernel)
             self._mask_tex.write(out_u8.tobytes())
             self._last_mask_id = mid
         return True

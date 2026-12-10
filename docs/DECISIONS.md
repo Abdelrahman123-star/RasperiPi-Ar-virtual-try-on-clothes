@@ -72,3 +72,8 @@ Evidence: `docs/UNIVERSAL_FITTING_AUDIT_2026-12-06.md`; no runtime source change
 Decision: Add an explicit `--standalone` runtime mode, persist fitting metadata with every mesh cache, and mark generic GLBs `fallback-review` until semantic regions are verified.
 Why: The current milestone excludes mobile, Supabase, authentication, and backend work. Generic GLBs cannot safely be treated as fully calibrated from geometry alone; an explicit status prevents unsupported garments from receiving fabricated success claims.
 Evidence: `scripts/evaluate_garments.py` rendered all five GLBs across 18 cases each; only `tshirt.glb` had mesh-name semantic calibration. The standalone live smoke test completed at 144.3 FPS but had no tracked person.
+
+## D-016 Direct Windows Kinect v1 RGB capture via Kinect10.dll ctypes (2026-12-10)
+Decision: Support `--source kinect` (or `kinect:<index>`) on Windows via a `ctypes` COM wrapper (`src/tryon/platform/kinect_win.py`) calling `C:\Windows\System32\Kinect10.dll` (`INuiSensor` 640x480 RGB), routed from `FrameSource._open()`.
+Why: Xbox 360 Kinect v1 does not expose a standard Windows UVC webcam; reading `Kinect10.dll` directly avoids OBS/third-party virtual webcam bridges, adds zero pip dependencies, and keeps OS-specific code inside `src/tryon/platform/`. On Raspberry Pi OS (Linux), the built-in `gspca_kinect` driver exposes the Kinect as a normal `/dev/videoX` index (`--source 0`).
+Alternatives: OBS Studio + `obs-kinect` virtual camera (extra running app + added latency); legacy `KinectCam` DirectShow filter (unmaintained binary).
