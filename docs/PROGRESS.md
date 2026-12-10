@@ -235,3 +235,8 @@ Probe: colour 30.2 FPS + depth 29.3 FPS at 640x480; depth-to-colour mapping 1.7 
 **Built:** `src/tryon/guide.py` (step back / come closer / move left or right / show your hips / hold still / perfect), distance from depth when there is one, large text on the mirror; `guide.enabled` in config. pytest 251 passed, 1 skipped; ruff clean. Banner costs 0.15 ms per frame.
 **Live runs (2 x 20 s):** render 58.0 / 58.1 FPS, pose 29.9 / 30.2 FPS. Two automatic measurements gave torso 0.43 m and 0.60 m: auto-calibration still starts in any position (step 3).
 **Not verified:** the messages have not been checked by the user on screen.
+
+## 2026-12-10 Hands-free plan, step 3: automatic measuring (D-055)
+**Built:** after "Hold still" a 3 s countdown measures each new person with real depth distances (colour estimate as fallback); no C key.
+**Live runs (2 x 25 s):** measured with depth: shoulders 32 / 31 cm, torso 45 / 49 cm, hips 15 / 17 cm, upper arm 24 / 25 cm. Render 57.9 / 51.1 FPS, pose 30.0 / 28.5.
+**Not verified:** the 3 cm tape-measure pass mark. Hip numbers look low: they are the distance between the tracker's hip points, not the width of the body.

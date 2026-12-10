@@ -245,3 +245,7 @@ Why: the user's close-up showed the photographed inside of the back (with label)
 ## D-054 Kinect depth at 320x240, lined up with colour in the capture thread (2026-12-10)
 Decision: `camera.depth: true` (Kinect profile) opens a 320x240 depth stream; each frame is mapped to the colour view with the SDK, nearer reading wins, one-pixel gaps filled; `FrameSource.latest_depth()` gives millimetres, mirrored like the picture.
 Why: 320x240 is enough to find arms and measure a body and is a quarter of the work. Windows only; without depth everything behaves as before. This comes before the roadmap's Pi port (user approved).
+
+## D-055 Measure each new person automatically from depth (2026-12-10)
+Decision: the position guide triggers the calibrator once the person stands well; lengths come from joint pixels back-projected with person-masked depth; the pose-model estimate is used when depth is missing; "nobody for 2 s" means the next person is measured again. Kept in memory only.
+Why: pose-only estimates varied widely (torso 43 vs 60 cm in two runs). No correction factor is applied until compared with a tape measure.

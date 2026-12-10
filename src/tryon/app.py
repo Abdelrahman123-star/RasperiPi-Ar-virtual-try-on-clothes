@@ -29,6 +29,7 @@ from tryon.body import (
     BodyProfile,
     BodyState,
     blend_body_states,
+    compute_focal_px,
     create_body_model,
     create_calibrator,
     predict_body_state,
@@ -49,7 +50,7 @@ from tryon.garments import (
 from tryon.garments.halo_loader import HaloGarmentError, layer_outfit, load_halo_garment
 from tryon.garments.halo_outfits import HaloOutfit, HaloWardrobe, scan_halo_wardrobe
 from tryon.garments.input_watcher import WardrobeInputWatcher
-from tryon.guide import GuideBanner, PositionGuide
+from tryon.guide import AutoMeasure, GuideBanner, PositionGuide
 from tryon.pose import PoseTracker, compute_inference_size, create_pose_tracker
 from tryon.reconstruct.pipeline import WARDROBE_DIR, WARDROBE_INPUTS_DIR
 from tryon.reconstruct.report import notice_line
@@ -278,10 +279,12 @@ def _handle_calibration(
     profile_path: Path,
     worker: InferenceWorker,
     persist: bool = True,
+    depth_mm: np.ndarray | None = None,
+    focal_px: float = 0.0,
 ) -> BodyProfile | None:
     if state is None or not calibrator.active:
         return None
-    new_profile = calibrator.update(state)
+    new_profile = calibrator.update(state, depth_mm, focal_px)
     if new_profile is not None:
         worker.set_profile(new_profile)
         if persist:
@@ -290,6 +293,21 @@ def _handle_calibration(
         else:
             log.info("Auto-calibrated body (kept in memory only): %s", new_profile)
         log.info("Calibration: %s", calibrator.status_message)
+        log.info(
+            "Measured with %s: shoulders %.0f cm, hips %.0f cm, torso %.0f cm, upper arm %.0f cm, "
+            "forearm %.0f cm",
+            "depth" if calibrator.used_depth else "the colour picture only",
+            *(
+                100 * v
+                for v in (
+                    new_profile.shoulder_width_m,
+                    new_profile.hip_width_m,
+                    new_profile.torso_length_m,
+                    new_profile.upper_arm_m,
+                    new_profile.forearm_m,
+                )
+            ),
+        )
     return new_profile
 
 
@@ -575,11 +593,9 @@ def _run_gl_loop(
     frames_no_body = 0  # tracking lost: garment not shown
     frames_fading = 0  # tracking lost: garment held / fading
     halo_groomed = True  # B key: groomed photo garments vs raw photo texture
-    # Auto-calibration: measure the person in front of the camera (pose landmarks) as soon as they
-    # face it, so garments are fitted to them without pressing C. Kept in memory only.
-    auto_calib_done = False
-    auto_calib_running = False
-    next_auto_try_s = 1.0
+    # Each new person is measured once they stand well (see guide.py). Kept in memory only.
+    measure = AutoMeasure()
+    fov = float(cfg["camera"]["fov_horizontal_deg"])
     loaded_profile = BodyProfile.load(profile_path)
     active_profile = loaded_profile or default_body_profile()
     if loaded_profile is None:
@@ -626,7 +642,8 @@ def _run_gl_loop(
     # Short text on the mirror about the photo builds (the terminal is not visible on a TV).
     notice = _ScreenNotice()
     # Large "step back" / "hold still" text for the person; there is no keyboard at a mirror.
-    guide = PositionGuide(frame_source.mirror) if cfg.get("guide", {}).get("enabled", True) else None
+    guide = PositionGuide(frame_source.mirror)
+    show_guide = bool(cfg.get("guide", {}).get("enabled", True))
     banner = GuideBanner()
     if input_watcher is not None:
         notice.show(notice_line(WARDROBE_DIR), now_s=0.0)
@@ -646,25 +663,25 @@ def _run_gl_loop(
             glide_alpha = 1.0 - math.exp(-dt_loop / smooth_tau) if smooth_tau > 1e-4 else 1.0
             state = blend_body_states(displayed_state, raw_state, glide_alpha)
             displayed_state = state
-            if (
-                not auto_calib_done
-                and not calibrator.active
-                and raw_state is not None
-                and now_s >= next_auto_try_s
-                and raw_state.facing_front
-                and raw_state.tracking_confidence >= 0.99
-            ):
-                calibrator.start(now_s)
-                auto_calib_running = True
+            depth_mm = frame_source.latest_depth()
+            focal_px = 0.0
+            if last_item is not None:
+                size = (last_item[1].shape[1], last_item[1].shape[0])
+                focal_px = compute_focal_px(size[0], fov)
+                guide.update(raw_state, now_s, size, depth_mm)
+            measure.update(guide, calibrator, raw_state is not None and raw_state.facing_front, now_s)
             new_prof = _handle_calibration(
-                calibrator, raw_state, profile_path, worker, persist=not auto_calib_running
+                calibrator,
+                raw_state,
+                profile_path,
+                worker,
+                persist=not measure.running,
+                depth_mm=depth_mm,
+                focal_px=focal_px,
             )
-            if auto_calib_running and not calibrator.active:
-                auto_calib_running = False
-                if new_prof is not None:
-                    auto_calib_done = True
-                else:
-                    next_auto_try_s = now_s + 2.0
+            if measure.running and not calibrator.active:
+                measure.finished(new_prof, now_s)
+                if new_prof is None:
                     log.info("Auto-calibration: %s", calibrator.status_message)
             if new_prof is not None:
                 active_profile = new_prof
@@ -737,10 +754,9 @@ def _run_gl_loop(
                     frames_fading += 1
                 building = input_watcher is not None and input_watcher.building
                 screen = notice.apply(last_item[1], now_s, "Preparing new clothes..." if building else "")
-                if guide is not None:
-                    size = (last_item[1].shape[1], last_item[1].shape[0])
-                    guide.update(raw_state, now_s, size, frame_source.latest_depth())
-                    screen = banner.apply(screen, *guide.text(now_s))
+                if show_guide:
+                    text = measure.text(calibrator, now_s) or guide.text(now_s)
+                    screen = banner.apply(screen, *text)
                 renderer.render_frame(last_item[0], screen, state)
                 render_times.append(loop_start)
                 if loop_start - last_title_t >= 0.5:
@@ -763,7 +779,7 @@ def _run_gl_loop(
             for action in renderer.pop_actions():
                 if action == "calibrate":
                     calibrator.start(now_s)
-                    auto_calib_running = False  # manual C: saved to disk as before
+                    measure.running = False  # manual C: saved to disk as before
                 elif action == "reset":
                     worker.request_reset()
                     displayed_state = None

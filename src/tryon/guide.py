@@ -5,13 +5,22 @@ Works from the pose alone; a depth picture (millimetres, same view) makes the di
 
 from __future__ import annotations
 
+import math
 from collections import deque
 from enum import Enum
 
 import cv2
 import numpy as np
 
-from tryon.body import LEFT_HIP, LEFT_SHOULDER, RIGHT_HIP, RIGHT_SHOULDER, BodyState
+from tryon.body import (
+    LEFT_HIP,
+    LEFT_SHOULDER,
+    RIGHT_HIP,
+    RIGHT_SHOULDER,
+    BodyCalibrator,
+    BodyProfile,
+    BodyState,
+)
 
 
 class Advice(Enum):
@@ -42,6 +51,8 @@ STILL_S = 1.5
 STILL_MOVE = 0.025  # allowed movement while "still", as a share of the picture width
 GONE_S = 2.0  # nobody this long: the next person starts over
 READY_TEXT_S = 2.0
+RETRY_S = 2.0
+RESULT_TEXT_S = 3.0
 
 
 def torso_distance_m(state: BodyState, depth_mm: np.ndarray, frame_w: int) -> float | None:
@@ -170,6 +181,45 @@ class PositionGuide:
         if self.advice is Advice.READY and now_s - self._ready_t > READY_TEXT_S:
             return "", ""
         return self.advice.value
+
+
+class AutoMeasure:
+    """Measures each new person once, as soon as they stand well. No key needed."""
+
+    def __init__(self) -> None:
+        self.done = False
+        self.running = False  # this class started the calibration that is in progress
+        self._retry_t = 0.0
+        self._message = ("", "")
+        self._message_until = 0.0
+
+    def update(self, guide: PositionGuide, calibrator: BodyCalibrator, facing: bool, now_s: float) -> None:
+        if guide.advice is Advice.NOBODY and not guide.ready:
+            self.done = False  # they left: the next person is measured again
+        if self.running and not guide.ready:
+            calibrator.cancel()
+            self.running = False
+        if guide.ready and facing and not self.done and not calibrator.active and now_s >= self._retry_t:
+            calibrator.start(now_s)
+            self.running = True
+            self._message_until = 0.0
+
+    def finished(self, profile: BodyProfile | None, now_s: float) -> None:
+        self.running = False
+        self._message_until = now_s + RESULT_TEXT_S
+        if profile is None:
+            self._retry_t = now_s + RETRY_S
+            self._message = ("Face the mirror", "Arms a little away from your body")
+        else:
+            self.done = True
+            self._message = ("Perfect", f"Shoulders {profile.shoulder_width_m * 100:.0f} cm")
+
+    def text(self, calibrator: BodyCalibrator, now_s: float) -> tuple[str, str] | None:
+        """Text that replaces the position advice, or None."""
+        if self.running:
+            left = calibrator.duration_s * (1.0 - calibrator.progress(now_s))
+            return "Hold still", f"Measuring you... {max(math.ceil(left), 1)}"
+        return self._message if now_s < self._message_until else None
 
 
 class GuideBanner:

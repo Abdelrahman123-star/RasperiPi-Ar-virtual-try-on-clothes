@@ -722,6 +722,41 @@ def smooth_body_measurements(
     return BodyMeasurements(**values)
 
 
+def depth_joints(
+    image_px: np.ndarray,
+    depth_mm: np.ndarray,
+    frame_size: tuple[int, int],
+    focal_px: float,
+    mask: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Real 3D joint positions (metres) from the depth picture.
+
+    depth_mm covers the same view as the frame (any size, 0 = no reading). Only readings that belong
+    to the person (mask) count, so a joint at the body's edge does not pick up the wall behind.
+    Returns ((33, 3) points, (33,) bool "this joint had a reading").
+    """
+    w, h = frame_size
+    dh, dw = depth_mm.shape
+    body = depth_mm > 0
+    if mask is not None:
+        mh, mw = mask.shape
+        body &= mask[np.arange(dh) * mh // dh][:, np.arange(dw) * mw // dw] > 127
+    points = np.zeros((len(image_px), 3), np.float32)
+    ok = np.zeros(len(image_px), bool)
+    for i, (u, v) in enumerate(image_px):
+        x, y = int(u * dw / w), int(v * dh / h)
+        if not (0 <= x < dw and 0 <= y < dh):
+            continue
+        window = (slice(max(y - 3, 0), y + 4), slice(max(x - 3, 0), x + 4))
+        read = depth_mm[window][body[window]]
+        if read.size < 5:
+            continue
+        z = float(np.median(read)) / 1000.0
+        points[i] = ((u - w / 2) * z / focal_px, (h / 2 - v) * z / focal_px, -z)
+        ok[i] = True
+    return points, ok
+
+
 class BodyCalibrator:
     """Collects ~3 seconds of front-facing frames and computes a median BodyProfile."""
 
@@ -738,6 +773,8 @@ class BodyCalibrator:
         self.max_yaw_rad = math.radians(max_yaw_deg)
         self._start_t: float | None = None
         self._samples: list[dict[str, float]] = []
+        self._depth_samples: list[dict[str, float]] = []
+        self.used_depth = False
         self.result: BodyProfile | None = None
         self.status_message: str = "Press C to calibrate"
 
@@ -755,11 +792,22 @@ class BodyCalibrator:
         """Begin a new calibration window starting at `now_s` (seconds)."""
         self._start_t = now_s
         self._samples.clear()
+        self._depth_samples.clear()
+        self.used_depth = False
         self.result = None
         self.status_message = "Stand facing camera, arms slightly away..."
 
-    def update(self, state: BodyState) -> BodyProfile | None:
-        """Ingest one BodyState frame; returns BodyProfile once calibration succeeds."""
+    def cancel(self) -> None:
+        """Drop a running calibration (the person moved away)."""
+        self._start_t = None
+
+    def update(
+        self, state: BodyState, depth_mm: np.ndarray | None = None, focal_px: float = 0.0
+    ) -> BodyProfile | None:
+        """Ingest one BodyState frame; returns BodyProfile once calibration succeeds.
+
+        With a depth picture the lengths are real distances; the pose estimate is the fallback.
+        """
         if self._start_t is None:
             return None
         vis_ok = float(np.min(state.visibility[list(_CALIBRATION_REQUIRED)])) >= self.min_visibility
@@ -771,6 +819,17 @@ class BodyCalibrator:
             hip_ratio = _measure_mask_hip_ratio(state)
             sample["hip_width_ratio"] = hip_ratio if hip_ratio is not None else float("nan")
             self._samples.append(sample)
+            if depth_mm is not None and focal_px > 0 and state.frame_size_px[0] > 0:
+                points, ok = depth_joints(
+                    state.image_joints_px, depth_mm, state.frame_size_px, focal_px, state.mask
+                )
+                if ok[LEFT_SHOULDER] and ok[RIGHT_SHOULDER]:
+                    real = measure_visible_sample(
+                        points, np.where(ok, state.visibility, 0.0), self.min_visibility
+                    )
+                    real["chest_width_ratio"] = sample["chest_width_ratio"]
+                    real["hip_width_ratio"] = sample["hip_width_ratio"]
+                    self._depth_samples.append(real)
 
         if state.t - self._start_t < self.duration_s:
             return None
@@ -782,7 +841,9 @@ class BodyCalibrator:
             )
             return None
 
-        self.result, measured, estimated = profile_from_samples(self._samples)
+        self.used_depth = len(self._depth_samples) >= self.min_samples
+        samples = self._depth_samples if self.used_depth else self._samples
+        self.result, measured, estimated = profile_from_samples(samples)
         self.status_message = (
             f"Calibrated (shoulder {self.result.shoulder_width_m:.2f} m); measured: {', '.join(measured)}"
             + (f"; estimated from shoulders (not visible): {', '.join(estimated)}" if estimated else "")
