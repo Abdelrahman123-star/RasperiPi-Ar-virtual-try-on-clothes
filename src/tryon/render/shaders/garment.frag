@@ -110,8 +110,9 @@ void main() {
         metallic = clamp(orm.b * 0.75, 0.0, 0.75);
     }
 
-    // Dynamic bend-driven wrinkle occlusion at elbows and armpits.
-    float bend_amt = dot(v_crease_weights, u_bend_factors);
+    // Dynamic bend-driven wrinkle occlusion at the elbows only. At the armpits it striped short
+    // sleeves whenever the arms simply hung down.
+    float bend_amt = dot(v_crease_weights.xy, u_bend_factors.xy);
     float crease_wave = 0.5 + 0.5 * sin(v_bind_pos.y * 85.0 + v_bind_pos.x * 45.0);
     float dynamic_wrinkle_ao = 1.0 - clamp(bend_amt * (0.14 + 0.16 * crease_wave), 0.0, 0.32);
     float ao = v_ao * tex_ao * dynamic_wrinkle_ao;
@@ -151,13 +152,14 @@ void main() {
     vec3 diffuse_col = albedo * (1.0 - 0.50 * metallic) * diffuse_energy;
     vec3 spec_col = spec_tint * (spec + sheen);
 
-    vec3 lit = (diffuse_col + spec_col) * env_bounce * exposure;
-    // Soft ACES filmic highlight rolloff so bright folds look natural like a real camera.
-    lit = (lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14);
+    vec3 lit = (diffuse_col + spec_col) * env_bounce * exposure * 1.38;  // light on flat cloth ~ the photo
+    // Soft highlight rolloff only: colours below 0.8 stay as photographed.
+    vec3 over = max(lit - 0.8, vec3(0.0));
+    lit = min(lit, vec3(0.8)) + 0.2 * (1.0 - exp(-over / 0.2));
 
     // Match the webcam's real lifted shadow floor, highlight ceiling, and subtle sensor grain
     // so the 3D garment blends into live video instead of popping out like sterile CGI.
-    lit = mix(vec3(u_black_floor), vec3(u_white_ceil), clamp(lit, 0.0, 1.0));
+    lit = mix(vec3(0.2 * u_black_floor), vec3(u_white_ceil), clamp(lit, 0.0, 1.0));
     float cam_noise = fract(sin(dot(gl_FragCoord.xy + vec2(u_frame_seed * 17.3, u_frame_seed * 31.7), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
     lit = clamp(lit + vec3(cam_noise * 0.020), 0.0, 1.0);
 

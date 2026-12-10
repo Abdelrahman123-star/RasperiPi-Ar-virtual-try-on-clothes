@@ -111,6 +111,7 @@ class TeeParams:
 
 
 ARMPIT_BLEND_M = 0.04  # rows under the armpit taken from a clean row below
+WIDTH_SMOOTH_M = 0.045  # smoothing of the torso width used for 3D depth
 
 
 def build_tee_params(mask: np.ndarray, lm: TeeLandmarks, scale: float, front_neck_y_fn) -> TeeParams:  # noqa: ANN001
@@ -415,6 +416,17 @@ class WrapResult:
     chest_ease_m: float
 
 
+def _smooth_profile(y: np.ndarray, prof_y: list[float], prof_w: list[float]) -> np.ndarray:
+    """prof_w(y) after a Gaussian of WIDTH_SMOOTH_M along the height (ends held)."""
+    step = 0.005
+    grid = np.arange(prof_y[0], prof_y[-1] + step, step)
+    values = np.interp(grid, prof_y, prof_w)
+    half = int(round(3 * WIDTH_SMOOTH_M / step))
+    kernel = np.exp(-0.5 * (np.arange(-half, half + 1) * step / WIDTH_SMOOTH_M) ** 2)
+    smooth = np.convolve(np.pad(values, half, mode="edge"), kernel / kernel.sum(), mode="valid")
+    return np.interp(y, grid, smooth)
+
+
 def _torso_map(xy: np.ndarray, side: np.ndarray, p: TeeParams, profile: BodyProfile, y_anchor: float):  # noqa: ANN202
     X, Y = xy[:, 0], xy[:, 1]  # noqa: N806 - garment-frame axes
     c = np.interp(Y, p.prof_y, p.prof_c)
@@ -427,7 +439,9 @@ def _torso_map(xy: np.ndarray, side: np.ndarray, p: TeeParams, profile: BodyProf
     d = np.maximum(y_top_g - Y, 0.0)
     y_flat = y_anchor + Y
     a_b, b_b = body_half_axes(y_flat, profile)
-    a, b, g = _garment_ellipse(2.0 * w, a_b, b_b)
+    # The roundness uses a smoothed width: bumps in the photographed edge would become rings.
+    w_round = np.maximum(_smooth_profile(Y, p.prof_y, p.prof_w), 0.02)
+    a, b, g = _garment_ellipse(2.0 * w_round, a_b, b_b)
     frac = 0.5 * (1.0 - xn)  # 0 at wearer-left side seam, 1 at wearer-right side seam
     x_body, z_body = _ellipse_point_at_arc(a, b, frac)
     z_body = z_body * side
