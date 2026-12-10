@@ -257,3 +257,11 @@ Why: the capsules cut band-shaped holes. Limiting depth to the arm area stops no
 ## D-057 Hold-to-press hand buttons placed relative to the body (2026-12-10)
 Decision: two buttons 1.35 torso lengths beside the shoulders and 0.35 above; 1 s hold, no repeat until the hand leaves; shown only to a measured person standing well; a button that could not change anything is hidden.
 Why: fixed screen corners are out of reach at 2 m. Swipes were rejected (accidental, need fast tracking). Keyboard keys still work.
+
+## D-058 Smooth the width that gives a shirt its depth; keep photo colours (2026-12-10)
+Decision: 3D roundness uses the photographed width smoothed with a 4.5 cm Gaussian (texture mapping unchanged); the fake armpit crease is removed; the film tone curve is replaced by a highlight-only rolloff with a 1.38 gain and a much lower black floor.
+Why: measured causes of the rings, sleeve stripes and grey colours. White clothes now render white, so their folds are shallower than before.
+
+## D-059 Gravity and stiffness as a vertex-shader look-alike (2026-12-10)
+Decision: sleeve vertices are pulled by the part of gravity across the upper arm (underside most, up to 3.5 cm); the hem lags a leaning torso (up to 5 cm); both and the existing cloth cage scale by a per-type softness (T-shirt 1.0, jeans 0.2).
+Why: costs almost nothing. A real per-vertex cloth simulation was not attempted (unlikely to fit the Pi; not measured). Softness values are chosen by eye.

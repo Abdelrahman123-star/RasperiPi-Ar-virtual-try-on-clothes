@@ -248,3 +248,10 @@ pytest 261 passed, 1 skipped; ruff clean. Live runs (2 x 25 s): render 57.6 / 58
 ## 2026-12-10 Hands-free plan, step 5: change clothes by hand (D-057)
 pytest 265 passed, 1 skipped; ruff clean. Live run: render 58.0 FPS, pose 29.8.
 **Not verified:** the "9 of 10 presses, no accidental change in 2 minutes" pass mark (needs a person). With one pair of jeans only the "Next" button is shown.
+
+## 2026-12-10 Physics and quality plan (docs/PLAN_PHYSICS_QUALITY.md, D-058, D-059)
+- Colour on a flat test pose, photo vs screen (RGB): blue 48,72,96 -> 47,69,89 (before 64,87,105); black 24,32,40 -> 27,34,42 (before 40,48,57); pink 162,145,145 -> 153,139,137; jeans 30,36,44 -> 29,34,41.
+- Torso surface ripple (normal-picture column std) pink 2.0 -> 0.7, black 1.1 -> 0.5, blue 1.1 -> 1.0. Sleeve stripes gone.
+- Gravity visible with arms held out, none with arms down. render_frame 2.5 ms (offscreen, laptop). pytest 268 passed, 1 skipped.
+- One test threshold changed (white clothes on near-white background now differ by less).
+**Not verified:** how any of this looks on a real body.

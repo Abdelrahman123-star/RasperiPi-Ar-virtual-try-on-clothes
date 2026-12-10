@@ -1,0 +1,61 @@
+"""Gravity and fabric stiffness: sleeves sag when held out, rigid fabric and hanging arms do not."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from tryon.garments import GarmentSpec, default_body_profile, generate_garment
+from tryon.garments.mesh import fabric_softness
+from tryon.reconstruct.preview import body_state
+from tryon.render import garment_pass
+from tryon.render.camera_math import place_body_joints_in_camera_space
+from tryon.render.garment_pass import hang_directions
+
+
+def test_jeans_are_stiffer_than_a_tshirt():
+    assert fabric_softness("pants") < 0.5 * fabric_softness("tshirt")
+
+
+def test_directions_follow_the_pose_and_ignore_hidden_joints():
+    state = body_state(default_body_profile(), 0.0, arm_deg=90.0)
+    joints = place_body_joints_in_camera_space(state, 640, 480, 62.0)
+    left, right, up = hang_directions(joints, state.visibility)
+    assert abs(left[1]) < 0.1 and abs(right[1]) < 0.1 and up[1] > 0.99  # T-pose, upright
+    hidden = state.visibility.copy()
+    hidden[:] = 0.1
+    assert hang_directions(joints, hidden) == [(0.0, -1.0, 0.0), (0.0, -1.0, 0.0), (0.0, 1.0, 0.0)]
+
+
+def _render(renderer, profile, arm_deg: float, frames_from: int) -> np.ndarray:
+    state = body_state(profile, 0.0, depth_m=1.9, arm_deg=arm_deg)
+    background = np.full((480, 640, 3), 120, np.uint8)
+    for n in range(frames_from, frames_from + 3):
+        renderer.render_frame(n, background, replace(state, t=n / 30.0), swap_buffers=False)
+    image = renderer.read_framebuffer_rgb().astype(int)
+    return np.abs(image - 120).max(axis=2) > 12
+
+
+def test_sleeves_sag_only_when_the_arm_is_held_out(monkeypatch: pytest.MonkeyPatch):
+    from tryon.render.renderer import ModernGLRenderer, RenderConfig
+
+    profile = default_body_profile()
+    try:
+        renderer = ModernGLRenderer(
+            RenderConfig(width=640, height=480, vsync=False, visible=False, fov_horizontal_deg=62)
+        )
+    except Exception as exc:  # no OpenGL on this machine
+        pytest.skip(f"no OpenGL: {exc}")
+    try:
+        renderer.occluders_enabled = False
+        mesh = generate_garment(GarmentSpec(name="tee", garment_type="tshirt"), profile)
+        renderer.set_garments([(mesh, (0.8, 0.1, 0.1))], profile)
+        shapes = {}
+        for softness in (0.0, 1.0):
+            monkeypatch.setattr(garment_pass, "fabric_softness", lambda _type, s=softness: s)
+            shapes[softness] = [_render(renderer, profile, a, 10 * int(a)) for a in (4.0, 85.0)]
+        hanging = (shapes[0.0][0] ^ shapes[1.0][0]).sum()
+        held_out = (shapes[0.0][1] ^ shapes[1.0][1]).sum()
+        assert held_out > 150 and hanging < 0.3 * held_out
+    finally:
+        renderer.close()

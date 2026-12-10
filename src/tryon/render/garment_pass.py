@@ -12,15 +12,17 @@ import moderngl
 import numpy as np
 
 from tryon.body import (
+    LEFT_ELBOW,
     LEFT_HIP,
     LEFT_SHOULDER,
+    RIGHT_ELBOW,
     RIGHT_HIP,
     RIGHT_SHOULDER,
     BodyProfile,
     BodyShape,
 )
 from tryon.garments.cloth_sim import CLOTH_RINGS, CLOTH_SEGS, ClothProxySim, compute_arm_bend_factors
-from tryon.garments.mesh import GarmentMesh
+from tryon.garments.mesh import GarmentMesh, fabric_softness
 from tryon.garments.skeleton import MAX_SHADER_BONES, GarmentRig, default_body_profile
 from tryon.garments.textures import MAX_TEXTURE_SIZE, GarmentTexture
 from tryon.render.camera_math import to_gl_matrix_array
@@ -34,6 +36,28 @@ SHADER_DIR = Path(__file__).resolve().parent / "shaders"
 _LIGHT_DIR = (0.25, 0.65, 0.72)
 _MIN_VIS = 0.30
 _MASK_RELEASE_DECAY = 0.45
+
+
+def hang_directions(joints_cam: np.ndarray, vis: np.ndarray) -> list[tuple[float, float, float]]:
+    """Unit directions of the left and right upper arm and of the torso (hips to shoulders).
+
+    A part that is not clearly visible gets the neutral direction (arm hanging, torso upright), so a
+    guessed joint never makes cloth move.
+    """
+    down, up = np.array([0.0, -1.0, 0.0]), np.array([0.0, 1.0, 0.0])
+    out = []
+    for shoulder, elbow in ((LEFT_SHOULDER, LEFT_ELBOW), (RIGHT_SHOULDER, RIGHT_ELBOW)):
+        v = joints_cam[elbow] - joints_cam[shoulder]
+        out.append(_unit(v, down) if min(vis[shoulder], vis[elbow]) >= 0.5 else down)
+    ids = [LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP]
+    torso = (joints_cam[ids[:2]].sum(axis=0) - joints_cam[ids[2:]].sum(axis=0)) / 2
+    out.append(_unit(torso, up) if min(vis[i] for i in ids) >= 0.5 else up)
+    return [(float(v[0]), float(v[1]), float(v[2])) for v in out]
+
+
+def _unit(v: np.ndarray, fallback: np.ndarray) -> np.ndarray:
+    n = float(np.linalg.norm(v))
+    return v / n if n > 1e-4 else fallback
 
 
 def smooth_person_mask(
@@ -308,6 +332,10 @@ class GarmentRenderPass:
         self._prog["u_white_ceil"].value = float(white_ceil)
         self._prog["u_frame_seed"].value = float(frame_seed)
         self._prog["u_bend_factors"].value = compute_arm_bend_factors(joints_cam, vis)
+        for name, value in zip(
+            ("u_arm_l", "u_arm_r", "u_torso_up"), hang_directions(joints_cam, vis), strict=True
+        ):
+            self._prog[name].value = value
 
         for item in self._items:
             counts = self.draw_counts.setdefault(item.mesh.garment_type, [0, 0])
@@ -320,6 +348,7 @@ class GarmentRenderPass:
             self._prog["u_color"].value = item.color
             self._prog["u_hem_y_bounds"].value = (item.y_min, item.y_max)
             self._prog["u_use_cloth"].value = 1.0 if item.mesh.layer > 0 else 0.0
+            self._prog["u_softness"].value = fabric_softness(item.mesh.garment_type)
             if body_shape is not None and item.mesh.garment_type not in ("pants", "shorts"):
                 self._prog["u_shape"].value = (
                     body_shape.chest_scale,

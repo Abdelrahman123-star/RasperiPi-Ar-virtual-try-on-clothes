@@ -23,6 +23,22 @@ DEFAULT_CACHE_DIR = PROJECT_ROOT / "data" / "cache" / "garments"
 CACHE_SCHEMA_VERSION = 17
 
 
+# How freely a fabric hangs and moves. Estimates chosen by eye, not measured material values.
+_SOFTNESS = {
+    "dress": 1.2,
+    "tshirt": 1.0,
+    "longsleeve": 0.9,
+    "hoodie": 0.6,
+    "jacket": 0.45,
+    "shorts": 0.3,
+    "pants": 0.2,
+}
+
+
+def fabric_softness(garment_type: str) -> float:
+    return _SOFTNESS.get(garment_type, 0.8)
+
+
 @dataclass(frozen=True)
 class GarmentMetadata:
     """Preprocessed fitting facts shared by procedural and imported garments."""

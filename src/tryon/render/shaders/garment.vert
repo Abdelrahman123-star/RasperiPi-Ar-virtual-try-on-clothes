@@ -7,6 +7,10 @@ uniform vec2 u_hem_y_bounds;
 uniform sampler2D u_cloth_tex;
 uniform float u_use_cloth;
 uniform vec4 u_shape;  // chest, waist, hip width scales and confidence
+uniform float u_softness;  // how freely this fabric hangs and moves (0 = rigid)
+uniform vec3 u_arm_l;      // left upper arm direction, camera space
+uniform vec3 u_arm_r;
+uniform vec3 u_torso_up;   // hips to shoulders, camera space
 
 in vec3 in_pos;
 in vec3 in_normal;
@@ -123,7 +127,27 @@ void main() {
         // Keep outstretched sleeves anchored to arms; let torso/waist/hem flow with cloth cage.
         float torso_fade = 1.0 - smoothstep(0.18, 0.28, abs(fit_pos.x));
         vec3 cloth_disp = texture(u_cloth_tex, vec2(u_cyl, v_cyl)).xyz;
-        pos_cam += cloth_disp * torso_fade;
+        pos_cam += cloth_disp * torso_fade * u_softness;
+    }
+
+    // Gravity. What hangs free is pulled down; this is a look-alike, not a cloth simulation.
+    float arm_l = (b0 == 3 || b0 == 4 ? w0 : 0.0) + (b1 == 3 || b1 == 4 ? w1 : 0.0);
+    float arm_r = (b0 == 5 || b0 == 6 ? w0 : 0.0) + (b1 == 5 || b1 == 6 ? w1 : 0.0);
+    float arm_w = max(arm_l, arm_r);
+    if (arm_w > 0.0) {
+        // Zero when the arm hangs down, strongest when it is held out. The underside sags most.
+        vec3 axis = arm_l >= arm_r ? u_arm_l : u_arm_r;
+        vec3 pull = vec3(0.0, -1.0, 0.0) + axis * axis.y;
+        float under = 0.3 + 0.7 * clamp(dot(world_norm, pull), 0.0, 1.0);
+        pos_cam += pull * (0.035 * u_softness * under * smoothstep(0.15, 0.6, arm_w));
+    }
+    if (u_use_cloth > 0.5) {
+        // Leaning: the hem hangs more plumb than the body it hangs from.
+        float chest_y = mix(u_hem_y_bounds.x, u_hem_y_bounds.y, 0.7);
+        vec3 lean = (u_torso_up - vec3(0.0, 1.0, 0.0)) * max(chest_y - fit_pos.y, 0.0) * 0.6;
+        lean.y = 0.0;
+        lean *= min(1.0, 0.05 / max(length(lean), 1e-5));
+        pos_cam += lean * u_softness * (1.0 - smoothstep(0.1, 0.4, arm_w));
     }
 
     // Dynamic crease masks peak at joint blend zones (4 * w0 * w1 == 1.0 at exact 50/50 joint).
