@@ -222,3 +222,8 @@ Alternatives: OBS Studio + `obs-kinect` virtual camera (extra running app + adde
 Decision: At the user's request, `main` now contains phase 7 and 7b work plus Kinect capture, and garment quality is fixed on the PC with the Kinect (`config/kinect.yaml`) before the Phase 7 Pi port.
 Why: `main` was 29 commits behind, so Kinect testing used old garment code. 7b features are merged but not yet marked "approved". `phase-7a-ar-realism` is not on GitHub and is not included.
 Finding for later GLB imports: `glb_loader` decimation averages UVs across seams (pinholes, scrambled textures) and long-sleeve re-fitting creates side flaps (synthetic renders). Not fixed: the demo GLBs are removed.
+
+## D-050 Fallback garment cut-out for cluttered flat-lay photos (2026-12-10)
+Decision: if the border-colour method finds less than 20 % of the photo, `segment_garment` retries with GrabCut started from a frame 1.2 % inside the photo.
+Why: the user's bed photos had other items on the edges, so the border colour was not the background and all garments failed, leaving only demo tubes.
+Limit: shaded background enclosed between garment and clutter can be included. Alternative: require clean retakes only (rejected: the existing photos were usable).

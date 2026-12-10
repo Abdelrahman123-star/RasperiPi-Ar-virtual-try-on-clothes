@@ -15,6 +15,8 @@ from PIL import Image, ImageOps
 
 WORK_MAX_SIDE = 1600  # working resolution: enough detail for a 1024 px texture atlas
 _SEG_MAX_SIDE = 640  # GrabCut resolution (speed); the mask is upsampled and refined after
+_MIN_PLAUSIBLE_AREA = 0.20  # a flat-lay garment fills at least this much; less = first method failed
+_RECT_MARGIN_FRAC = 0.012  # frame treated as sure background by the fallback
 
 
 @dataclass
@@ -104,6 +106,45 @@ def _largest_component(mask: np.ndarray) -> np.ndarray:
     return np.where(labels == best, 255, 0).astype(np.uint8)
 
 
+def _clean_mask(mask: np.ndarray, textured: bool) -> np.ndarray:
+    """Remove specks, keep the largest blob and fill its holes."""
+    k = max(3, round(0.006 * max(mask.shape)) | 1)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    out = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+    if textured:
+        out = cv2.morphologyEx(out, cv2.MORPH_CLOSE, kernel)
+    return _fill_holes(_largest_component(out))
+
+
+def _rect_margin(shape: tuple[int, ...]) -> int:
+    return max(2, round(_RECT_MARGIN_FRAC * min(shape[:2])))
+
+
+def _grabcut_from_rect(rgb: np.ndarray) -> np.ndarray:
+    """GrabCut started from "the garment is inside this frame" instead of a border colour."""
+    h, w = rgb.shape[:2]
+    m = _rect_margin(rgb.shape)
+    mask = np.zeros((h, w), np.uint8)
+    cv2.setRNGSeed(0)  # same photo, same result
+    cv2.grabCut(
+        rgb,
+        mask,
+        (m, m, w - 2 * m, h - 2 * m),
+        np.zeros((1, 65), np.float64),
+        np.zeros((1, 65), np.float64),
+        8,
+        cv2.GC_INIT_WITH_RECT,
+    )
+    return np.isin(mask, (cv2.GC_FGD, cv2.GC_PR_FGD)).astype(np.uint8) * 255
+
+
+def _reaches_rect_edge(mask: np.ndarray) -> bool:
+    m = _rect_margin(mask.shape) + 1
+    inner = mask[m:-m, m:-m]
+    edge = np.concatenate([inner[0], inner[-1], inner[:, 0], inner[:, -1]])
+    return float(np.count_nonzero(edge)) / float(edge.size) > 0.01
+
+
 def segment_garment(rgb: np.ndarray) -> Segmentation:
     """Segment a flat-lay garment from a plain background (border colour model + GrabCut)."""
     chk = PhotoCheck()
@@ -162,12 +203,15 @@ def segment_garment(rgb: np.ndarray) -> Segmentation:
     else:
         seg_small = fg.astype(np.uint8) * 255
 
-    k = max(3, round(0.006 * max(small.shape[:2])) | 1)
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
-    seg_small = cv2.morphologyEx(seg_small, cv2.MORPH_OPEN, kernel)
-    if textured:
-        seg_small = cv2.morphologyEx(seg_small, cv2.MORPH_CLOSE, kernel)
-    seg_small = _fill_holes(_largest_component(seg_small))
+    seg_small = _clean_mask(seg_small, textured)
+    if np.count_nonzero(seg_small) < _MIN_PLAUSIBLE_AREA * seg_small.size:
+        # Other things lie along the photo edges, so the border colour is not the background.
+        retry = _clean_mask(_grabcut_from_rect(small), textured=True)
+        if np.count_nonzero(retry) >= _MIN_PLAUSIBLE_AREA * retry.size:
+            seg_small = retry
+            chk.warnings.append("cluttered photo edges; garment taken from the middle of the photo")
+            if _reaches_rect_edge(retry):
+                chk.warnings.append("garment reaches the photo edge and may be cut off")
     mask = seg_small
     if f < 1:
         up = cv2.resize(seg_small, (w, h), interpolation=cv2.INTER_LINEAR)

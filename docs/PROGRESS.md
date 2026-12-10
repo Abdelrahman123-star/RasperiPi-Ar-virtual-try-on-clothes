@@ -193,3 +193,9 @@
 **Verified:** ruff check and format clean; pytest 214 passed, 1 skipped. 8 s `tryon.app --profile kinect --demo --standalone`: Kinect opened, render 58.2 FPS, pose 30.2 FPS, inference p50 16.8 / p95 20.3 ms. `benchmark_render.py --profile kinect --no-vsync --hidden`: 106.5 FPS, p50 8.52 / p95 13.15 ms (synthetic pose, procedural garments).
 **Not verified:** nobody was in front of the Kinect (0 of 456 frames had a body), so fit, K clipping and occlusion are untested on the merged code. No photo garments exist on this PC yet. Pi not tested.
 **Next step:** user adds front/back photos, recalibrates with the Kinect and reports what looks wrong.
+
+## 2026-12-10 Photo garments failed to build from bed photos (D-050)
+**What changed:** fallback cut-out in `reconstruct/images.py` + `tests/test_segment_clutter.py`.
+**Verified:** `tshirt_001` and `jeans_001` now build; 6 s Kinect run loaded and drew both (143 tracked frames), render 58.0 FPS, pose 30.1 FPS, inference p50 19.6 / p95 24.2 ms. ruff clean; pytest 216 passed, 1 skipped.
+**Not verified:** how the outfit looks on the user (no visual check).
+**Open (seen in preview renders):** ridge across the T-shirt chest; trousers lose most of the white side stripes and bulge at the hips; jeans front and back are the same photo; trouser cuffs are cut off in the photo.
