@@ -228,3 +228,5 @@ Probe: colour 30.2 FPS + depth 29.3 FPS at 640x480; depth-to-colour mapping 1.7 
 **Built:** depth capture lined up with colour; `scripts/check_depth.py` (live check, saves nothing). pytest 233 passed, 1 skipped; ruff clean.
 **Measured (laptop on battery):** app before 57.9 render / 29.0-30.1 pose FPS, with depth 58.3 / 30.0-30.1. Lining up costs 1.4 ms per depth frame in the capture thread, plus the SDK mapping.
 **Not passed yet:** the 90 % body-coverage mark. With the person about 0.87 m away only 2-4 % of the body had depth (the sensor starts at about 0.8 m); farthest reading seen 1.26 m. Needs the user's test at about 2 m.
+
+**Step 1 passed (user's test, 2026-12-10):** body with depth 95 % (pass mark 90 %) at a median 2.38 m, 706 measured frames, farthest reading 3.98 m. At 0.6-0.87 m it was only 2-4 %. The tool's own 20.7 frames/s is its loop speed, not the camera's. Whether the colour overlay sat exactly on the body was not reported.

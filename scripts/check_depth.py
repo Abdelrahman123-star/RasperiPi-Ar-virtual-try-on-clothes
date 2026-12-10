@@ -90,7 +90,10 @@ def main() -> int:
         cv2.destroyAllWindows()
 
     seconds = time.perf_counter() - start
-    print(f"camera {frames / seconds:.1f} FPS, depth present on {depth_frames}/{frames} frames")
+    print(
+        f"this tool processed {frames / seconds:.1f} frames/s (it draws and tracks too), "
+        f"depth present on {depth_frames}/{frames} frames"
+    )
     print(f"farthest depth reading seen: {farthest / 1000.0:.2f} m (the sensor reads about 0.8 to 4 m)")
     if not coverage:
         print("No person was measured. Stand about 2 m from the camera and run it again.")
