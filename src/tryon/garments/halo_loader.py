@@ -61,6 +61,13 @@ def _top2(joints: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, np.ndarr
     return ids, w
 
 
+def _visible_triangles(indices: np.ndarray, n_outer: int) -> np.ndarray:
+    """Drop the inner shell: the body fills the garment, so it only ever showed up as a dark rim
+    behind the neck. The opening rims (which join both shells) stay."""
+    tri = np.asarray(indices).reshape(-1, 3)
+    return tri[~np.all(tri >= n_outer, axis=1)].reshape(-1).astype(np.uint32)
+
+
 def load_halo_garment(
     item_dir: Path, profile: BodyProfile, allow_invalid: bool = False, groomed: bool = True
 ) -> tuple[GarmentMesh, GarmentTexture]:
@@ -179,7 +186,7 @@ def load_halo_garment(
         uvs=np.stack([g.uvs[:, 0], 1.0 - g.uvs[:, 1]], axis=1).astype(np.float32),  # glTF v-down -> OpenGL
         bone_ids=ids.astype(np.uint8),
         bone_weights=w.astype(np.float32),
-        indices=g.indices.reshape(-1).astype(np.uint32),
+        indices=_visible_triangles(g.indices, n_outer),
         ao=None,
         bind_arm_angle_deg=float(ex.get("bind_arm_angle_deg", 17.5)),
         metadata=meta,

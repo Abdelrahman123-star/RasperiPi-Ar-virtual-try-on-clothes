@@ -52,15 +52,20 @@ def _resample_closed(contour: np.ndarray, step: float) -> np.ndarray:
     return np.stack([np.interp(t, cum, pts[:, 0]), np.interp(t, cum, pts[:, 1])], axis=1)
 
 
+# Front neck drop as a share of the neck width. A flat-lay photo shows the inside of the back and its
+# label through the neck hole; the detected edge is often the label, which left them on the front.
+MIN_FRONT_DROP = 0.48
+
+
 def front_neckline_y(lm: TeeLandmarks, x: np.ndarray) -> np.ndarray:
-    """Front neckline curve y(x) between the two HPS points (parabola through the front centre)."""
+    """Front neckline curve y(x) between the two HPS points: a rounded (elliptic) crew-neck U."""
     xl, yl = lm.hps_left
     xr, yr = lm.hps_right
     a = 0.5 * (xr - xl)
     c = 0.5 * (xl + xr)
     base = yl + (yr - yl) * (x - xl) / max(xr - xl, 1e-6)
-    depth = lm.front_neck_y - 0.5 * (yl + yr)
-    return base + depth * np.clip(1.0 - ((x - c) / max(a, 1e-6)) ** 2, 0.0, 1.0)
+    depth = max(lm.front_neck_y - 0.5 * (yl + yr), MIN_FRONT_DROP * (xr - xl))
+    return base + depth * np.sqrt(np.clip(1.0 - ((x - c) / max(a, 1e-6)) ** 2, 0.0, 1.0))
 
 
 def _path(n: int, i: int, j: int) -> np.ndarray:
@@ -155,8 +160,12 @@ def mesh_outline(
 def build_panel_mesh(mask: np.ndarray, lm: TeeLandmarks, spacing_px: float) -> PanelMesh:
     # Front neckline points (interior of the outline; boundary of the front panel only).
     xl, xr = lm.hps_left[0], lm.hps_right[0]
-    n_neck = max(int((xr - xl) * 1.3 / spacing_px), 6)
-    nx = np.linspace(xl, xr, n_neck + 1)[1:-1]
+    # evenly spaced ALONG the curve: its ends are steep, and gaps there left holes in the mesh
+    fine = np.linspace(xl, xr, 400)
+    curve = np.stack([fine, front_neckline_y(lm, fine)], axis=1)
+    arc = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(curve, axis=0), axis=1))])
+    n_neck = max(int(arc[-1] / spacing_px), 6)
+    nx = np.interp(np.linspace(0.0, arc[-1], n_neck + 1)[1:-1], arc, fine)
     neck_pts = np.stack([nx, front_neckline_y(lm, nx)], axis=1)
     points, nb, tri = mesh_outline(mask, spacing_px, neck_pts)
     boundary = points[:nb]

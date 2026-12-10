@@ -214,3 +214,9 @@ Plan in `docs/PLAN_SLEEVES.md`. Found: saved body profile is implausible (torso 
 **Checks:** ruff clean; pytest 227 passed, 1 skipped. Clothes rebuilt (builder version 4): 4 of 5 wearable.
 **Live Kinect runs:** render 23.6 FPS, pose 14.7-18.6 FPS, lower than earlier today (57.6 / 29.9). The laptop was on battery; render benchmark (no vsync, hidden) still 105 FPS. Cause not confirmed: recheck on mains power.
 **Not verified:** sleeves on a person; Raspberry Pi.
+
+## 2026-12-10 Open neck fix from the user's live screenshot (D-053)
+**Seen by user:** hole across the stomach, inside of the shirt at the neck, person very close (hips out of view).
+**Fixed:** neck opening (builder version 5; inner shell and back faces hidden). Checked in renders and on the three T-shirt photos; ruff clean, pytest 229 passed, 1 skipped. 4 of 5 items wearable.
+**Not changed:** the stomach hole matches the arm cut-out (reproduced; gone with cut-outs off, key O). Needs the user's live check with O, standing further back.
+**Not verified:** on a person; Raspberry Pi.

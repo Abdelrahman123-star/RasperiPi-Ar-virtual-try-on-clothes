@@ -237,3 +237,7 @@ Alternative: a learned background-removal model (rejected: new dependency, size 
 ## D-052 Stable sleeves: swing-based arm roll, faded visibility, plausible bodies only (2026-12-10)
 Decision: arm roll comes from the shortest rotation (upper arm from a sideways reference, forearm from the upper arm); low-visibility arms fade (0.25-0.65) to the hanging pose; body segments outside adult limits are estimated at calibration and a saved file containing them is ignored; short sleeves take 60 % of the arm's rotation, ramped over 12 cm.
 Why: projecting the torso-forward vector spun sleeves when the arm pointed at the camera; a hard 0.45 switch made them jump; a 1.63 m torso had been saved. Alternative: smoothing the skin matrices over time (rejected: adds lag, hides the cause).
+
+## D-053 Open neck: round front cut, no inner shell, no inner faces (2026-12-10)
+Decision: the front neck cut is an ellipse at least 0.48 x neck width deep; the loader skips the inner shell; the garment shader discards back faces.
+Why: the user's close-up showed the photographed inside of the back (with label) on the front, plus a dark inside behind the neck. The body fills a worn garment, so inner surfaces are never right. Limit: a very shallow (boat) neckline would be cut deeper than it is.

@@ -48,6 +48,12 @@ vec3 perturb_normal(vec3 geom_n, vec3 view_dir, vec2 uv) {
 }
 
 void main() {
+    // The inside of a worn garment is filled by the body, so never paint it: the real neck and arms
+    // show through the openings instead of the dark inside of the back panel.
+    if (!gl_FrontFacing) {
+        discard;
+    }
+
     // Optional soft person-mask silhouette clipping (prevents garment spill outside the body).
     float mask_alpha = 1.0;
     if (u_use_mask > 0.5) {
@@ -62,7 +68,7 @@ void main() {
 
     // Soft skin contact-shadow pre-pass: casts a gentle dark rim around collar, cuffs, and hem.
     if (u_shadow_pass > 0.5) {
-        vec3 gn = normalize(gl_FrontFacing ? v_normal : -v_normal);
+        vec3 gn = normalize(v_normal);
         vec3 vd = normalize(-v_view_pos);
         float rim = 1.0 - clamp(dot(gn, vd), 0.0, 1.0);
         float shadow_a = smoothstep(0.25, 0.85, rim) * 0.26 * u_alpha * mask_alpha;
@@ -73,10 +79,9 @@ void main() {
         return;
     }
 
-    // Flip normal on interior back-faces (visible inside open collars, cuffs, and hems).
-    vec3 geom_n = normalize(gl_FrontFacing ? v_normal : -v_normal);
+    vec3 geom_n = normalize(v_normal);
     vec3 view_dir = normalize(-v_view_pos);
-    vec3 n = (u_has_normal > 0.5 && gl_FrontFacing) ? perturb_normal(geom_n, view_dir, v_uv) : geom_n;
+    vec3 n = (u_has_normal > 0.5) ? perturb_normal(geom_n, view_dir, v_uv) : geom_n;
     vec3 key_dir = normalize(u_light_dir);
     vec3 fill_dir = normalize(vec3(-key_dir.x * 0.85, 0.20, 0.72));
 
@@ -129,11 +134,10 @@ void main() {
     float grain_amt = (u_has_normal > 0.5) ? 0.004 : 0.012;
     float grain = (1.0 - grain_amt) + grain_amt * fract(sin(dot(floor(v_uv * 260.0), vec2(12.9898, 78.233))) * 43758.5453);
 
-    float back_tint = gl_FrontFacing ? 1.0 : 0.76;
     float exposure = clamp(0.56 + 0.76 * u_brightness, 0.44, 1.18);
-    float diffuse_energy = (0.24 + 0.50 * ndotl + 0.20 * wrap + fill) * hemi * ao * back_tint * grain;
+    float diffuse_energy = (0.24 + 0.50 * ndotl + 0.20 * wrap + fill) * hemi * ao * grain;
     vec3 diffuse_col = albedo * (1.0 - 0.50 * metallic) * diffuse_energy;
-    vec3 spec_col = spec_tint * (spec + sheen) * back_tint;
+    vec3 spec_col = spec_tint * (spec + sheen);
 
     vec3 lit = (diffuse_col + spec_col) * env_bounce * exposure;
     // Soft ACES filmic highlight rolloff so bright folds look natural like a real camera.
