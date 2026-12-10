@@ -33,3 +33,14 @@ Create a systemd user service or a desktop autostart entry that runs `python -m 
 
 ## Deployment from the laptop
 Use git: `git pull` on the Pi. Never edit code on the Pi directly. Keep `.env` on the Pi only.
+
+## What was checked before the Pi arrived (2026-12-10, on the Windows laptop only)
+- **OpenGL:** the app now falls back to an OpenGL 3.1 window and GLSL 1.40 shaders. Simulated on the laptop's driver; not run on Mesa/V3D.
+- **Packages (PyPI listing):** every pinned dependency has an aarch64 wheel or is pure Python, **except `moderngl` 5.13.0**, which would be compiled on the Pi. Install build tools first:
+```bash
+sudo apt install -y build-essential python3-dev libgl-dev libegl-dev
+```
+- **Python version:** use 3.12 (`uv venv --python 3.12 .venv`). The pinned `numpy` 2.5.5 has no wheel for 3.11, and the project does not allow 3.13.
+- **Camera:** the Kinect depth reader is Windows-only. On the Pi the automatic measuring and arm occlusion fall back to the colour-only methods. Using the Kinect's colour picture through Linux's `gspca_kinect` driver is untested.
+- **Autostart:** `deploy/run_mirror.sh` (restarts after a crash) and `deploy/tryon-mirror.desktop`. Untested; whether the Pi's desktop reads `~/.config/autostart` must be checked on the device.
+- **Speed:** unknown. No Pi number exists for pose, rendering or the new features.

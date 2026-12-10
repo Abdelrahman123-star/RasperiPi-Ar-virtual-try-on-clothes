@@ -5,7 +5,6 @@ from __future__ import annotations
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 
 import cv2
 import moderngl
@@ -26,13 +25,13 @@ from tryon.garments.mesh import GarmentMesh, fabric_softness
 from tryon.garments.skeleton import MAX_SHADER_BONES, GarmentRig, default_body_profile
 from tryon.garments.textures import MAX_TEXTURE_SIZE, GarmentTexture
 from tryon.render.camera_math import to_gl_matrix_array
+from tryon.render.shader_source import SHADER_DIR, load_shader
 
 GarmentInput = (
     tuple[GarmentMesh, tuple[float, float, float]]
     | tuple[GarmentMesh, tuple[float, float, float], GarmentTexture | None]
 )
 
-SHADER_DIR = Path(__file__).resolve().parent / "shaders"
 _LIGHT_DIR = (0.25, 0.65, 0.72)
 _MIN_VIS = 0.30
 _MASK_RELEASE_DECAY = 0.45
@@ -114,8 +113,8 @@ class GarmentRenderPass:
     def __init__(self, ctx: moderngl.Context) -> None:
         self._ctx = ctx
         self._prog = ctx.program(
-            vertex_shader=(SHADER_DIR / "garment.vert").read_text(encoding="utf-8"),
-            fragment_shader=(SHADER_DIR / "garment.frag").read_text(encoding="utf-8"),
+            vertex_shader=load_shader("garment.vert", ctx.version_code, SHADER_DIR),
+            fragment_shader=load_shader("garment.frag", ctx.version_code, SHADER_DIR),
         )
         self._items: list[_GpuGarment] = []
         # Diagnostics for the session summary, per garment type: draws vs skips (part not visible).

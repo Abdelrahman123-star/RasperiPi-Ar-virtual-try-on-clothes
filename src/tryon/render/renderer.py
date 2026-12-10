@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Protocol
 
 import cv2
@@ -52,10 +51,10 @@ from tryon.render.camera_math import (
 )
 from tryon.render.garment_pass import GarmentInput, GarmentRenderPass
 from tryon.render.primitives import MeshData, build_capsule_mesh, build_fullscreen_quad, build_sphere_mesh
+from tryon.render.shader_source import load_shader
 
 log = logging.getLogger(__name__)
 
-SHADER_DIR = Path(__file__).resolve().parent / "shaders"
 
 # (joint_a, joint_b, radius_key, RGB color in [0..1])
 _LIMB_SPECS: tuple[tuple[int, int, str, tuple[float, float, float]], ...] = (
@@ -155,10 +154,6 @@ class Renderer(Protocol):
         ...
 
 
-def _load_shader(name: str) -> str:
-    return (SHADER_DIR / name).read_text(encoding="utf-8")
-
-
 _VIEW_MODES: tuple[str, ...] = ("garments", "limbs", "occtest")
 
 
@@ -182,7 +177,7 @@ class ModernGLRenderer:
         self._closed = False
 
         self._window = self._create_window(config)
-        self._ctx = moderngl.create_context()
+        self._ctx = moderngl.create_context(require=310)
         fb_w, fb_h = glfw.get_framebuffer_size(self._window)
         self._ctx.viewport = (0, 0, fb_w, fb_h)
 
@@ -228,21 +223,27 @@ class ModernGLRenderer:
     def _create_window(self, cfg: RenderConfig) -> Any:
         if not glfw.init():
             raise RuntimeError("glfw.init() failed — no OpenGL display available")
-        glfw.window_hint(glfw.CONTEXT_VERSION_MAJOR, 3)
-        glfw.window_hint(glfw.CONTEXT_VERSION_MINOR, 3)
-        glfw.window_hint(glfw.OPENGL_PROFILE, glfw.OPENGL_CORE_PROFILE)
         glfw.window_hint(glfw.DEPTH_BITS, 24)
-        glfw.window_hint(glfw.SAMPLES, 4)
         glfw.window_hint(glfw.VISIBLE, glfw.TRUE if cfg.visible else glfw.FALSE)
         monitor = glfw.get_primary_monitor() if (cfg.fullscreen and cfg.visible) else None
-        window = glfw.create_window(cfg.width, cfg.height, cfg.title, monitor, None)
-        if not window:
-            # Graceful fallback if a driver/headless surface rejects 4x MSAA.
-            glfw.window_hint(glfw.SAMPLES, 0)
+        window = None
+        # OpenGL 3.3 core first (laptop); 3.1 for the Raspberry Pi's driver. 4x MSAA if accepted.
+        for minor, profile, samples in (
+            (3, glfw.OPENGL_CORE_PROFILE, 4),
+            (3, glfw.OPENGL_CORE_PROFILE, 0),
+            (1, glfw.OPENGL_ANY_PROFILE, 4),
+            (1, glfw.OPENGL_ANY_PROFILE, 0),
+        ):
+            glfw.window_hint(glfw.CONTEXT_VERSION_MAJOR, 3)
+            glfw.window_hint(glfw.CONTEXT_VERSION_MINOR, minor)
+            glfw.window_hint(glfw.OPENGL_PROFILE, profile)
+            glfw.window_hint(glfw.SAMPLES, samples)
             window = glfw.create_window(cfg.width, cfg.height, cfg.title, monitor, None)
+            if window:
+                break
         if not window:
             glfw.terminate()
-            raise RuntimeError("glfw.create_window() failed for OpenGL 3.3 core context")
+            raise RuntimeError("glfw.create_window() failed: need OpenGL 3.1 or newer")
         glfw.make_context_current(window)
         glfw.swap_interval(1 if cfg.vsync else 0)
         glfw.set_key_callback(window, self._on_key)
@@ -250,8 +251,8 @@ class ModernGLRenderer:
 
     def _compile_program(self, vert_name: str, frag_name: str) -> moderngl.Program:
         return self._ctx.program(
-            vertex_shader=_load_shader(vert_name),
-            fragment_shader=_load_shader(frag_name),
+            vertex_shader=load_shader(vert_name, self._ctx.version_code),
+            fragment_shader=load_shader(frag_name, self._ctx.version_code),
         )
 
     def _upload_mesh(self, mesh: MeshData) -> tuple[moderngl.VertexArray, moderngl.VertexArray]:

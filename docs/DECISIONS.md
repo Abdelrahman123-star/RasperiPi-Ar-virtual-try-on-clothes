@@ -265,3 +265,7 @@ Why: measured causes of the rings, sleeve stripes and grey colours. White clothe
 ## D-059 Gravity and stiffness as a vertex-shader look-alike (2026-12-10)
 Decision: sleeve vertices are pulled by the part of gravity across the upper arm (underside most, up to 3.5 cm); the hem lags a leaning torso (up to 5 cm); both and the existing cloth cage scale by a per-type softness (T-shirt 1.0, jeans 0.2).
 Why: costs almost nothing. A real per-vertex cloth simulation was not attempted (unlikely to fit the Pi; not measured). Softness values are chosen by eye.
+
+## D-060 OpenGL 3.1 fallback for the Raspberry Pi (2026-12-10)
+Decision: try an OpenGL 3.3 core window first, then 3.1; on 3.1 the shaders are loaded with `#version 140`. A test compiles every shader that way.
+Why: the app asked for 3.3 only, and docs/03 says the Pi 5 driver offers about 3.1, so it would probably not have started. GLES 3.0 was not added: it needs different shader rules and cannot be checked here.

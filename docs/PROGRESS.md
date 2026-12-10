@@ -255,3 +255,8 @@ pytest 265 passed, 1 skipped; ruff clean. Live run: render 58.0 FPS, pose 29.8.
 - Gravity visible with arms held out, none with arms down. render_frame 2.5 ms (offscreen, laptop). pytest 268 passed, 1 skipped.
 - One test threshold changed (white clothes on near-white background now differ by less).
 **Not verified:** how any of this looks on a real body.
+
+## 2026-12-10 Raspberry Pi preparation (no Pi available, D-060)
+OpenGL 3.1 + GLSL 1.40 path renders correctly when forced on the laptop. aarch64 wheels exist for all pins except `moderngl` 5.13.0 (compile on the Pi). Autostart files added, untested. Phase 7 is **not** done: its DoD needs the device.
+
+Note on speed measurements this night: after the PC sat idle, vsync dropped to 24 FPS even for an empty window (11,000 FPS with vsync off), so the 23.5 FPS live runs after 23:25 measure Windows throttling, not the app. Last runs with an active screen: 58.0 render / 29.8 pose.
