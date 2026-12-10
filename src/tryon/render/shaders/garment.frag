@@ -7,6 +7,8 @@ uniform vec3 u_ambient_tint;
 uniform vec3 u_light_dir;
 uniform sampler2D u_person_mask;
 uniform float u_use_mask;
+uniform sampler2D u_front_mask;  // real arm/hand pixels (from depth)
+uniform float u_use_front;
 uniform sampler2D u_albedo_tex;
 uniform float u_has_tex;
 uniform sampler2D u_normal_tex;
@@ -61,6 +63,16 @@ void main() {
         vec2 screen_uv = clamp(vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5), vec2(0.0), vec2(1.0));
         float person_m = texture(u_person_mask, screen_uv).r;
         mask_alpha = smoothstep(0.22, 0.48, person_m);
+        if (mask_alpha < 0.05) {
+            discard;
+        }
+    }
+
+    // The depth sensor saw a real arm or hand in front here: leave the video showing.
+    if (u_use_front > 0.5) {
+        vec2 ndc = v_clip_pos.xy / max(v_clip_pos.w, 1e-5);
+        vec2 screen_uv = clamp(vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5), vec2(0.0), vec2(1.0));
+        mask_alpha *= 1.0 - smoothstep(0.35, 0.65, texture(u_front_mask, screen_uv).r);
         if (mask_alpha < 0.05) {
             discard;
         }

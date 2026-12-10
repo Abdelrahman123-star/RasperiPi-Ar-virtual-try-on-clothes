@@ -407,6 +407,8 @@ class ModernGLRenderer:
         forearm_r = self.config.radii.forearm * 0.90
         hand_r = self.config.radii.forearm * 1.05
         skip_forearm = self._garment_pass.has_long_sleeves
+        if self._garment_pass.use_front_mask:
+            arm_chains = ()  # the depth sensor shows the real arms; no estimated shapes needed
         for sh_i, el_i, wr_i, hand_ids in arm_chains:
             if vis[el_i] < _MIN_JOINT_VIS:
                 continue
@@ -536,6 +538,14 @@ class ModernGLRenderer:
             self._mesh_prog["u_color"].value = _HEAD_COLOR
             self._mesh_prog["u_model"].write(to_gl_matrix(head_mat))
             self._sphere_mesh_vao.render()
+
+    @property
+    def has_long_sleeves(self) -> bool:
+        return self._garment_pass.has_long_sleeves
+
+    def set_front_mask(self, mask: np.ndarray | None) -> None:
+        """Depth-based arm pixels for the next frames; None falls back to the estimated shapes."""
+        self._garment_pass.set_front_mask(mask if self.occluders_enabled else None)
 
     def render_frame(
         self,

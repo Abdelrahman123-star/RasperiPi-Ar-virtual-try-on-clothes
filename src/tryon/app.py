@@ -55,6 +55,7 @@ from tryon.pose import PoseTracker, compute_inference_size, create_pose_tracker
 from tryon.reconstruct.pipeline import WARDROBE_DIR, WARDROBE_INPUTS_DIR
 from tryon.reconstruct.report import notice_line
 from tryon.render import ModernGLRenderer, create_renderer
+from tryon.render.occlusion import arm_front_mask
 from tryon.segmentation import SegmentationPipeline, create_segmentation_pipeline
 from tryon.wardrobe import (
     WardrobeItem,
@@ -757,6 +758,19 @@ def _run_gl_loop(
                 if show_guide:
                     text = measure.text(calibrator, now_s) or guide.text(now_s)
                     screen = banner.apply(screen, *text)
+                if depth_mm is not None and state is not None and item is not None:
+                    renderer.set_front_mask(
+                        arm_front_mask(
+                            depth_mm,
+                            state.image_joints_px,
+                            state.visibility,
+                            (last_item[1].shape[1], last_item[1].shape[0]),
+                            focal_px,
+                            renderer.has_long_sleeves,
+                        )
+                    )
+                elif depth_mm is None:
+                    renderer.set_front_mask(None)
                 renderer.render_frame(last_item[0], screen, state)
                 render_times.append(loop_start)
                 if loop_start - last_title_t >= 0.5:

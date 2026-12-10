@@ -98,6 +98,8 @@ class GarmentRenderPass:
         self.draw_counts: dict[str, list[int]] = {}
         self._rig = GarmentRig(default_body_profile())
         self._mask_tex: moderngl.Texture | None = None
+        self._front_tex: moderngl.Texture | None = None
+        self.use_front_mask = False
         self._mask_size: tuple[int, int] = (0, 0)
         self._last_mask_id: int = -1
         self._smooth_mask: np.ndarray | None = None
@@ -234,6 +236,21 @@ class GarmentRenderPass:
             self._last_mask_id = mid
         return True
 
+    def set_front_mask(self, mask: np.ndarray | None) -> None:
+        """Pixels where a real arm/hand is in front (from depth); None = no information."""
+        self.use_front_mask = mask is not None
+        if mask is None:
+            return
+        h, w = mask.shape
+        if self._front_tex is None or self._front_tex.size != (w, h):
+            if self._front_tex is not None:
+                self._front_tex.release()
+            self._front_tex = self._ctx.texture((w, h), 1, alignment=1)
+            self._front_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+            self._front_tex.repeat_x = False
+            self._front_tex.repeat_y = False
+        self._front_tex.write(np.ascontiguousarray(mask).tobytes())
+
     def render(
         self,
         proj_bytes: bytes,
@@ -261,6 +278,13 @@ class GarmentRenderPass:
             self._prog["u_use_mask"].value = 1.0
         else:
             self._prog["u_use_mask"].value = 0.0
+
+        if self.use_front_mask and self._front_tex is not None:
+            self._front_tex.use(location=7)
+            self._prog["u_front_mask"].value = 7
+            self._prog["u_use_front"].value = 1.0
+        else:
+            self._prog["u_use_front"].value = 0.0
 
         # Step 96-particle Verlet cloth cage (<0.5 ms) and upload tiny 1.1 KB displacement grid.
         cloth_disp = self._cloth_sim.step(joints_cam, time.perf_counter())
@@ -334,5 +358,8 @@ class GarmentRenderPass:
         if self._mask_tex is not None:
             self._mask_tex.release()
             self._mask_tex = None
+        if self._front_tex is not None:
+            self._front_tex.release()
+            self._front_tex = None
         self._cloth_tex.release()
         self._prog.release()

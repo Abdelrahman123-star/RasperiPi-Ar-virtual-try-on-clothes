@@ -240,3 +240,7 @@ Probe: colour 30.2 FPS + depth 29.3 FPS at 640x480; depth-to-colour mapping 1.7 
 **Built:** after "Hold still" a 3 s countdown measures each new person with real depth distances (colour estimate as fallback); no C key.
 **Live runs (2 x 25 s):** measured with depth: shoulders 32 / 31 cm, torso 45 / 49 cm, hips 15 / 17 cm, upper arm 24 / 25 cm. Render 57.9 / 51.1 FPS, pose 30.0 / 28.5.
 **Not verified:** the 3 cm tape-measure pass mark. Hip numbers look low: they are the distance between the tracker's hip points, not the width of the body.
+
+## 2026-12-10 Hands-free plan, step 4: real arms in front using depth (D-056)
+pytest 261 passed, 1 skipped; ruff clean. Live runs (2 x 25 s): render 57.6 / 58.1 FPS, pose 30.1 / 30.0. Arm mask 1.6 ms per camera frame (laptop).
+**Not verified:** how it looks on a person (the user was away). Check: arms across the stomach, a hand on the chest, arms at the sides.

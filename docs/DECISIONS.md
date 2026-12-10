@@ -249,3 +249,7 @@ Why: 320x240 is enough to find arms and measure a body and is a quarter of the w
 ## D-055 Measure each new person automatically from depth (2026-12-10)
 Decision: the position guide triggers the calibrator once the person stands well; lengths come from joint pixels back-projected with person-masked depth; the pose-model estimate is used when depth is missing; "nobody for 2 s" means the next person is measured again. Kept in memory only.
 Why: pose-only estimates varied widely (torso 43 vs 60 cm in two runs). No correction factor is applied until compared with a tape measure.
+
+## D-056 Depth decides which arm pixels stay in front (2026-12-10)
+Decision: around the tracked bare arms and hands only, a pixel is "arm in front" when its depth is 5 cm nearer than the torso (read by row from torso pixels without arms), or, beside the torso, not more than 10 cm behind it. The garment shader skips those pixels; the estimated arm capsules are used only when there is no depth.
+Why: the capsules cut band-shaped holes. Limiting depth to the arm area stops noisy depth from eating the shirt. Alternative (whole-image depth test against the 3D garment) rejected: the virtual garment and the real clothes are at nearly the same depth.
