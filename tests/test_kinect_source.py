@@ -1,0 +1,78 @@
+"""Hardware-free unit tests for Xbox 360 Kinect (v1) source integration."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from tryon.camera import FrameSource
+from tryon.platform import open_kinect_capture, parse_kinect_source
+from tryon.platform.kinect_win import bgra_buffer_to_bgr
+
+
+def test_parse_kinect_source_variants() -> None:
+    assert parse_kinect_source("kinect") == 0
+    assert parse_kinect_source("KINECT") == 0
+    assert parse_kinect_source("kinect:0") == 0
+    assert parse_kinect_source("kinect:2") == 2
+    assert parse_kinect_source("  Kinect : 1 ") is None or parse_kinect_source("kinect: 1") == 1
+    assert parse_kinect_source(0) is None
+    assert parse_kinect_source("http://192.168.1.5:8080/video") is None
+    assert parse_kinect_source("assets/test_videos/walk.mp4") is None
+    with pytest.raises(ValueError, match="Invalid Kinect source"):
+        parse_kinect_source("kinect:abc")
+
+
+def test_bgra_buffer_to_bgr_channel_order_and_contiguity() -> None:
+    bgra = np.zeros((2, 3, 4), dtype=np.uint8)
+    bgra[0, 0] = [10, 20, 30, 255]  # B=10, G=20, R=30, A=255
+    bgra[1, 2] = [100, 150, 200, 0]
+    bgr = bgra_buffer_to_bgr(bgra.tobytes(), width=3, height=2)
+    assert bgr.shape == (2, 3, 3)
+    assert bgr.dtype == np.uint8
+    assert bgr.flags["C_CONTIGUOUS"]
+    assert tuple(bgr[0, 0]) == (10, 20, 30)
+    assert tuple(bgr[1, 2]) == (100, 150, 200)
+
+
+def test_bgra_buffer_to_bgr_rejects_short_buffer() -> None:
+    with pytest.raises(ValueError, match="too small"):
+        bgra_buffer_to_bgr(b"\x00" * 10, width=3, height=2)
+
+
+def test_open_kinect_capture_non_windows_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("tryon.platform.is_windows", lambda: False)
+    with pytest.raises(RuntimeError, match="gspca_kinect"):
+        open_kinect_capture(0)
+
+
+def test_frame_source_routes_kinect_to_platform_helper(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured_indices: list[int] = []
+
+    class _DummyCapture:
+        def __init__(self) -> None:
+            self.released = False
+
+        def isOpened(self) -> bool:  # noqa: N802
+            return True
+
+        def read(self) -> tuple[bool, np.ndarray]:
+            return True, np.zeros((4, 6, 3), dtype=np.uint8)
+
+        def get(self, _prop: int) -> float:
+            return 30.0
+
+        def release(self) -> None:
+            self.released = True
+
+    dummy = _DummyCapture()
+
+    def _fake_open(index: int) -> _DummyCapture:
+        captured_indices.append(index)
+        return dummy
+
+    monkeypatch.setattr("tryon.camera.open_kinect_capture", _fake_open)
+    src = FrameSource("kinect:1", mirror=False)
+    cap = src._open()
+    assert cap is dummy
+    assert captured_indices == [1]

@@ -212,3 +212,8 @@ Why: with 5 cm plus the collar height from the photo, tops reached the chin/mout
 ## D-047 Live spine bone pinned to the shoulders; guessed hips are not trusted (2026-12-08)
 Decision: in the live pose the spine bone is shifted so its top end sits on the shoulder landmarks (the bind skeleton is unchanged), and hips with visibility < 0.5 are moved to the calibrated torso length below the shoulders.
 Why: at a laptop the hips are off-screen and MediaPipe guesses them; the torso stretch from that guess (clamped 0.72-1.38) moved the whole top up or down by several cm. The shoulders are the most reliable joints in view.
+
+## D-048 Direct Windows Kinect v1 RGB capture via Kinect10.dll ctypes (2026-12-10)
+Decision: Support `--source kinect` (or `kinect:<index>`) on Windows via a `ctypes` COM wrapper (`src/tryon/platform/kinect_win.py`) calling `C:\Windows\System32\Kinect10.dll` (`INuiSensor` 640x480 RGB), routed from `FrameSource._open()`.
+Why: Xbox 360 Kinect v1 does not expose a standard Windows UVC webcam; reading `Kinect10.dll` directly avoids OBS/third-party virtual webcam bridges, adds zero pip dependencies, and keeps OS-specific code inside `src/tryon/platform/`. On Raspberry Pi OS (Linux), the built-in `gspca_kinect` driver exposes the Kinect as a normal `/dev/videoX` index (`--source 0`).
+Alternatives: OBS Studio + `obs-kinect` virtual camera (extra running app + added latency); legacy `KinectCam` DirectShow filter (unmaintained binary).
