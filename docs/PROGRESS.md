@@ -223,3 +223,8 @@ Plan in `docs/PLAN_SLEEVES.md`. Found: saved body profile is implausible (torso 
 
 ## 2026-12-10 Plan: hands-free use and Kinect depth (docs/PLAN_HANDS_FREE_DEPTH.md, no code changed)
 Probe: colour 30.2 FPS + depth 29.3 FPS at 640x480; depth-to-colour mapping 1.7 ms; only 18 % of pixels valid (0.80-1.00 m) in an uncontrolled scene, so a 2 m test is still needed. Waiting for approval. Physics/quality plan to follow separately.
+
+## 2026-12-10 Hands-free plan, step 1: Kinect depth (branch hands-free-depth, D-054)
+**Built:** depth capture lined up with colour; `scripts/check_depth.py` (live check, saves nothing). pytest 233 passed, 1 skipped; ruff clean.
+**Measured (laptop on battery):** app before 57.9 render / 29.0-30.1 pose FPS, with depth 58.3 / 30.0-30.1. Lining up costs 1.4 ms per depth frame in the capture thread, plus the SDK mapping.
+**Not passed yet:** the 90 % body-coverage mark. With the person about 0.87 m away only 2-4 % of the body had depth (the sensor starts at about 0.8 m); farthest reading seen 1.26 m. Needs the user's test at about 2 m.

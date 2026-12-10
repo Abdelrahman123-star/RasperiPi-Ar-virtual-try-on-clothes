@@ -5,6 +5,7 @@ camera:
   fps: 30
   mirror: true             # mirror image like a real mirror (flip ONCE, see docs/06)
   fov_horizontal_deg: 70   # calibrate per camera, used by the renderer's projection
+  depth: false             # read a depth sensor too (only the Kinect source has one)
 pose:
   model: models/pose_landmarker_lite.task
   inference_width: 256     # downscale before inference

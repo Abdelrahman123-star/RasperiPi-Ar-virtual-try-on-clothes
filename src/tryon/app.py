@@ -325,6 +325,7 @@ def _setup_pipeline(
         height=int(cam["height"]),
         fps=int(cam["fps"]),
         mirror=bool(cam["mirror"]),
+        depth=bool(cam.get("depth", False)),
     )
     tracker = create_pose_tracker(cfg)
     worker = InferenceWorker(

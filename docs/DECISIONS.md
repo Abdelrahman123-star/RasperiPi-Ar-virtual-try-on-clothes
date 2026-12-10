@@ -241,3 +241,7 @@ Why: projecting the torso-forward vector spun sleeves when the arm pointed at th
 ## D-053 Open neck: round front cut, no inner shell, no inner faces (2026-12-10)
 Decision: the front neck cut is an ellipse at least 0.48 x neck width deep; the loader skips the inner shell; the garment shader discards back faces.
 Why: the user's close-up showed the photographed inside of the back (with label) on the front, plus a dark inside behind the neck. The body fills a worn garment, so inner surfaces are never right. Limit: a very shallow (boat) neckline would be cut deeper than it is.
+
+## D-054 Kinect depth at 320x240, lined up with colour in the capture thread (2026-12-10)
+Decision: `camera.depth: true` (Kinect profile) opens a 320x240 depth stream; each frame is mapped to the colour view with the SDK, nearer reading wins, one-pixel gaps filled; `FrameSource.latest_depth()` gives millimetres, mirrored like the picture.
+Why: 320x240 is enough to find arms and measure a body and is a quarter of the work. Windows only; without depth everything behaves as before. This comes before the roadmap's Pi port (user approved).

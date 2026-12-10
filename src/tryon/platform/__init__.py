@@ -106,8 +106,8 @@ def popen_low_priority(args: list[str], **kwargs: object) -> subprocess.Popen:
     return proc
 
 
-def open_kinect_capture(index: int = 0) -> Any:
-    """Open an Xbox 360 Kinect (v1) RGB capture on Windows.
+def open_kinect_capture(index: int = 0, depth: bool = False) -> Any:
+    """Open an Xbox 360 Kinect (v1) colour (and optionally depth) capture on Windows.
 
     On Raspberry Pi OS / Linux, the kernel ``gspca_kinect`` driver exposes the
     Kinect v1 as a regular ``/dev/videoX`` webcam, so pass an integer index
@@ -118,7 +118,7 @@ def open_kinect_capture(index: int = 0) -> Any:
             "The 'kinect' source uses Windows Kinect10.dll. On Raspberry Pi / Linux, "
             "use the built-in gspca_kinect driver with a webcam index (e.g. --source 0)."
         )
-    return KinectV1Capture(index=index)
+    return KinectV1Capture(index=index, depth=depth)
 
 
 __all__ = [

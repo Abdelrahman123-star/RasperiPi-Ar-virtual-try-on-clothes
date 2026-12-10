@@ -67,7 +67,7 @@ def test_frame_source_routes_kinect_to_platform_helper(monkeypatch: pytest.Monke
 
     dummy = _DummyCapture()
 
-    def _fake_open(index: int) -> _DummyCapture:
+    def _fake_open(index: int, depth: bool = False) -> _DummyCapture:
         captured_indices.append(index)
         return dummy
 
