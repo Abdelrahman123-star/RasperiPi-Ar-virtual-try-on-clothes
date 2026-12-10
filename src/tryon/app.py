@@ -50,6 +50,7 @@ from tryon.garments import (
 from tryon.garments.halo_loader import HaloGarmentError, layer_outfit, load_halo_garment
 from tryon.garments.halo_outfits import HaloOutfit, HaloWardrobe, scan_halo_wardrobe
 from tryon.garments.input_watcher import WardrobeInputWatcher
+from tryon.gestures import HandButtons
 from tryon.guide import AutoMeasure, GuideBanner, PositionGuide
 from tryon.pose import PoseTracker, compute_inference_size, create_pose_tracker
 from tryon.reconstruct.pipeline import WARDROBE_DIR, WARDROBE_INPUTS_DIR
@@ -567,6 +568,16 @@ class _ScreenNotice:
         return self._canvas
 
 
+def _button_choices(halo_mode: bool, wardrobe: HaloWardrobe | None) -> list[tuple[str, str, int]]:
+    """Hand buttons to offer: a button that could not change anything is left out."""
+    if not halo_mode:
+        return [("next_top_item", "Top", -1), ("next_bottom_item", "Bottom", 1)]
+    choices = [("next_outfit", "Next", -1)]
+    if wardrobe is not None and wardrobe.file_outfits is None and len(wardrobe.bottoms) > 1:
+        choices.append(("next_bottom_item", "Bottom", 1))
+    return choices
+
+
 def _run_gl_loop(
     cfg: dict[str, Any],
     frame_source: FrameSource,
@@ -646,6 +657,7 @@ def _run_gl_loop(
     guide = PositionGuide(frame_source.mirror)
     show_guide = bool(cfg.get("guide", {}).get("enabled", True))
     banner = GuideBanner()
+    hand_buttons = HandButtons() if cfg.get("guide", {}).get("hand_buttons", True) else None
     if input_watcher is not None:
         notice.show(notice_line(WARDROBE_DIR), now_s=0.0)
     try:
@@ -656,6 +668,7 @@ def _run_gl_loop(
             now_s = loop_start - t0
             if duration_s > 0.0 and now_s >= duration_s:
                 break
+            pressed = None
             item = frame_source.read()
             if item is not None:
                 last_item = item
@@ -755,6 +768,14 @@ def _run_gl_loop(
                     frames_fading += 1
                 building = input_watcher is not None and input_watcher.building
                 screen = notice.apply(last_item[1], now_s, "Preparing new clothes..." if building else "")
+                if hand_buttons is not None:
+                    # only for someone who is standing well and has been measured
+                    if guide.ready and not calibrator.active:
+                        hand_buttons.set_choices(_button_choices(halo_mode, halo_wardrobe))
+                        pressed = hand_buttons.update(raw_state, now_s, size)
+                        screen = hand_buttons.draw(screen)
+                    else:
+                        hand_buttons.reset()
                 if show_guide:
                     text = measure.text(calibrator, now_s) or guide.text(now_s)
                     screen = banner.apply(screen, *text)
@@ -790,7 +811,7 @@ def _run_gl_loop(
                     log.debug("perf render=%.1f pose=%.1f p50=%.1f p95=%.1f", r_fps, pose_fps, p50_ms, p95_ms)
                     last_title_t = loop_start
             renderer.poll_events()
-            for action in renderer.pop_actions():
+            for action in renderer.pop_actions() + ([pressed] if pressed else []):
                 if action == "calibrate":
                     calibrator.start(now_s)
                     measure.running = False  # manual C: saved to disk as before

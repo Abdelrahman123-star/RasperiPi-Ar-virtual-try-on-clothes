@@ -244,3 +244,7 @@ Probe: colour 30.2 FPS + depth 29.3 FPS at 640x480; depth-to-colour mapping 1.7 
 ## 2026-12-10 Hands-free plan, step 4: real arms in front using depth (D-056)
 pytest 261 passed, 1 skipped; ruff clean. Live runs (2 x 25 s): render 57.6 / 58.1 FPS, pose 30.1 / 30.0. Arm mask 1.6 ms per camera frame (laptop).
 **Not verified:** how it looks on a person (the user was away). Check: arms across the stomach, a hand on the chest, arms at the sides.
+
+## 2026-12-10 Hands-free plan, step 5: change clothes by hand (D-057)
+pytest 265 passed, 1 skipped; ruff clean. Live run: render 58.0 FPS, pose 29.8.
+**Not verified:** the "9 of 10 presses, no accidental change in 2 minutes" pass mark (needs a person). With one pair of jeans only the "Next" button is shown.

@@ -253,3 +253,7 @@ Why: pose-only estimates varied widely (torso 43 vs 60 cm in two runs). No corre
 ## D-056 Depth decides which arm pixels stay in front (2026-12-10)
 Decision: around the tracked bare arms and hands only, a pixel is "arm in front" when its depth is 5 cm nearer than the torso (read by row from torso pixels without arms), or, beside the torso, not more than 10 cm behind it. The garment shader skips those pixels; the estimated arm capsules are used only when there is no depth.
 Why: the capsules cut band-shaped holes. Limiting depth to the arm area stops noisy depth from eating the shirt. Alternative (whole-image depth test against the 3D garment) rejected: the virtual garment and the real clothes are at nearly the same depth.
+
+## D-057 Hold-to-press hand buttons placed relative to the body (2026-12-10)
+Decision: two buttons 1.35 torso lengths beside the shoulders and 0.35 above; 1 s hold, no repeat until the hand leaves; shown only to a measured person standing well; a button that could not change anything is hidden.
+Why: fixed screen corners are out of reach at 2 m. Swipes were rejected (accidental, need fast tracking). Keyboard keys still work.

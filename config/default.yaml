@@ -87,5 +87,6 @@ runtime:
                                 # the inference thread (docs/DECISIONS.md D-019); opt-in until approved
 guide:
   enabled: true           # large "step back" / "hold still" messages on the mirror
+  hand_buttons: true      # change clothes by holding a hand on an on-screen button
 logging:
   level: INFO
