@@ -176,6 +176,7 @@ class ModernGLRenderer:
         self._env_tex: moderngl.Texture | None = None
         self._closed = False
 
+        self._neck_radius_m = 0.0
         self._window = self._create_window(config)
         self._ctx = moderngl.create_context(require=310)
         fb_w, fb_h = glfw.get_framebuffer_size(self._window)
@@ -218,6 +219,7 @@ class ModernGLRenderer:
         profile: BodyProfile,
     ) -> None:
         """Upload one VAO (and optional texture) per garment (never called per frame)."""
+        self._neck_radius_m = profile.neck_width_m / 2  # 0 = not measured
         self._garment_pass.set_outfit(garments, profile)
 
     def reset_motion(self) -> None:
@@ -471,7 +473,8 @@ class ModernGLRenderer:
                 neck_top = joints_cam[NOSE] + np.array([0.0, -0.02, -0.04], dtype=np.float32)
             neck_bot = sh_c + np.array([0.0, 0.025, -0.028], dtype=np.float32)
             neck_top = neck_top + np.array([0.0, 0.0, -0.020], dtype=np.float32)
-            neck_mat = segment_transform_matrix(neck_bot, neck_top, max(0.15 * sh_w, 0.048))
+            radius = self._neck_radius_m or max(0.15 * sh_w, 0.048)
+            neck_mat = segment_transform_matrix(neck_bot, neck_top, radius)
             if neck_mat is not None:
                 self._occ_prog["u_model"].write(to_gl_matrix(neck_mat))
                 self._capsule_occ_vao.render()

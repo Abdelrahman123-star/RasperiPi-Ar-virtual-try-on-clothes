@@ -32,6 +32,8 @@ LEFT_EYE = 2
 RIGHT_EYE = 5
 LEFT_EAR = 7
 RIGHT_EAR = 8
+MOUTH_LEFT = 9
+MOUTH_RIGHT = 10
 LEFT_SHOULDER = 11
 RIGHT_SHOULDER = 12
 LEFT_ELBOW = 13
@@ -122,6 +124,16 @@ def impossible_segments(values: dict[str, float]) -> list[str]:
     ]
 
 
+ASSUMED_HALF_DEPTH_M = 0.10  # used only while the chest depth could not be measured
+_DEPTH_FIELDS = (
+    "chest_half_width_m",
+    "waist_half_width_m",
+    "hip_half_width_m",
+    "neck_width_m",
+    "chest_half_depth_m",
+)
+
+
 @dataclass(frozen=True)
 class BodyProfile:
     """Calibrated body segment lengths in meters (saved locally under data/cache/)."""
@@ -135,6 +147,12 @@ class BodyProfile:
     shin_m: float
     chest_width_ratio: float = 1.0  # measured mask chest width / shoulder joint span (backward-compatible)
     hip_width_ratio: float = 1.0  # measured outline hip width / hip-joint span; 1.0 = not measured
+    # Read with the depth sensor (tryon.depth_body); 0 = not measured, then a proportion is assumed.
+    chest_half_width_m: float = 0.0
+    waist_half_width_m: float = 0.0
+    hip_half_width_m: float = 0.0
+    neck_width_m: float = 0.0
+    chest_half_depth_m: float = 0.0
 
     def save(self, path: Path) -> None:
         """Persist calibrated measurements as JSON (local only)."""
@@ -167,6 +185,9 @@ class BodyProfile:
                 kwargs["chest_width_ratio"] = float(np.clip(float(data["chest_width_ratio"]), 0.85, 1.35))
             if "hip_width_ratio" in data:
                 kwargs["hip_width_ratio"] = float(np.clip(float(data["hip_width_ratio"]), 1.0, 2.6))
+            for name in _DEPTH_FIELDS:
+                if name in data:
+                    kwargs[name] = float(np.clip(float(data[name]), 0.0, 0.3))
             return cls(**kwargs)
         except (OSError, KeyError, TypeError, ValueError) as exc:
             log.warning("Could not load body profile %s: %s", path, exc)
@@ -729,11 +750,13 @@ def depth_joints(
     frame_size: tuple[int, int],
     focal_px: float,
     mask: np.ndarray | None = None,
+    behind_m: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Real 3D joint positions (metres) from the depth picture.
 
     depth_mm covers the same view as the frame (any size, 0 = no reading). Only readings that belong
     to the person (mask) count, so a joint at the body's edge does not pick up the wall behind.
+    behind_m: joints sit this far behind the skin the sensor sees.
     Returns ((33, 3) points, (33,) bool "this joint had a reading").
     """
     w, h = frame_size
@@ -752,7 +775,7 @@ def depth_joints(
         read = depth_mm[window][body[window]]
         if read.size < 5:
             continue
-        z = float(np.median(read)) / 1000.0
+        z = float(np.median(read)) / 1000.0 + behind_m
         points[i] = ((u - w / 2) * z / focal_px, (h / 2 - v) * z / focal_px, -z)
         ok[i] = True
     return points, ok
@@ -811,6 +834,8 @@ class BodyCalibrator:
         """
         if self._start_t is None:
             return None
+        from tryon.depth_body import measure_body  # it imports this module
+
         vis_ok = float(np.min(state.visibility[list(_CALIBRATION_REQUIRED)])) >= self.min_visibility
         yaw_ok = state.facing_front and abs(state.yaw) <= self.max_yaw_rad
         if vis_ok and yaw_ok and state.tracking_confidence >= 0.99:
@@ -821,8 +846,17 @@ class BodyCalibrator:
             sample["hip_width_ratio"] = hip_ratio if hip_ratio is not None else float("nan")
             self._samples.append(sample)
             if depth_mm is not None and focal_px > 0 and state.frame_size_px[0] > 0:
+                body = measure_body(
+                    depth_mm, state.image_joints_px, state.visibility, state.frame_size_px, focal_px
+                )
+                half_depth = body["chest_half_depth_m"]
                 points, ok = depth_joints(
-                    state.image_joints_px, depth_mm, state.frame_size_px, focal_px, state.mask
+                    state.image_joints_px,
+                    depth_mm,
+                    state.frame_size_px,
+                    focal_px,
+                    state.mask,
+                    behind_m=half_depth if math.isfinite(half_depth) else ASSUMED_HALF_DEPTH_M,
                 )
                 if ok[LEFT_SHOULDER] and ok[RIGHT_SHOULDER]:
                     real = measure_visible_sample(
@@ -830,6 +864,7 @@ class BodyCalibrator:
                     )
                     real["chest_width_ratio"] = sample["chest_width_ratio"]
                     real["hip_width_ratio"] = sample["hip_width_ratio"]
+                    real.update(body)
                     self._depth_samples.append(real)
 
         if state.t - self._start_t < self.duration_s:
@@ -887,6 +922,7 @@ def profile_from_samples(samples: list[dict[str, float]]) -> tuple[BodyProfile, 
         **values,
         chest_width_ratio=chest if np.isfinite(chest) else 1.0,
         hip_width_ratio=hip_ratio if np.isfinite(hip_ratio) else 1.0,
+        **{name: value for name in _DEPTH_FIELDS if np.isfinite(value := median_of(name))},
     )
     return profile, measured, estimated
 

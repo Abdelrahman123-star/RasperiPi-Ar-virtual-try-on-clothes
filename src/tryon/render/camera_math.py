@@ -133,6 +133,8 @@ def _image_matched_depth(
 
     Prevents uncalibrated camera FOV from rendering the garment too large or too small.
     """
+    if state.sensor_depth_m > 0.0:  # measured by the depth sensor: no need to infer it from sizes
+        return state.sensor_depth_m
     img_px = state.image_joints_px
     if img_px.shape[0] != state.joints.shape[0] or not np.any(img_px != 0.0):
         return state.depth_m

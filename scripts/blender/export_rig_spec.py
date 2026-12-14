@@ -113,7 +113,8 @@ def build_spec(arm_angle_deg: float) -> dict:
         "bind_arm_angle_deg": arm_angle_deg,
         "max_bones_per_vertex": 2,
         "max_shader_bones": MAX_SHADER_BONES,
-        "body_profile_m": asdict(profile),
+        # fields a depth sensor did not measure are left out (the rig is built from the lengths)
+        "body_profile_m": {k: v for k, v in asdict(profile).items() if v},
         "landmarks": {k: [_r(x) for x in rig.bind_joints[idx]] for k, idx in _LANDMARKS.items()},
         "bones": bones,
     }

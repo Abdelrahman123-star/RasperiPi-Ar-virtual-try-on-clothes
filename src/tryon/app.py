@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,7 @@ from tryon.body import (
     BodyCalibrator,
     BodyModel,
     BodyProfile,
+    BodyShape,
     BodyState,
     blend_body_states,
     compute_focal_px,
@@ -37,6 +39,7 @@ from tryon.body import (
 from tryon.camera import FrameSource
 from tryon.capture import save_in_background
 from tryon.config import PROJECT_ROOT, load_config
+from tryon.depth_body import SensorDistance, torso_depth_m
 from tryon.garments import (
     TextureSpec,
     default_body_profile,
@@ -658,6 +661,8 @@ def _run_gl_loop(
     guide = PositionGuide(frame_source.mirror)
     show_guide = bool(cfg.get("guide", {}).get("enabled", True))
     banner = GuideBanner()
+    sensor_distance = SensorDistance()
+    shown: BodyState | None = None  # the state the clothes were last drawn with
     hand_buttons = HandButtons() if cfg.get("guide", {}).get("hand_buttons", True) else None
     if input_watcher is not None:
         notice.show(notice_line(WARDROBE_DIR), now_s=0.0)
@@ -793,7 +798,18 @@ def _run_gl_loop(
                     )
                 elif depth_mm is None:
                     renderer.set_front_mask(None)
-                renderer.render_frame(last_item[0], screen, state)
+                shown = state
+                if state is None:
+                    sensor_distance.reset()
+                elif depth_mm is not None and active_profile.chest_half_width_m > 0:
+                    # this person was measured with the sensor: place the clothes at the real distance,
+                    # and do not rescale them a second time from the outline
+                    front = torso_depth_m(
+                        depth_mm, state.image_joints_px, state.visibility, last_item[1].shape[1]
+                    )
+                    distance = sensor_distance.update(front, active_profile.chest_half_depth_m, now_s)
+                    shown = replace(state, sensor_depth_m=distance, shape=BodyShape())
+                renderer.render_frame(last_item[0], screen, shown)
                 render_times.append(loop_start)
                 if loop_start - last_title_t >= 0.5:
                     r_fps = _compute_fps(render_times)
@@ -814,9 +830,9 @@ def _run_gl_loop(
             renderer.poll_events()
             for action in renderer.pop_actions() + ([pressed] if pressed else []):
                 if action == "snapshot":
-                    if state is not None and last_item is not None:
+                    if shown is not None and last_item is not None:
                         names = [p.name for p in halo_garment or []]
-                        path, _ = save_in_background(last_item[1], depth_mm, state, active_profile, names)
+                        path, _ = save_in_background(last_item[1], depth_mm, shown, active_profile, names)
                         log.info("Snapshot saved to %s (stays on this PC)", path)
                         notice.show("Snapshot saved", now_s=now_s)
                 elif action == "calibrate":

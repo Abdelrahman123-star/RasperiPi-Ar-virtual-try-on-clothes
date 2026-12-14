@@ -360,8 +360,16 @@ def body_half_axes(y: np.ndarray, profile: BodyProfile) -> tuple[np.ndarray, np.
         hip_a, hip_b = 0.5 * hw * hr, 0.35 * hw * hr
     else:
         hip_a, hip_b = 0.5 * hw + 0.03, 0.37 * hw
+    # what the depth sensor measured replaces the proportions above
+    if profile.hip_half_width_m > 0:
+        hip_a, hip_b = profile.hip_half_width_m, 0.7 * profile.hip_half_width_m
+    if profile.chest_half_width_m > 0:
+        chest_a = profile.chest_half_width_m
+    if profile.chest_half_depth_m > 0:
+        chest_b = profile.chest_half_depth_m
+    waist_a = profile.waist_half_width_m or 0.46 * (chest_a + hip_a)
     ky = [-0.10, 0.0, 0.45 * tl, tl - 0.12, tl + 0.03]
-    ka = [hip_a, hip_a, 0.46 * (chest_a + hip_a), chest_a, 0.5 * sw + 0.035]
+    ka = [hip_a, hip_a, waist_a, chest_a, 0.5 * sw + 0.035]
     kb = [hip_b, hip_b, 0.95 * chest_b, chest_b, 0.27 * sw]
     return np.interp(y, ky, ka), np.interp(y, ky, kb)
 

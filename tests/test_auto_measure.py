@@ -68,8 +68,10 @@ def _calibrate(depth):
 def test_calibration_prefers_depth_and_falls_back_without_it():
     calibrator, profile = _calibrate(np.full((240, 320), int(Z * 1000), np.uint16))
     assert calibrator.used_depth
-    assert profile.shoulder_width_m == pytest.approx(0.43, abs=0.01)
-    assert profile.torso_length_m == pytest.approx(0.55, abs=0.01)
+    # the flat test picture has no chest curve, so joints are taken 10 cm behind the skin
+    behind = (Z + 0.10) / Z
+    assert profile.shoulder_width_m == pytest.approx(0.43 * behind, abs=0.01)
+    assert profile.torso_length_m == pytest.approx(0.55 * behind, abs=0.01)
     calibrator, profile = _calibrate(np.zeros((240, 320), np.uint16))  # too close: no readings
     assert not calibrator.used_depth and profile is not None
 
