@@ -6,7 +6,7 @@ import numpy as np
 
 from tryon.body import LEFT_HIP, LEFT_INDEX, LEFT_SHOULDER, RIGHT_HIP, RIGHT_INDEX, RIGHT_SHOULDER
 from tryon.garments import default_body_profile
-from tryon.gestures import HandButtons
+from tryon.gestures import Countdown, HandButtons
 from tryon.reconstruct.preview import body_state
 
 SIZE = (640, 480)
@@ -69,3 +69,21 @@ def test_buttons_are_drawn_on_a_copy():
     frame = np.full((480, 640, 3), 100, np.uint8)
     shown = buttons.draw(frame)
     assert shown is not frame and (frame == 100).all() and (shown != 100).any()
+
+
+def test_a_second_button_on_one_side_sits_above_the_first():
+    buttons = HandButtons()
+    buttons.set_choices([*CHOICES, ("photo", "Photo", 1)])
+    run(buttons, person(), 0.0, 0.2)
+    bottom, photo = buttons.buttons[1], buttons.buttons[2]
+    assert np.hypot(*np.subtract(bottom.center, photo.center)) > 2 * buttons.radius
+    assert run(buttons, person(left_hand=photo.center), 1.0, 1.2) == ["photo"]
+
+
+def test_the_photo_is_taken_once_after_the_countdown():
+    countdown = Countdown(seconds=5)
+    assert not countdown.running and not countdown.finished(0.0)
+    countdown.start(10.0)
+    assert countdown.text(10.0) == "Photo in 5" and countdown.text(14.2) == "Photo in 1"
+    assert not countdown.finished(14.9)
+    assert countdown.finished(15.0) and not countdown.finished(15.1)

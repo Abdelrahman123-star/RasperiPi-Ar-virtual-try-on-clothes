@@ -1,4 +1,4 @@
-"""Change clothes without a keyboard: hold a hand on an on-screen button for one second.
+"""Change clothes and save pictures without a keyboard: hold a hand on an on-screen button for one second.
 
 The buttons sit just above shoulder height, an arm's length to each side of the person, so they can
 be reached from any distance. Resting, T-pose and arms straight up do not touch them.
@@ -27,6 +27,8 @@ HOLD_S = 1.0
 SIDE = 1.35  # button distance from the shoulder centre, in torso lengths
 ABOVE = 0.35  # and above it
 RADIUS = 0.22
+STACK = 2.3  # a second button on one side goes this many radii above the first
+PHOTO_DELAY_S = 5  # time to get from the button into the pose to be saved
 _MIN_VIS = 0.5
 _HANDS = ((LEFT_INDEX, LEFT_WRIST), (RIGHT_INDEX, RIGHT_WRIST))
 
@@ -40,6 +42,31 @@ class Button:
     progress: float = 0.0
     since: float | None = None
     fired: bool = False  # the hand must leave before it can press again
+
+
+class Countdown:
+    """Delay between pressing "Photo" and saving, so the button press is not in the picture."""
+
+    def __init__(self, seconds: float = PHOTO_DELAY_S) -> None:
+        self.seconds = seconds
+        self._end: float | None = None
+
+    @property
+    def running(self) -> bool:
+        return self._end is not None
+
+    def start(self, now_s: float) -> None:
+        self._end = now_s + self.seconds
+
+    def text(self, now_s: float) -> str:
+        return f"Photo in {int(np.ceil(max(self._end - now_s, 0.0)))}" if self._end is not None else ""
+
+    def finished(self, now_s: float) -> bool:
+        """True once, when the time is up."""
+        if self._end is None or now_s < self._end:
+            return False
+        self._end = None
+        return True
 
 
 class HandButtons:
@@ -82,10 +109,13 @@ class HandButtons:
         x, y, length = self._anchor
         self.radius = int(max(RADIUS * length, 0.06 * h))
         action = None
+        taken: list[int] = []  # sides that already hold a button
         for button in self.buttons:
+            lift = STACK * self.radius * taken.count(button.side)
+            taken.append(button.side)
             button.center = (
                 int(np.clip(x + button.side * SIDE * length, self.radius, w - self.radius)),
-                int(np.clip(y - ABOVE * length, self.radius, h - self.radius)),
+                int(np.clip(y - ABOVE * length - lift, self.radius, h - self.radius)),
             )
             if not any(np.hypot(*(hand - button.center)) <= self.radius for hand in hands):
                 button.since, button.progress, button.fired = None, 0.0, False

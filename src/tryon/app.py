@@ -54,7 +54,7 @@ from tryon.garments import (
 from tryon.garments.halo_loader import HaloGarmentError, layer_outfit, load_halo_garment
 from tryon.garments.halo_outfits import HaloOutfit, HaloWardrobe, scan_halo_wardrobe
 from tryon.garments.input_watcher import WardrobeInputWatcher
-from tryon.gestures import HandButtons
+from tryon.gestures import Countdown, HandButtons
 from tryon.guide import AutoMeasure, DressGate, GuideBanner, PositionGuide
 from tryon.pose import PoseTracker, compute_inference_size, create_pose_tracker
 from tryon.reconstruct.pipeline import WARDROBE_DIR, WARDROBE_INPUTS_DIR
@@ -574,12 +574,13 @@ class _ScreenNotice:
 
 def _button_choices(halo_mode: bool, wardrobe: HaloWardrobe | None) -> list[tuple[str, str, int]]:
     """Hand buttons to offer: a button that could not change anything is left out."""
+    photo = ("photo", "Photo", 1)
     if not halo_mode:
-        return [("next_top_item", "Top", -1), ("next_bottom_item", "Bottom", 1)]
+        return [("next_top_item", "Top", -1), ("next_bottom_item", "Bottom", 1), photo]
     choices = [("next_outfit", "Next", -1)]
     if wardrobe is not None and wardrobe.file_outfits is None and len(wardrobe.bottoms) > 1:
         choices.append(("next_bottom_item", "Bottom", 1))
-    return choices
+    return [*choices, photo]
 
 
 def _run_gl_loop(
@@ -665,6 +666,7 @@ def _run_gl_loop(
     dress_gate = DressGate(bool(cfg.get("guide", {}).get("dress_only_with_hips", False)))
     shown: BodyState | None = None  # the state the clothes were last drawn with
     hand_buttons = HandButtons() if cfg.get("guide", {}).get("hand_buttons", True) else None
+    countdown = Countdown()  # started by the "Photo" hand button
     if input_watcher is not None:
         notice.show(notice_line(WARDROBE_DIR), now_s=0.0)
     try:
@@ -777,13 +779,16 @@ def _run_gl_loop(
                 screen = notice.apply(last_item[1], now_s, "Preparing new clothes..." if building else "")
                 if hand_buttons is not None:
                     # only for someone who is standing well and has been measured
-                    if guide.ready and not calibrator.active:
+                    # hidden while counting down, so that posing cannot press anything
+                    if guide.ready and not calibrator.active and not countdown.running:
                         hand_buttons.set_choices(_button_choices(halo_mode, halo_wardrobe))
                         pressed = hand_buttons.update(raw_state, now_s, size)
                         screen = hand_buttons.draw(screen)
                     else:
                         hand_buttons.reset()
-                if show_guide:
+                if countdown.running:
+                    screen = banner.apply(screen, countdown.text(now_s), "Take your pose")
+                elif show_guide:
                     text = measure.text(calibrator, now_s) or guide.text(now_s)
                     screen = banner.apply(screen, *text)
                 if depth_mm is not None and state is not None and item is not None:
@@ -834,13 +839,19 @@ def _run_gl_loop(
                     log.debug("perf render=%.1f pose=%.1f p50=%.1f p95=%.1f", r_fps, pose_fps, p50_ms, p95_ms)
                     last_title_t = loop_start
             renderer.poll_events()
+            if countdown.finished(now_s):
+                pressed = "snapshot"
             for action in renderer.pop_actions() + ([pressed] if pressed else []):
-                if action == "snapshot":
+                if action == "photo":
+                    countdown.start(now_s)
+                elif action == "snapshot":
                     if shown is not None and last_item is not None:
                         names = [p.name for p in halo_garment or []]
                         path, _ = save_in_background(last_item[1], depth_mm, shown, active_profile, names)
                         log.info("Snapshot saved to %s (stays on this PC)", path)
                         notice.show("Snapshot saved", now_s=now_s)
+                    else:
+                        notice.show("Nobody to photograph", now_s=now_s)
                 elif action == "calibrate":
                     calibrator.start(now_s)
                     measure.running = False  # manual C: saved to disk as before

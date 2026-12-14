@@ -293,3 +293,7 @@ Why: garments placed from guessed hips look wrong. Sitting at the desk now shows
 ## D-066 The top is always drawn over the bottoms (2026-12-14)
 Decision: near its hem an upper garment moves up to 8 cm along the view ray before the depth test (same screen pixels).
 Why: on a larger measured body the jeans showed through the shirt (4022 pixels in the test, then under 1%).
+
+## D-067 "Photo" hand button with a countdown (2026-12-14)
+Decision: a third hand button saves the same snapshot as key S, 5 s after it is pressed; buttons are hidden meanwhile.
+Why: the user stands far from the keyboard, and without a delay every picture would show the hand on the button.
