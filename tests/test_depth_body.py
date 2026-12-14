@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from tryon.body import LEFT_HIP, LEFT_SHOULDER, MOUTH_LEFT, MOUTH_RIGHT, NOSE, RIGHT_HIP, RIGHT_SHOULDER
-from tryon.depth_body import SensorDistance, measure_body, torso_depth_m
+from tryon.depth_body import SensorDistance, SideDepth, measure_body, side_half_depth_m, torso_depth_m
 
 FRAME, DEPTH_SIZE, FOCAL = (640, 480), (240, 320), 532.6
 
@@ -86,3 +86,16 @@ def test_clothes_are_placed_at_the_middle_of_the_body():
     assert place.update(2.0, 0.1, 0.0) == pytest.approx(2.09)
     assert 2.09 < place.update(2.1, 0.1, 0.1) < 2.19  # follows smoothly
     assert place.update(None, 0.1, 0.2) > 2.09  # a missed reading keeps the last distance
+
+
+def test_chest_depth_is_read_only_from_a_side_view():
+    depth, px, vis = simulate(2.0, 0.12, 0.09, 0.11)  # a torso as wide as this body is deep, side-on
+    assert math.isnan(side_half_depth_m(depth, px, vis, FRAME, FOCAL))  # shoulders wide: facing us
+    px[[LEFT_SHOULDER, LEFT_HIP], 0] = 332
+    px[[RIGHT_SHOULDER, RIGHT_HIP], 0] = 308
+    assert side_half_depth_m(depth, px, vis, FRAME, FOCAL) == pytest.approx(0.12, abs=0.015)
+
+
+def test_the_side_reading_is_reported_once():
+    side = SideDepth(samples=3)
+    assert [side.update(v) for v in (0.12, math.nan, 0.13, 0.11, 0.2)] == [None, None, None, 0.12, None]

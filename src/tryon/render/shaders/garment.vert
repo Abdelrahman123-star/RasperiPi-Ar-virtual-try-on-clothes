@@ -138,7 +138,8 @@ void main() {
         // Zero when the arm hangs down, strongest when it is held out. The underside sags most.
         vec3 axis = arm_l >= arm_r ? u_arm_l : u_arm_r;
         vec3 pull = vec3(0.0, -1.0, 0.0) + axis * axis.y;
-        float under = 0.3 + 0.7 * clamp(dot(world_norm, pull), 0.0, 1.0);
+        // the top of the sleeve rests on the arm; only what is under it can hang
+        float under = clamp(dot(world_norm, pull), 0.0, 1.0);
         pos_cam += pull * (0.035 * u_softness * under * smoothstep(0.15, 0.6, arm_w));
     }
     if (u_use_cloth > 0.5) {

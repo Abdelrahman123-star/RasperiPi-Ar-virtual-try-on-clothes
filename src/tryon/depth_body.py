@@ -34,9 +34,12 @@ LIMITS_M = {
     "hip_half_width_m": (0.12, 0.28),
     "neck_width_m": (0.07, 0.19),
     "chest_half_depth_m": (0.06, 0.18),
+    "upper_arm_radius_m": (0.035, 0.075),
+    "shoulder_rise_m": (0.025, 0.10),
 }
 _ARM_RADIUS_M = 0.05
-_EDGE_AT = 0.9  # chest depth is read this far from the centre towards the side
+DEPTH_TO_WIDTH = 0.70  # typical adult chest depth / width; used until the person has been seen side-on
+_SIDE_ON = 0.3  # shoulders seen narrower than this share of the torso height = side view
 _CHEST_ROW, _WAIST_ROW = 0.30, 0.65  # fractions of the way from shoulders to hips
 
 
@@ -79,6 +82,98 @@ class SensorDistance:
             self.value += (1.0 - math.exp(-max(now_s - self._t, 0.0) / self.tau_s)) * (middle - self.value)
         self._t = now_s
         return self.value
+
+
+def _limb_radii(depth_mm: np.ndarray, start: np.ndarray, end: np.ndarray, focal: float) -> list[float]:
+    """Half thickness across a limb at a few places between its joints (depth-image pixels).
+
+    A place counts only where both sides of the limb end against something much farther or nearer,
+    so an arm lying against the body is not measured together with the body.
+    """
+    h, w = depth_mm.shape
+    along = end - start
+    length = float(np.hypot(*along))
+    if length < 12:  # pointing at the camera: its sides are not where this would look
+        return []
+    across = np.array([-along[1], along[0]]) / length
+    found = []
+    for t in (0.5, 0.6, 0.7, 0.8):
+        centre = start + t * along
+        x, y = int(centre[0]), int(centre[1])
+        if not (0 <= x < w and 0 <= y < h) or depth_mm[y, x] == 0:
+            continue
+        z = float(depth_mm[y, x])
+        steps = []
+        for sign in (1, -1):
+            for k in range(1, 30):
+                u, v = (centre + sign * k * across).astype(int)
+                if not (0 <= u < w and 0 <= v < h):
+                    break
+                if depth_mm[v, u] == 0 or abs(float(depth_mm[v, u]) - z) > 120:
+                    steps.append(k - 1)
+                    break
+        if len(steps) == 2:
+            found.append((sum(steps) + 1) * z / 1000.0 / focal / 2)
+    return found
+
+
+def side_half_depth_m(
+    depth_mm: np.ndarray,
+    image_px: np.ndarray,
+    visibility: np.ndarray,
+    frame_size: tuple[int, int],
+    focal_px: float,
+) -> float:
+    """Half the chest depth, read while the person stands side-on; NaN in any other pose."""
+    distance = torso_depth_m(depth_mm, image_px, visibility, frame_size[0])
+    hips_seen = min(visibility[LEFT_HIP], visibility[RIGHT_HIP]) >= 0.5
+    if distance is None or not hips_seen:
+        return math.nan
+    h, w = depth_mm.shape
+    px = image_px * (w / frame_size[0])
+    shoulders = (px[LEFT_SHOULDER] + px[RIGHT_SHOULDER]) / 2
+    hips = (px[LEFT_HIP] + px[RIGHT_HIP]) / 2
+    height = float(np.linalg.norm(hips - shoulders))
+    if abs(px[LEFT_SHOULDER, 0] - px[RIGHT_SHOULDER, 0]) > _SIDE_ON * height:
+        return math.nan
+    body = (depth_mm > (distance - 0.35) * 1000) & (depth_mm < (distance + 0.35) * 1000)
+    spans = []
+    for fraction in (0.15, 0.2, 0.25, 0.3, 0.35):
+        x, y = (shoulders + fraction * (hips - shoulders)).astype(int)
+        if not (0 <= x < w and 0 <= y < h) or not body[y, x]:
+            continue
+        left = right = x
+        while left > 0 and body[y, left - 1]:
+            left -= 1
+        while right < w - 1 and body[y, right + 1]:
+            right += 1
+        spans.append((right - left + 1) * distance / (focal_px * w / frame_size[0]))
+    if len(spans) < 3:
+        return math.nan
+    half = float(np.median(spans)) / 2
+    low, high = LIMITS_M["chest_half_depth_m"]
+    return half if low <= half <= high else math.nan
+
+
+class SideDepth:
+    """Collects side-view readings of one person and reports their chest half depth once."""
+
+    def __init__(self, samples: int = 15) -> None:
+        self.samples = samples
+        self.reset()
+
+    def reset(self) -> None:
+        self._values: list[float] = []
+        self.done = False
+
+    def update(self, half_depth_m: float) -> float | None:
+        if self.done or math.isnan(half_depth_m):
+            return None
+        self._values.append(half_depth_m)
+        if len(self._values) < self.samples:
+            return None
+        self.done = True
+        return float(np.median(self._values))
 
 
 def measure_body(
@@ -132,30 +227,16 @@ def measure_body(
         edges = np.concatenate([depth_mm[row, left : left + rim], depth_mm[row, right - rim + 1 : right + 1]])
         return (right - left + 1) * float(np.median(edges)) / 1000.0 / focal
 
-    def along_torso(fraction: float) -> tuple[list[float], list[float]]:
-        """Half widths and half depths from a few rows around that height."""
-        widths, depths = [], []
+    def along_torso(fraction: float) -> list[float]:
+        """Half widths from a few rows around that height."""
+        widths = []
         for offset in (-4, -2, 0, 2, 4):
             centre = shoulders + fraction * (hips - shoulders)
             row = int(centre[1]) + offset
             found = run(row, int(centre[0]))
-            if found is None or not found[2]:
-                continue
-            left, right, _ = found
-            widths.append(width_m(row, left, right) / 2)
-            middle, half = (left + right) / 2, (right - left) / 2
-            line = depth_mm[row].astype(np.float32)
-            near = line[int(middle - 0.15 * half) : int(middle + 0.15 * half) + 1]
-            sides = np.concatenate(
-                [
-                    line[int(middle + s * _EDGE_AT * half) - 1 : int(middle + s * _EDGE_AT * half) + 2]
-                    for s in (-1, 1)
-                ]
-            )
-            # an ellipse of half depth b has receded b * (1 - sqrt(1 - x^2)) at x of the half width
-            drop = (float(np.median(sides)) - float(np.median(near))) / 1000.0
-            depths.append(drop / (1.0 - math.sqrt(1.0 - _EDGE_AT**2)))
-        return widths, depths
+            if found is not None and found[2]:
+                widths.append(width_m(row, found[0], found[1]) / 2)
+        return widths
 
     def keep(name: str, values: list[float]) -> None:
         if values:
@@ -164,12 +245,35 @@ def measure_body(
                 out[name] = value
 
     if hips_seen:
-        widths, depths = along_torso(_CHEST_ROW)
-        keep("chest_half_width_m", widths)
-        keep("chest_half_depth_m", depths)
-        keep("waist_half_width_m", along_torso(_WAIST_ROW)[0])
-        keep("hip_half_width_m", along_torso(1.0)[0])
+        keep("chest_half_width_m", along_torso(_CHEST_ROW))
+        keep("chest_half_depth_m", [DEPTH_TO_WIDTH * out["chest_half_width_m"]])
+        keep("waist_half_width_m", along_torso(_WAIST_ROW))
+        keep("hip_half_width_m", along_torso(1.0))
 
+    # facing the camera: how far the body reaches above each shoulder joint (the head is not there)
+    hips_px = (px[LEFT_HIP] + px[RIGHT_HIP]) / 2
+    height = float(np.linalg.norm(hips_px - shoulders))
+    if abs(px[LEFT_SHOULDER, 0] - px[RIGHT_SHOULDER, 0]) > 0.45 * height:
+        rises = []
+        for i in (LEFT_SHOULDER, RIGHT_SHOULDER):
+            x, y = int(px[i, 0]), int(px[i, 1])
+            if not (0 <= x < w and 0 < y < h) or not body[y, x]:
+                continue
+            top = y
+            while top > 0 and body[top - 1, x]:
+                top -= 1
+            rises.append((y - top + 0.5) * float(depth_mm[y, x]) / 1000.0 / focal)
+        if rises:
+            keep("shoulder_rise_m", rises)
+
+    radii = [
+        r
+        for a, b in ((LEFT_SHOULDER, LEFT_ELBOW), (RIGHT_SHOULDER, RIGHT_ELBOW))
+        if min(visibility[a], visibility[b]) >= 0.6
+        for r in _limb_radii(depth_mm, px[a], px[b], focal)
+    ]
+    if len(radii) >= 4:
+        keep("upper_arm_radius_m", radii)
     if min(visibility[NOSE], visibility[MOUTH_LEFT], visibility[MOUTH_RIGHT]) >= 0.5:
         mouth = float(px[[MOUTH_LEFT, MOUTH_RIGHT], 1].mean())
         column = int(px[NOSE, 0])

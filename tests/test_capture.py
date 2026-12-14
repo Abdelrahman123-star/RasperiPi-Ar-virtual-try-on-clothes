@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 
 from tryon.capture import load_capture, save_in_background
-from tryon.fit_scores import coverage, dark_pixels, holes, spill
+from tryon.fit_scores import coverage, dark_pixels, holes, shoulder_bare, sleeve_on_arm, spill
 from tryon.garments import default_body_profile
 from tryon.reconstruct.preview import body_state
 
@@ -38,3 +38,17 @@ def test_scores_count_the_right_pixels():
     image = np.full((20, 20, 3), 100, np.uint8)
     image[6, 6:9] = 2
     assert dark_pixels(image, garment) == 3
+
+
+def test_bare_shoulders_and_a_sleeve_left_behind_are_counted():
+    px = np.zeros((33, 2), np.float32)
+    px[11], px[12], px[23], px[24] = (200, 100), (100, 100), (180, 220), (120, 220)
+    px[13], px[14] = (260, 100), (40, 100)  # arms straight out
+    person = np.zeros((300, 300), bool)
+    person[80:220, 40:260] = True
+    shirt = np.zeros_like(person)
+    shirt[90:220, 90:210] = True  # starts 10 px under the top of the body, no sleeves
+    assert 40 < shoulder_bare(shirt, person, px) < 60
+    assert shoulder_bare(person, person, px) == 0
+    assert sleeve_on_arm(shirt, px, 0.6) < 40
+    assert sleeve_on_arm(person, px, 0.6) == 100

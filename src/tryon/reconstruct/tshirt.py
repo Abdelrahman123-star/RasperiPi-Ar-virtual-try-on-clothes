@@ -43,7 +43,11 @@ SHOULDER_SEAM_ABOVE_JOINT_M = 0.025
 # collars / high necklines are squeezed down so they never cover the chin or face.
 NECK_CEILING_ABOVE_JOINT_M = 0.065
 MIN_EASE_M = 0.006  # never closer than this to the body ellipse (knit stretches)
-ARM_RADIUS_M = 0.05
+ARM_RADIUS_M = 0.055  # upper arm with a sleeve under it, used until measured by the depth sensor
+SHOULDER_EASE_M = 0.008  # the shoulder line sits this far above the measured top of the shoulder
+ARMPIT_EASE_M = 0.03  # the underarm seam, this far below the underside of the arm
+SLEEVE_EASE_M = (0.007, 0.02)  # a sleeve tube stays this far outside the arm (min, max)
+SLEEVE_RAMP_M = 0.08  # distance from the shoulder joint over which the sleeve picks up the arm
 # "Fit to me" sizing (no tape measurement): the garment's flat chest = the wearer's half chest
 # circumference + this ease, i.e. ~7 cm of room around the chest (a regular-fit T-shirt).
 FIT_EASE_FLAT_M = 0.035
@@ -483,6 +487,27 @@ def _sleeve_coords(xy: np.ndarray, sp: SleeveParams) -> tuple[np.ndarray, np.nda
     return s, rn, 0.5 * (hi - lo)
 
 
+def _sleeve_half_width(sp: SleeveParams, frac: np.ndarray) -> np.ndarray:
+    """Flat half width of a sleeve at a fraction of its length (0 armhole, 1 cuff)."""
+    s = frac * sp.length_m
+    return 0.5 * (np.interp(s, sp.prof_s, sp.prof_hi) - np.interp(s, sp.prof_s, sp.prof_lo))
+
+
+def _raise_shoulders(
+    pos: np.ndarray, beta: np.ndarray, s_arm: np.ndarray, profile: BodyProfile, joints: np.ndarray
+) -> None:
+    """Lift the yoke and collar (in place) until the shoulder line rests on the measured shoulders."""
+    joint = joints[LEFT_SHOULDER]
+    at_joint = (np.abs(np.abs(pos[:, 0]) - abs(float(joint[0]))) < 0.02) & (beta < 0.5)
+    if not np.any(at_joint):
+        return
+    top = float(pos[at_joint, 1].max()) - float(joint[1])
+    lift = min(max(profile.shoulder_rise_m + SHOULDER_EASE_M - top, 0.0), 0.05)
+    yoke = _smoothstep(float(joint[1]) - 0.15, float(joint[1]), pos[:, 1])
+    on_arm = beta * _smoothstep(0.0, SLEEVE_RAMP_M, s_arm)  # the tube stays around the arm
+    pos[:, 1] += lift * yoke * (1.0 - on_arm)
+
+
 def wrap_tee(xy: np.ndarray, side: np.ndarray, p: TeeParams, profile: BodyProfile) -> WrapResult:
     """Map garment-frame panel points (V, 2) with side +1 (front) / -1 (back) into bind space."""
     xy = np.asarray(xy, dtype=np.float64)
@@ -511,7 +536,10 @@ def wrap_tee(xy: np.ndarray, side: np.ndarray, p: TeeParams, profile: BodyProfil
         # below the armpit only points clearly beyond the torso edge belong to a (drooping) sleeve
         b = np.where(below, _smoothstep(0.005, 0.02, outside_m[sel]), b_band)
 
-        s, rn, half_w = _sleeve_coords(q, sp)
+        s, rn, _ = _sleeve_coords(q, sp)
+        # further down the arm nothing belongs to the body any more: a half-and-half vertex would stay
+        # behind when the arm moves and stretch the sleeve into a wing
+        b = np.where(b > 0.02, np.maximum(b, _smoothstep(0.03, SLEEVE_RAMP_M, s)), b)
         phi = 0.5 * (1.0 - rn) * math.pi  # 0 = top edge, pi = underarm edge
         S = joints[j_idx].astype(np.float64)  # noqa: N806
         u = np.array([sign * math.sin(alpha), -math.cos(alpha), 0.0])
@@ -520,15 +548,22 @@ def wrap_tee(xy: np.ndarray, side: np.ndarray, p: TeeParams, profile: BodyProfil
         sd = side[sel][:, None]
         # armhole oval through the torso-mapped shoulder point (top) and armpit (bottom)
         ends, _, _ = _torso_map(np.stack([sh, ap]), np.array([1.0, 1.0]), p, profile, y_anchor)
-        T3, B3 = ends[0], ends[1]  # noqa: N806
+        T3, B3 = ends[0], ends[1].copy()  # noqa: N806
+        # the armhole goes around the arm: one as deep as a loosely laid shirt hangs below a raised
+        # arm like a skirt
+        arm_r = profile.upper_arm_radius_m or ARM_RADIUS_M
+        B3[1] = max(B3[1], S[1] - (arm_r + ARMPIT_EASE_M))
         C = 0.5 * (T3 + B3)  # noqa: N806
         v = 0.5 * float(np.linalg.norm(T3 - B3))
         e = (T3 - B3) / max(2.0 * v, 1e-9)
-        hw0 = float(np.interp(0.0, sp.prof_s, np.asarray(sp.prof_hi) - np.asarray(sp.prof_lo))) * 0.5
-        b_ah = math.sqrt(max(2.0 * (2.0 * hw0 / math.pi) ** 2 - v * v, 0.03**2))
+        b_ah = arm_r + SLEEVE_EASE_M[1]
         oval = C + v * np.cos(phi)[:, None] * e + b_ah * np.sin(phi)[:, None] * sd * zf
         s_off = float((C - S) @ u)
-        R = np.maximum(2.0 * half_w / math.pi, ARM_RADIUS_M + 0.012)  # noqa: N806
+        # A tube around the arm. Its size comes from the arm; the photo only chooses within the ease,
+        # using the narrower of the two sleeves (one badly measured sleeve made a trumpet shape).
+        frac = np.clip(s / max(sp.length_m, 1e-3), 0.0, 1.0)
+        photo_half = np.minimum(_sleeve_half_width(p.sleeve_l, frac), _sleeve_half_width(p.sleeve_r, frac))
+        R = np.clip(2.0 * photo_half / math.pi, arm_r + SLEEVE_EASE_M[0], arm_r + SLEEVE_EASE_M[1])  # noqa: N806
         axis_pt = S + (np.maximum(s, 0.0) + s_off)[:, None] * u
         circ = axis_pt + R[:, None] * (np.cos(phi)[:, None] * n_up + np.sin(phi)[:, None] * sd * zf)
         s_b = float(np.clip(0.5 * sp.length_m, 0.04, 0.10))
@@ -539,15 +574,13 @@ def wrap_tee(xy: np.ndarray, side: np.ndarray, p: TeeParams, profile: BodyProfil
         beta[sel] = b
         s_arm[sel] = np.maximum(s, 0.0) + s_off
 
+    if profile.shoulder_rise_m > 0:
+        _raise_shoulders(pos, beta, s_arm, profile, joints)
+
     yc = profile.torso_length_m - 0.12
     chest_rows = np.abs(pos[:, 1] - yc) < 0.03
     chest_ease = float(np.median(gap[chest_rows])) if np.any(chest_rows) else float(np.median(gap))
     return WrapResult(pos.astype(np.float32), beta.astype(np.float32), s_arm.astype(np.float32), chest_ease)
-
-
-LONG_SLEEVE_M = 0.25  # shorter sleeves are T-shirt sleeves
-SHORT_SLEEVE_RAMP_M = 0.12  # distance from the shoulder joint over which the sleeve picks up the arm
-SHORT_SLEEVE_FOLLOW = 0.6  # share of the arm's rotation the cuff takes
 
 
 def tee_weights(
@@ -560,11 +593,9 @@ def tee_weights(
     ws = _smoothstep(0.15, 0.68, t_h)
     sl = wrap.beta.astype(np.float64)
     left = xy[:, 0] > 0
-    # A short sleeve hangs from the shoulder seam: its top stays with the body and even the cuff turns
-    # only part of the way with the arm. Following the arm fully made it balloon when raised.
-    short = np.where(left, p.sleeve_l.length_m, p.sleeve_r.length_m) < LONG_SLEEVE_M
-    along = _smoothstep(-0.02, SHORT_SLEEVE_RAMP_M, wrap.sleeve_s.astype(np.float64))
-    sl = np.where(short, sl * SHORT_SLEEVE_FOLLOW * along, sl)
+    # The sleeve is a tube on the arm: beyond the shoulder it turns fully with it, so a raised arm
+    # does not leave the sleeve behind.
+    sl = sl * _smoothstep(-0.02, SLEEVE_RAMP_M, wrap.sleeve_s.astype(np.float64))
     torso = 1.0 - sl
     full[:, BONE_PELVIS] = torso * (1.0 - ws)
     full[:, BONE_SPINE] = torso * ws

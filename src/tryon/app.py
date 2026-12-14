@@ -39,7 +39,7 @@ from tryon.body import (
 from tryon.camera import FrameSource
 from tryon.capture import save_in_background
 from tryon.config import PROJECT_ROOT, load_config
-from tryon.depth_body import SensorDistance, torso_depth_m
+from tryon.depth_body import SensorDistance, SideDepth, side_half_depth_m, torso_depth_m
 from tryon.garments import (
     TextureSpec,
     default_body_profile,
@@ -663,6 +663,7 @@ def _run_gl_loop(
     show_guide = bool(cfg.get("guide", {}).get("enabled", True))
     banner = GuideBanner()
     sensor_distance = SensorDistance()
+    side_depth = SideDepth()  # chest depth, read the first time the person turns sideways
     dress_gate = DressGate(bool(cfg.get("guide", {}).get("dress_only_with_hips", False)))
     shown: BodyState | None = None  # the state the clothes were last drawn with
     hand_buttons = HandButtons() if cfg.get("guide", {}).get("hand_buttons", True) else None
@@ -706,6 +707,22 @@ def _run_gl_loop(
                 measure.finished(new_prof, now_s)
                 if new_prof is None:
                     log.info("Auto-calibration: %s", calibrator.status_message)
+            if new_prof is not None:
+                side_depth.reset()
+            elif (
+                depth_mm is not None
+                and raw_state is not None
+                and not side_depth.done
+                and active_profile.chest_half_width_m > 0
+            ):
+                half = side_depth.update(
+                    side_half_depth_m(
+                        depth_mm, raw_state.image_joints_px, raw_state.visibility, size, focal_px
+                    )
+                )
+                if half is not None:
+                    log.info("Chest depth seen from the side: %.0f cm", 200 * half)
+                    new_prof = replace(active_profile, chest_half_depth_m=half)
             if new_prof is not None:
                 active_profile = new_prof
                 outfit_label = _load_outfit(
@@ -801,6 +818,7 @@ def _run_gl_loop(
                             focal_px,
                             renderer.sleeve_end,
                             active_profile.chest_half_depth_m,
+                            state.joints,
                         )
                     )
                 elif depth_mm is None:

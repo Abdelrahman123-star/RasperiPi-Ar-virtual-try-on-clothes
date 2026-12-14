@@ -297,3 +297,11 @@ Why: on a larger measured body the jeans showed through the shirt (4022 pixels i
 ## D-067 "Photo" hand button with a countdown (2026-12-14)
 Decision: a third hand button saves the same snapshot as key S, 5 s after it is pressed; buttons are hidden meanwhile.
 Why: the user stands far from the keyboard, and without a delay every picture would show the hand on the button.
+
+## D-068 Sleeves and shoulders sized from the wearer (2026-12-15)
+Decision: a sleeve is a tube 0.7-2 cm outside the measured upper arm, turning fully with it; the armhole ends 3 cm under the arm; the shoulder line is raised to the measured shoulder top. Pipeline version 7 (rebuild wardrobe). Replaces the 60% follow of short sleeves.
+Why: on real snapshots the loose armhole hung like a skirt and raised arms left the sleeves behind. One sleeve measured backwards from a photo made a trumpet, so the photo only chooses within the ease.
+
+## D-069 Chest depth and side views (2026-12-15)
+Decision: chest depth is 0.70 x measured width until the person has been seen side-on, then the side-view depth (read once; the outfit reloads). Seen side-on, the near arm needs no margin against the chest, a far arm behind the body cuts nothing, and cut-out edges are blurred.
+Why: the front-view curvature reading moved from 20 to 34 cm with the pose; side views read 23-26 cm.

@@ -32,6 +32,7 @@ HAND_RADIUS_M = (0.09, 0.065)
 # An arm lying on the body is at least this much nearer than the skin next to it (arms are thicker
 # than 5 cm), so the margin computed from noise is never allowed to grow past it.
 MARGIN_M = (0.015, 0.05)
+SIDE_ON_M = 0.2  # one shoulder this much nearer than the other = seen from the side
 _MIN_VIS = 0.3
 _ARMS = (
     (LEFT_SHOULDER, LEFT_ELBOW, LEFT_WRIST, LEFT_INDEX, LEFT_PINKY),
@@ -47,11 +48,13 @@ def arm_front_mask(
     focal_px: float,
     sleeve_end: float = 0.0,
     half_depth_m: float = 0.0,
+    joints: np.ndarray | None = None,
 ) -> np.ndarray | None:
     """(H, W) uint8 the size of depth_mm: 255 where the real arm/hand must stay visible.
 
     sleeve_end: where the worn sleeve stops, in upper-arm lengths from the shoulder (1 = elbow).
     Nothing between the shoulder and that point is ever cut, because the sleeve is around the arm there.
+    joints: the tracker's 3D joints (z towards the camera), to tell a side view from a front view.
     half_depth_m: the person's measured chest half depth (0 = not measured, 10 cm assumed).
     None when the torso distance cannot be read (then the caller uses its estimated shapes).
     """
@@ -67,6 +70,18 @@ def arm_front_mask(
         return None
     rough_mm = float(np.percentile(depth_mm[read], 70))
     radius_scale = focal_px * scale / (rough_mm / 1000.0)  # metres -> depth-picture pixels
+
+    # Side-on, one arm is on the camera's side of the body and the other may be hidden behind it
+    near = None
+    if joints is not None:
+        turn = float(joints[LEFT_SHOULDER, 2] - joints[RIGHT_SHOULDER, 2])
+        if abs(turn) > SIDE_ON_M:
+            near = 0 if turn > 0 else 1
+            far = _ARMS[1 - near]
+            middle = float(joints[[LEFT_SHOULDER, RIGHT_SHOULDER], 2].mean())
+            if joints[far[2], 2] < middle:  # its wrist is behind the body: nothing of it to show
+                visibility = visibility.copy()
+                visibility[[far[1], far[2]]] = 0.0
 
     wide, narrow = (
         _arm_region((h, w), px, visibility, sleeve_end, radius_scale, FOREARM_RADIUS_M[k], HAND_RADIUS_M[k])
@@ -88,8 +103,15 @@ def arm_front_mask(
     # the middle of the body, one half depth behind the chest front
     middle_mm = front_mm + 1000.0 * (half_depth_m or ASSUMED_HALF_DEPTH_M)
     limit = np.where(torso > 0, surface - margin_mm, middle_mm + margin_mm)
+    if near is not None:
+        # the near arm cannot be inside the chest, so it needs no margin against the chest's surface
+        only = np.zeros_like(visibility)
+        only[list(_ARMS[near])] = visibility[list(_ARMS[near])]
+        band = _arm_region((h, w), px, only, sleeve_end, radius_scale, FOREARM_RADIUS_M[0], HAND_RADIUS_M[0])
+        limit = np.where(band > 0, middle_mm + margin_mm, limit)
     front = ((region > 0) & (depth_mm > 0) & (depth_mm < limit)).astype(np.uint8) * 255
-    return cv2.morphologyEx(front, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    front = cv2.morphologyEx(front, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    return cv2.GaussianBlur(front, (5, 5), 0)  # soft edge instead of depth-pixel stairs
 
 
 def kinect_noise_m(distance_m: float) -> float:

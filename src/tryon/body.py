@@ -131,6 +131,8 @@ _DEPTH_FIELDS = (
     "hip_half_width_m",
     "neck_width_m",
     "chest_half_depth_m",
+    "upper_arm_radius_m",
+    "shoulder_rise_m",
 )
 
 
@@ -153,6 +155,8 @@ class BodyProfile:
     hip_half_width_m: float = 0.0
     neck_width_m: float = 0.0
     chest_half_depth_m: float = 0.0
+    upper_arm_radius_m: float = 0.0
+    shoulder_rise_m: float = 0.0  # top of the shoulder above the shoulder joint
 
     def save(self, path: Path) -> None:
         """Persist calibrated measurements as JSON (local only)."""

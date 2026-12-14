@@ -277,3 +277,7 @@ Hold a hand on "Photo", take a pose, the frame is saved after 5 s. Tested withou
 ## 2026-12-14 First snapshots on the user (5 usable)
 Fit is poor. Measured: sleeve vertices follow the arm at most 61% (raised arms leave the sleeves behind); body reaches 6-7 cm above the shoulder joint, the shirts 3-5 cm; chest depth measured 30 cm but 23-26 cm in side views; arm cut edges are stair-stepped in side views. Fit scores (coverage, holes) did not catch any of this.
 Fixed: replay_capture.py drew every snapshot over the first one's background. Fixes to the fit are proposed, not started.
+
+## 2026-12-15 Fit fixes from real snapshots (D-068, D-069)
+Same 5 snapshots, old -> new: sleeve on arm in front views 6-38% -> 91-100%; bare shoulder top 27-41% -> 11-15%; side view cut-out has no sliver from the hidden arm. pytest 295 passed, 1 skipped; live 58.3 FPS render, 30.1 pose; arm cut-out 3.2 ms per camera frame.
+Open: some shoulder still shows; sleeves look short on raised arms; chest-depth side reading not yet seen live.

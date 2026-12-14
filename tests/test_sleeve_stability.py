@@ -93,7 +93,7 @@ def test_calibration_estimates_impossible_lengths():
     assert "torso_length" not in measured and any("torso_length" in e for e in estimated)
 
 
-def test_short_sleeves_follow_the_arm_only_partly(tmp_path):
+def test_short_sleeves_are_tubes_that_follow_the_arm(tmp_path):
     inp = tmp_path / "in"
     inp.mkdir()
     for name, rgb in zip(("front.png", "back.png"), render_pair(), strict=True):
@@ -102,4 +102,12 @@ def test_short_sleeves_follow_the_arm_only_partly(tmp_path):
     mesh, _ = load_halo_garment(res.out_dir, PROFILE)
     arm = np.isin(mesh.bone_ids, (BONE_L_UPPER_ARM, BONE_R_UPPER_ARM))
     share = (mesh.bone_weights * arm).sum(axis=1)
-    assert 0.3 < share.max() <= 0.65  # 0.6 plus the two-bone renormalisation
+    assert share.max() > 0.99  # the cuff turns with the arm (partly, on a real person, it stayed behind)
+    bind = build_bind_joints(PROFILE, mesh.bind_arm_angle_deg)
+    axis = bind[LEFT_ELBOW] - bind[LEFT_SHOULDER]
+    axis /= np.linalg.norm(axis)
+    rel = mesh.positions - bind[LEFT_SHOULDER]
+    along = rel @ axis
+    cuff = (share > 0.9) & (rel[:, 0] * axis[0] > 0) & (along > 0.08)
+    radius = np.linalg.norm(rel[cuff] - along[cuff, None] * axis, axis=1)
+    assert cuff.sum() > 50 and 0.05 < np.median(radius) < 0.08  # a tube on the arm, not a flare

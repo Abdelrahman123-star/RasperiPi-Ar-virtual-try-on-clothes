@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from tryon.body import LEFT_ELBOW, LEFT_SHOULDER, LEFT_WRIST, RIGHT_SHOULDER
 from tryon.render.occlusion import arm_front_mask
 
 SIZE = (640, 480)
@@ -29,7 +30,9 @@ def body_depth():
 
 
 def mask_for(depth, px, sleeve_end=0.6):
-    return arm_front_mask(depth, px, np.ones(33, np.float32), SIZE, FOCAL, sleeve_end)
+    mask = arm_front_mask(depth, px, np.ones(33, np.float32), SIZE, FOCAL, sleeve_end)
+    # the edge is soft for drawing; the shader cuts at half strength
+    return None if mask is None else np.where(mask > 127, 255, 0).astype(np.uint8)
 
 
 def test_arm_across_the_stomach_is_cut_out_exactly_where_it_is():
@@ -103,3 +106,17 @@ def test_an_arm_lying_towards_the_side_of_the_chest_is_still_found():
     mask = mask_for(depth, px)
     assert (mask[131:139, 185:208] == 255).mean() > 0.9
     assert (mask[118:126, 130:190] == 255).sum() == 0  # the chest above it stays covered
+
+
+def test_the_arm_hidden_behind_a_side_on_body_cuts_nothing():
+    px = pose(wrist_l=(300.0, 270.0), elbow_l=(430.0, 270.0))  # where the tracker thinks it is
+    depth = body_depth()
+    depth[60:200, 110:215] = BODY_MM
+    depth[130:140, 150:215] = BODY_MM - 200  # something nearer there
+    joints = np.zeros((33, 3), np.float32)
+    joints[LEFT_SHOULDER, 2], joints[RIGHT_SHOULDER, 2] = -0.18, 0.18  # left side is away from us
+    joints[[LEFT_ELBOW, LEFT_WRIST], 2] = -0.25
+    facing = mask_for(depth, px)
+    assert (facing > 127).sum() > 100
+    hidden = arm_front_mask(depth, px, np.ones(33, np.float32), SIZE, FOCAL, 0.6, 0.12, joints)
+    assert (hidden[125:145, 160:200] > 127).sum() == 0

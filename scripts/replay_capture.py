@@ -15,7 +15,8 @@ import numpy as np
 
 from tryon.body import LEFT_HIP, LEFT_SHOULDER, NOSE, RIGHT_HIP, RIGHT_SHOULDER, compute_focal_px
 from tryon.capture import CAPTURES_DIR, Capture, load_capture
-from tryon.fit_scores import coverage, dark_pixels, holes, spill
+from tryon.depth_body import DEPTH_TO_WIDTH, measure_body, side_half_depth_m
+from tryon.fit_scores import coverage, dark_pixels, holes, shoulder_bare, sleeve_on_arm, spill
 from tryon.garments.halo_loader import load_halo_garment
 from tryon.reconstruct.pipeline import WARDROBE_DIR
 from tryon.render.occlusion import arm_front_mask
@@ -33,6 +34,19 @@ def draw(renderer: ModernGLRenderer, cap: Capture, front: np.ndarray | None) -> 
 
 def score(renderer: ModernGLRenderer, cap: Capture) -> tuple[dict[str, float], np.ndarray]:
     h, w = cap.frame_bgr.shape[:2]
+    if cap.depth_mm is not None:
+        # sizes the snapshot's profile did not have yet are read from the snapshot itself
+        found = measure_body(
+            cap.depth_mm, cap.state.image_joints_px, cap.state.visibility, (w, h), compute_focal_px(w, FOV)
+        )
+        missing = {k: v for k, v in found.items() if getattr(cap.profile, k) == 0 and np.isfinite(v)}
+        profile = replace(cap.profile, **missing)
+        if profile.chest_half_width_m > 0:  # chest depth as the mirror now takes it
+            joints_px, seen = cap.state.image_joints_px, cap.state.visibility
+            side = side_half_depth_m(cap.depth_mm, joints_px, seen, (w, h), compute_focal_px(w, FOV))
+            depth = side if np.isfinite(side) else DEPTH_TO_WIDTH * profile.chest_half_width_m
+            profile = replace(profile, chest_half_depth_m=depth)
+        cap = replace(cap, profile=profile)
     garments = []
     for name in cap.garments:
         mesh, tex = load_halo_garment(WARDROBE_DIR / name, cap.profile, allow_invalid=True)
@@ -49,6 +63,7 @@ def score(renderer: ModernGLRenderer, cap: Capture) -> tuple[dict[str, float], n
             compute_focal_px(w, FOV),
             renderer.sleeve_end,
             cap.profile.chest_half_depth_m,
+            cap.state.joints,
         )
     plain = cap.frame_bgr
     whole = draw(renderer, cap, None)
@@ -82,6 +97,8 @@ def score(renderer: ModernGLRenderer, cap: Capture) -> tuple[dict[str, float], n
         "spill_%": 100 * spill(worn, person),
         "holes_px": holes(garment_of(whole), worn, sleeve > 0, cut),
         "collar_dark_px": dark_pixels(shown, collar & worn),
+        "shoulder_bare_%": shoulder_bare(worn, person, px),
+        "sleeve_on_arm_%": sleeve_on_arm(worn | cut, px, renderer.sleeve_end),
     }
     return scores, shown
 
