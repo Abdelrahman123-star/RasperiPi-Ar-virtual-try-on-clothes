@@ -366,7 +366,7 @@ def body_half_axes(y: np.ndarray, profile: BodyProfile) -> tuple[np.ndarray, np.
     if profile.chest_half_width_m > 0:
         chest_a = profile.chest_half_width_m
     if profile.chest_half_depth_m > 0:
-        chest_b = profile.chest_half_depth_m
+        chest_b = hip_b = profile.chest_half_depth_m  # one measured depth, not a second guess for hips
     waist_a = profile.waist_half_width_m or 0.46 * (chest_a + hip_a)
     ky = [-0.10, 0.0, 0.45 * tl, tl - 0.12, tl + 0.03]
     ka = [hip_a, hip_a, waist_a, chest_a, 0.5 * sw + 0.035]

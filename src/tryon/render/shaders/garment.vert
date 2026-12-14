@@ -163,7 +163,14 @@ void main() {
     v_ao = in_ao;
     v_bind_pos = in_pos;
     v_crease_weights = vec4(l_elbow, r_elbow, l_pit, r_pit);
-    vec4 clip = u_proj * vec4(pos_cam, 1.0);
+    // A top is worn over the bottoms: near its hem, win the depth test by moving along the view ray.
+    // Every point stays on the same screen pixel; only which garment is in front changes.
+    vec3 depth_pos = pos_cam;
+    if (u_use_cloth > 0.5) {
+        float lift = 0.08 * (1.0 - smoothstep(0.35, 0.6, shape_t)) * (1.0 - smoothstep(0.1, 0.4, arm_w));
+        depth_pos *= 1.0 - lift / max(-pos_cam.z, 0.5);
+    }
+    vec4 clip = u_proj * vec4(depth_pos, 1.0);
     v_clip_pos = clip;
     gl_Position = clip;
 }

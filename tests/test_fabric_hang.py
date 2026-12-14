@@ -71,3 +71,35 @@ def test_sleeve_end_is_read_from_the_garment():
     assert 0.2 < end < 1.2
     pants = generate_garment(GarmentSpec(name="legs", garment_type="pants"), profile)
     assert sleeve_end_fraction(pants.positions, pants.bone_ids, pants.bone_weights, profile, 17.5) == 0.0
+
+
+def test_a_top_is_always_drawn_over_the_bottoms():
+    from tryon.render.renderer import ModernGLRenderer, RenderConfig
+
+    profile = default_body_profile()
+    try:
+        renderer = ModernGLRenderer(
+            RenderConfig(width=640, height=480, vsync=False, visible=False, fov_horizontal_deg=62)
+        )
+    except Exception as exc:  # no OpenGL on this machine
+        pytest.skip(f"no OpenGL: {exc}")
+    try:
+        renderer.occluders_enabled = False
+        tee = generate_garment(GarmentSpec(name="tee", garment_type="tshirt"), profile)
+        legs = generate_garment(GarmentSpec(name="legs", garment_type="pants"), profile)
+        deep = legs.positions.copy()
+        deep[:, 2] *= 1.35  # jeans deeper than the shirt: they used to poke through it
+        legs = replace(legs, positions=deep)
+        red, blue = (0.8, 0.1, 0.1), (0.1, 0.1, 0.8)
+        state = body_state(profile, 0.0, depth_m=1.9)
+        shots = []
+        for outfit in ([(tee, red)], [(tee, red), (legs, blue)]):
+            renderer.set_garments(outfit, profile)
+            renderer.reset_motion()
+            renderer.render_frame(1, np.full((480, 640, 3), 120, np.uint8), state, swap_buffers=False)
+            shots.append(renderer.read_framebuffer_rgb().astype(int))
+        shirt = (shots[0][:, :, 0] - shots[0][:, :, 2]) > 40
+        blue_through = shirt & ((shots[1][:, :, 2] - shots[1][:, :, 0]) > 40)
+        assert shirt.sum() > 2000 and blue_through.sum() < 0.01 * shirt.sum()
+    finally:
+        renderer.close()
