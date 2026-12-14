@@ -1,6 +1,6 @@
 # Plan: fit and occlusion from measurements, not guesses
 
-Status: approved 2026-12-14. Step 1 built. Written 2026-12-14 from the user's live screenshot.
+Status: approved 2026-12-14. Steps 1-6 built (step 5 differs, see D-064). Not yet checked on a person. Written 2026-12-14 from the user's live screenshot.
 
 ## What is wrong, and how sure I am
 | Problem | Cause | Evidence |

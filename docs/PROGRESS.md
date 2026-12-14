@@ -265,3 +265,8 @@ Note on speed measurements this night: after the PC sat idle, vsync dropped to 2
 ## 2026-12-14 Calculated-fit plan, step 1: sleeve holes (D-061, docs/PLAN_CALCULATED_FIT.md)
 Cut-out pixels inside the sleeve on the reproduced pose, before -> after: tshirt_001 556/359 -> 0/0, tshirt_003 1139/429 -> 0/0, tshirt_004 2916/766 -> 0/0 (arms at 20/75 degrees). pytest 276 passed, 1 skipped. Live run: render 57.9 FPS, pose 30.0.
 **Not verified:** on the user's body.
+
+## 2026-12-14 Calculated-fit plan, steps 2-6 (D-062..D-066)
+pytest 289 passed, 1 skipped; ruff clean. Sleeve holes still 0 on all three shirts. Simulated bodies: chest 30/30 cm and 43/44 cm (measured/true), neck 10/10 and 13/14, half depth 9/9 and 12/14. Arm mask cost 3.0 ms per camera frame. Live: 58.3 FPS render, 30.0 pose.
+Collar: the dark jagged lines in the user's screenshot were **not reproduced**; a rim shading defect was fixed (stray dark pixels in a bright test room 4 -> 0).
+**Not verified on a person:** in the live runs the user was too close for the sensor, so measuring from depth and the depth arm cut-out never ran on them. Snapshot key S not pressed by anyone yet.

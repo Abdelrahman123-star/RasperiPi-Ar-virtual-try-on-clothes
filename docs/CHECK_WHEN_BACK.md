@@ -21,6 +21,13 @@ Stand about 2 to 2.5 m away, with your head and hips in the picture.
 
 For anything that fails, a screenshot plus one sentence is enough.
 
+## Added 2026-12-14 (fit from depth)
+| # | Do this | Pass | Result |
+|---|---|---|---|
+| 8 | Stand 2 m away, hold still until it says your shoulder width; compare chest and neck in the log with a tape | within 3 cm | |
+| 9 | Press S in 8 poses (arms down, out, crossed, hand on chest, turned left, turned right, two close up), then run `python scripts/replay_capture.py --out data/captures/redrawn` | holes 0 in every line | |
+| 10 | Sit close to the camera, then stand back | clothes disappear with a message, then come back | |
+
 ## Decisions waiting for you
 - Merge the branch `hands-free-depth` into `main` (after the checks).
 - Push to GitHub: nothing has been pushed.

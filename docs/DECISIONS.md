@@ -273,3 +273,23 @@ Why: the app asked for 3.3 only, and docs/03 says the Pi 5 driver offers about 3
 ## D-061 The arm cut-out starts where this garment's sleeve ends (2026-12-14)
 Decision: the sleeve end is read from the garment mesh (upper-arm lengths from the shoulder) and the cut-out uses flat-ended strips below it; hands are always included. The no-depth capsules use the same number. Replaces the fixed 0.62 in D-056.
 Why: the real sleeves end at 0.61, 0.66 and 0.88 and the old round-ended line reached back to 0.37, biting holes into them (seen by the user).
+
+## D-062 Snapshots and fit scores (2026-12-14)
+Decision: key S saves one frame (picture, depth, joints, mask, profile, outfit) to git-ignored data/captures/; scripts/replay_capture.py redraws it with still cloth and prints coverage, spill, sleeve holes and dark collar pixels.
+Why: fit problems must be reproduced and counted. No snapshot of the user was taken by the agent.
+
+## D-063 Body size and distance from the depth sensor (2026-12-14)
+Decision: measure chest, waist, hip half widths, neck width and chest half depth; size the garments and the neck shape from them; place clothes at (front of torso + 0.9 half depth). Joint lengths are taken at the same plane. Used only for a person measured with depth.
+Why: these were proportions of the shoulder width before. Checked only on simulated bodies (widths within 3 cm).
+
+## D-064 Arm cut-out limits computed per frame (2026-12-14)
+Decision: fit a torso surface (curved across, linear down) to the depth without arms; an arm over the body must be nearer than it by 3 x sqrt(sensor noise^2 + fit scatter^2), kept in 1.5-5 cm; beside the body the limit is one measured half depth behind the front. Changes the plan's step 5 (compare with the drawn garment): that would add the garment's placement error to the comparison; this compares sensor with sensor.
+Why: the fixed 5 cm / 10 cm missed a quarter of an arm lying towards the side on a simulated chest.
+
+## D-065 Fade clothes when the body cannot be read (2026-12-14)
+Decision: with the guide message "too close" or "hips hidden", clothes fade out (kinect profile only; guide.dress_only_with_hips).
+Why: garments placed from guessed hips look wrong. Sitting at the desk now shows no clothes, by design.
+
+## D-066 The top is always drawn over the bottoms (2026-12-14)
+Decision: near its hem an upper garment moves up to 8 cm along the view ray before the depth test (same screen pixels).
+Why: on a larger measured body the jeans showed through the shirt (4022 pixels in the test, then under 1%).
