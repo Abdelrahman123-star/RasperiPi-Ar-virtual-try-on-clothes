@@ -273,3 +273,7 @@ Collar: the dark jagged lines in the user's screenshot were **not reproduced**; 
 
 ## 2026-12-14 "Photo" hand button (D-067)
 Hold a hand on "Photo", take a pose, the frame is saved after 5 s. Tested without a person pressing it.
+
+## 2026-12-14 First snapshots on the user (5 usable)
+Fit is poor. Measured: sleeve vertices follow the arm at most 61% (raised arms leave the sleeves behind); body reaches 6-7 cm above the shoulder joint, the shirts 3-5 cm; chest depth measured 30 cm but 23-26 cm in side views; arm cut edges are stair-stepped in side views. Fit scores (coverage, holes) did not catch any of this.
+Fixed: replay_capture.py drew every snapshot over the first one's background. Fixes to the fit are proposed, not started.

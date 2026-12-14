@@ -95,18 +95,19 @@ def main() -> int:
     if not files:
         print(f"No snapshots. Run the mirror and press S (saved to {CAPTURES_DIR}).")
         return 1
-    renderer = ModernGLRenderer(
-        RenderConfig(width=640, height=480, vsync=False, visible=False, fov_horizontal_deg=FOV)
-    )
-    try:
-        for path in files:
+    for path in files:
+        # a new renderer each time: it keeps the camera picture and lighting from frame to frame
+        renderer = ModernGLRenderer(
+            RenderConfig(width=640, height=480, vsync=False, visible=False, fov_horizontal_deg=FOV)
+        )
+        try:
             scores, image = score(renderer, load_capture(path))
-            print(path.name, "  ".join(f"{k}={v:.1f}" for k, v in scores.items()))
-            if args.out:
-                args.out.mkdir(parents=True, exist_ok=True)
-                cv2.imwrite(str(args.out / f"{path.stem}.png"), image)
-    finally:
-        renderer.close()
+        finally:
+            renderer.close()
+        print(path.name, "  ".join(f"{k}={v:.1f}" for k, v in scores.items()))
+        if args.out:
+            args.out.mkdir(parents=True, exist_ok=True)
+            cv2.imwrite(str(args.out / f"{path.stem}.png"), image)
     return 0
 
 
