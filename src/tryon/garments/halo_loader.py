@@ -68,6 +68,14 @@ def _visible_triangles(indices: np.ndarray, n_outer: int) -> np.ndarray:
     return tri[~np.all(tri >= n_outer, axis=1)].reshape(-1).astype(np.uint32)
 
 
+def _rim_normals(normals: np.ndarray, n_outer: int) -> np.ndarray:
+    """Only the opening rims still use inner-shell vertices. Their normals point the opposite way to the
+    outer ones, so a rim triangle blended from n to -n had no defined direction and shaded at random."""
+    out = np.array(normals, np.float32)
+    out[n_outer:] = -out[n_outer:]
+    return out
+
+
 def load_halo_garment(
     item_dir: Path, profile: BodyProfile, allow_invalid: bool = False, groomed: bool = True
 ) -> tuple[GarmentMesh, GarmentTexture]:
@@ -182,7 +190,7 @@ def load_halo_garment(
         layer=int(ex.get("layer", 0 if is_bottom else 1)),
         normal_offset_m=0.0,
         positions=np.ascontiguousarray(positions, np.float32),
-        normals=np.ascontiguousarray(normals, np.float32),
+        normals=_rim_normals(normals, n_outer),
         uvs=np.stack([g.uvs[:, 0], 1.0 - g.uvs[:, 1]], axis=1).astype(np.float32),  # glTF v-down -> OpenGL
         bone_ids=ids.astype(np.uint8),
         bone_weights=w.astype(np.float32),
