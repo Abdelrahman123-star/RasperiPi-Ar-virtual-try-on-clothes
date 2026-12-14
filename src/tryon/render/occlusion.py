@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 from tryon.body import (
+    ASSUMED_HALF_DEPTH_M,
     LEFT_ELBOW,
     LEFT_HIP,
     LEFT_INDEX,
@@ -28,8 +29,9 @@ from tryon.body import (
 # area must be only as wide as an arm, or it would also nick the side of the shirt.
 FOREARM_RADIUS_M = (0.07, 0.045)
 HAND_RADIUS_M = (0.09, 0.065)
-IN_FRONT_M = 0.05  # over the body, an arm must be this much nearer than the torso
-BESIDE_M = 0.10  # beside the body, anything not clearly behind it counts
+# An arm lying on the body is at least this much nearer than the skin next to it (arms are thicker
+# than 5 cm), so the margin computed from noise is never allowed to grow past it.
+MARGIN_M = (0.015, 0.05)
 _MIN_VIS = 0.3
 _ARMS = (
     (LEFT_SHOULDER, LEFT_ELBOW, LEFT_WRIST, LEFT_INDEX, LEFT_PINKY),
@@ -44,11 +46,13 @@ def arm_front_mask(
     frame_size: tuple[int, int],
     focal_px: float,
     sleeve_end: float = 0.0,
+    half_depth_m: float = 0.0,
 ) -> np.ndarray | None:
     """(H, W) uint8 the size of depth_mm: 255 where the real arm/hand must stay visible.
 
     sleeve_end: where the worn sleeve stops, in upper-arm lengths from the shoulder (1 = elbow).
     Nothing between the shoulder and that point is ever cut, because the sleeve is around the arm there.
+    half_depth_m: the person's measured chest half depth (0 = not measured, 10 cm assumed).
     None when the torso distance cannot be read (then the caller uses its estimated shapes).
     """
     h, w = depth_mm.shape
@@ -72,25 +76,60 @@ def arm_front_mask(
     if not region.any():
         return region
 
-    # torso distance by row (chest and waist differ), read where no arm is in the way
+    # the torso surface, fitted where no arm is in the way, and how far it really scatters around it
     clear = read & (region == 0)
     if int(clear.sum()) < 80:
         clear = read
-    middle = float((px[LEFT_SHOULDER, 1] + px[RIGHT_SHOULDER, 1] + px[LEFT_HIP, 1] + px[RIGHT_HIP, 1]) / 4)
-    rows = np.arange(h)[:, None]
-    refs = []
-    for half in (rows < middle, rows >= middle):
-        values = depth_mm[clear & half]
-        refs.append(float(np.percentile(values, 60)) if values.size >= 40 else rough_mm)
-    chest_y = float((px[LEFT_SHOULDER, 1] + px[RIGHT_SHOULDER, 1]) / 2)
-    waist_y = float((px[LEFT_HIP, 1] + px[RIGHT_HIP, 1]) / 2)
-    span = max(waist_y - chest_y, 1.0)
-    along = np.clip((np.arange(h) - (chest_y + 0.25 * span)) / (0.5 * span), 0.0, 1.0)
-    ref = (refs[0] + along * (refs[1] - refs[0]))[:, None]
+    surface, scatter_m, front_mm = _fit_surface(depth_mm, clear, region > 0)
+    noise_m = kinect_noise_m(rough_mm / 1000.0)
+    margin_mm = 1000.0 * float(np.clip(3.0 * np.hypot(noise_m, scatter_m), *MARGIN_M))
 
-    limit = np.where(torso > 0, ref - IN_FRONT_M * 1000.0, ref + BESIDE_M * 1000.0)
+    # over the body an arm is clearly nearer than the fitted surface; beside it, an arm hangs level with
+    # the middle of the body, one half depth behind the chest front
+    middle_mm = front_mm + 1000.0 * (half_depth_m or ASSUMED_HALF_DEPTH_M)
+    limit = np.where(torso > 0, surface - margin_mm, middle_mm + margin_mm)
     front = ((region > 0) & (depth_mm > 0) & (depth_mm < limit)).astype(np.uint8) * 255
     return cv2.morphologyEx(front, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+
+
+def kinect_noise_m(distance_m: float) -> float:
+    """Standard deviation of one Kinect v1 depth reading (Nguyen, Izadi and Lovell, 2012)."""
+    return 0.0012 + 0.0019 * (distance_m - 0.4) ** 2
+
+
+def _fit_surface(
+    depth_mm: np.ndarray, clear: np.ndarray, wanted: np.ndarray
+) -> tuple[np.ndarray, float, float]:
+    """Least-squares torso surface z = f(x, y), evaluated at the wanted pixels (0 elsewhere).
+
+    Curved across the body, straight up and down. Returns (surface_mm, scatter_m, front_mm).
+    """
+    ys, xs = np.nonzero(clear)
+    step = max(len(xs) // 1200, 1)
+    xs, ys = xs[::step], ys[::step]
+    z = depth_mm[ys, xs].astype(np.float64)
+    cx, cy, size = float(xs.mean()), float(ys.mean()), max(float(np.ptp(xs)), 1.0)
+
+    def terms(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        u, v = (x - cx) / size, (y - cy) / size
+        return np.stack([np.ones_like(u), u, v, u * u], axis=1)
+
+    a = terms(xs, ys)
+    keep = np.ones(len(z), bool)
+    for _ in range(3):  # drop what is not torso (a hand, a fold, the background) and fit again
+        coef = np.linalg.lstsq(a[keep], z[keep], rcond=None)[0]
+        error = z - a @ coef
+        spread = 1.4826 * float(np.median(np.abs(error[keep] - np.median(error[keep]))))
+        keep = np.abs(error) < max(3.0 * spread, 15.0)
+        if keep.sum() < 40:
+            keep = np.ones(len(z), bool)
+            break
+
+    surface = np.zeros(depth_mm.shape, np.float32)
+    wy, wx = np.nonzero(wanted)
+    surface[wy, wx] = terms(wx, wy) @ coef
+    scatter = float(np.sqrt(np.mean((z[keep] - a[keep] @ coef) ** 2))) / 1000.0
+    return surface, scatter, float(np.percentile(z[keep], 5))
 
 
 def _arm_region(

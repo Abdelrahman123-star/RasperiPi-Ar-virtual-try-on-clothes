@@ -79,3 +79,27 @@ def test_nothing_above_the_cuff_is_ever_cut(sleeve_end):
     along = (pts - shoulder) @ arm / float(arm @ arm)
     left = pts[:, 0] > 400
     assert left.any() and along[left].min() > sleeve_end - 0.04  # one depth pixel of rounding
+
+
+def _rounded_chest(bulge_mm):
+    """Front of a torso that recedes towards its sides, as a real chest does."""
+    columns = np.arange(320, dtype=np.float32)
+    surface = (BODY_MM + bulge_mm * ((columns - 160) / 50) ** 2).astype(np.uint16)
+    depth = body_depth()
+    depth[60:200, 110:210] = surface[110:210]
+    return depth, surface
+
+
+def test_a_rounded_chest_is_not_mistaken_for_an_arm():
+    px = pose(wrist_l=(300.0, 270.0), elbow_l=(430.0, 270.0))  # the tracker thinks an arm is there
+    depth, _ = _rounded_chest(160.0)
+    assert (mask_for(depth, px)[125:145, 130:190] == 255).sum() == 0
+
+
+def test_an_arm_lying_towards_the_side_of_the_chest_is_still_found():
+    px = pose(wrist_l=(300.0, 270.0), elbow_l=(430.0, 270.0))
+    depth, surface = _rounded_chest(160.0)
+    depth[130:140, 150:215] = surface[150:215] - 65  # a forearm 6.5 cm thick lying on it
+    mask = mask_for(depth, px)
+    assert (mask[131:139, 185:208] == 255).mean() > 0.9
+    assert (mask[118:126, 130:190] == 255).sum() == 0  # the chest above it stays covered

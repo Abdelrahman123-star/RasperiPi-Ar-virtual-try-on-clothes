@@ -48,6 +48,7 @@ def score(renderer: ModernGLRenderer, cap: Capture) -> tuple[dict[str, float], n
             (w, h),
             compute_focal_px(w, FOV),
             renderer.sleeve_end,
+            cap.profile.chest_half_depth_m,
         )
     plain = cap.frame_bgr
     whole = draw(renderer, cap, None)

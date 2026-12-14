@@ -794,6 +794,7 @@ def _run_gl_loop(
                             (last_item[1].shape[1], last_item[1].shape[0]),
                             focal_px,
                             renderer.sleeve_end,
+                            active_profile.chest_half_depth_m,
                         )
                     )
                 elif depth_mm is None:
