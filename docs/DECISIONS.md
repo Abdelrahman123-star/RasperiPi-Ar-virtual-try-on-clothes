@@ -269,3 +269,7 @@ Why: costs almost nothing. A real per-vertex cloth simulation was not attempted 
 ## D-060 OpenGL 3.1 fallback for the Raspberry Pi (2026-12-10)
 Decision: try an OpenGL 3.3 core window first, then 3.1; on 3.1 the shaders are loaded with `#version 140`. A test compiles every shader that way.
 Why: the app asked for 3.3 only, and docs/03 says the Pi 5 driver offers about 3.1, so it would probably not have started. GLES 3.0 was not added: it needs different shader rules and cannot be checked here.
+
+## D-061 The arm cut-out starts where this garment's sleeve ends (2026-12-14)
+Decision: the sleeve end is read from the garment mesh (upper-arm lengths from the shoulder) and the cut-out uses flat-ended strips below it; hands are always included. The no-depth capsules use the same number. Replaces the fixed 0.62 in D-056.
+Why: the real sleeves end at 0.61, 0.66 and 0.88 and the old round-ended line reached back to 0.37, biting holes into them (seen by the user).

@@ -261,3 +261,7 @@ pytest 265 passed, 1 skipped; ruff clean. Live run: render 58.0 FPS, pose 29.8.
 OpenGL 3.1 + GLSL 1.40 path renders correctly when forced on the laptop. aarch64 wheels exist for all pins except `moderngl` 5.13.0 (compile on the Pi). Autostart files added, untested. Phase 7 is **not** done: its DoD needs the device.
 
 Note on speed measurements this night: after the PC sat idle, vsync dropped to 24 FPS even for an empty window (11,000 FPS with vsync off), so the 23.5 FPS live runs after 23:25 measure Windows throttling, not the app. Last runs with an active screen: 58.0 render / 29.8 pose.
+
+## 2026-12-14 Calculated-fit plan, step 1: sleeve holes (D-061, docs/PLAN_CALCULATED_FIT.md)
+Cut-out pixels inside the sleeve on the reproduced pose, before -> after: tshirt_001 556/359 -> 0/0, tshirt_003 1139/429 -> 0/0, tshirt_004 2916/766 -> 0/0 (arms at 20/75 degrees). pytest 276 passed, 1 skipped. Live run: render 57.9 FPS, pose 30.0.
+**Not verified:** on the user's body.

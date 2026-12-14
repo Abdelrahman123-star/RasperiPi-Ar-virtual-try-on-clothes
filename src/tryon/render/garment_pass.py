@@ -22,7 +22,7 @@ from tryon.body import (
 )
 from tryon.garments.cloth_sim import CLOTH_RINGS, CLOTH_SEGS, ClothProxySim, compute_arm_bend_factors
 from tryon.garments.mesh import GarmentMesh, fabric_softness
-from tryon.garments.skeleton import MAX_SHADER_BONES, GarmentRig, default_body_profile
+from tryon.garments.skeleton import MAX_SHADER_BONES, GarmentRig, default_body_profile, sleeve_end_fraction
 from tryon.garments.textures import MAX_TEXTURE_SIZE, GarmentTexture
 from tryon.render.camera_math import to_gl_matrix_array
 from tryon.render.shader_source import SHADER_DIR, load_shader
@@ -94,6 +94,7 @@ class _GpuGarment:
     tex_bytes: int = 0
     y_min: float = -0.1
     y_max: float = 0.5
+    sleeve_end: float = 0.0
 
     def release(self) -> None:
         self.vao.release()
@@ -138,6 +139,11 @@ class GarmentRenderPass:
     @property
     def garment_count(self) -> int:
         return len(self._items)
+
+    @property
+    def sleeve_end(self) -> float:
+        """Where the longest worn sleeve stops, in upper-arm lengths from the shoulder."""
+        return max((item.sleeve_end for item in self._items), default=0.0)
 
     @property
     def has_long_sleeves(self) -> bool:
@@ -221,6 +227,9 @@ class GarmentRenderPass:
                     tex_bytes=tex_bytes,
                     y_min=float(mesh.positions[:, 1].min()),
                     y_max=float(mesh.positions[:, 1].max()),
+                    sleeve_end=sleeve_end_fraction(
+                        mesh.positions, mesh.bone_ids, mesh.bone_weights, profile, mesh.bind_arm_angle_deg
+                    ),
                 )
             )
 

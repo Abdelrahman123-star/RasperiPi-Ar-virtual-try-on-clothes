@@ -1,6 +1,7 @@
 """Depth decides which arm pixels stay in front of the clothes."""
 
 import numpy as np
+import pytest
 
 from tryon.render.occlusion import arm_front_mask
 
@@ -27,8 +28,8 @@ def body_depth():
     return depth
 
 
-def mask_for(depth, px, long_sleeves=False):
-    return arm_front_mask(depth, px, np.ones(33, np.float32), SIZE, FOCAL, long_sleeves)
+def mask_for(depth, px, sleeve_end=0.6):
+    return arm_front_mask(depth, px, np.ones(33, np.float32), SIZE, FOCAL, sleeve_end)
 
 
 def test_arm_across_the_stomach_is_cut_out_exactly_where_it_is():
@@ -58,9 +59,23 @@ def test_long_sleeves_keep_the_virtual_sleeve_over_the_forearm():
     px = pose(wrist_l=(300.0, 270.0), elbow_l=(430.0, 270.0))
     depth = body_depth()
     depth[130:140, 150:215] = BODY_MM - 150
-    mask = mask_for(depth, px, long_sleeves=True)
+    mask = mask_for(depth, px, sleeve_end=2.0)
     assert mask[135, 195] == 0 and mask[135, 152] == 255  # only the hand
 
 
 def test_without_torso_depth_the_caller_falls_back():
     assert mask_for(np.zeros((240, 320), np.uint16), pose()) is None
+
+
+@pytest.mark.parametrize("sleeve_end", [0.61, 0.88])
+def test_nothing_above_the_cuff_is_ever_cut(sleeve_end):
+    px = pose(wrist_l=(560.0, 180.0), elbow_l=(480.0, 165.0))  # arm held out to the side
+    depth = body_depth()
+    depth[60:120, 200:300] = BODY_MM  # everything along that arm is as near as the chest
+    mask = mask_for(depth, px, sleeve_end)
+    shoulder, arm = px[11], px[13] - px[11]
+    yy, xx = np.nonzero(mask)
+    pts = np.stack([xx, yy], axis=1) * 2.0
+    along = (pts - shoulder) @ arm / float(arm @ arm)
+    left = pts[:, 0] > 400
+    assert left.any() and along[left].min() > sleeve_end - 0.04  # one depth pixel of rounding

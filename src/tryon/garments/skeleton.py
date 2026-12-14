@@ -377,3 +377,30 @@ class GarmentRig:
 def compute_skin_matrices(joints_cam: np.ndarray, profile: BodyProfile) -> np.ndarray:
     """Convenience function returning (11, 4, 4) LBS skinning matrices for `joints_cam`."""
     return GarmentRig(profile).compute_skin_matrices(joints_cam)
+
+
+def sleeve_end_fraction(
+    positions: np.ndarray,
+    bone_ids: np.ndarray,
+    bone_weights: np.ndarray,
+    profile: BodyProfile,
+    bind_arm_angle_deg: float,
+) -> float:
+    """How far down the arm the sleeve reaches, in upper-arm lengths from the shoulder joint.
+
+    0 = sleeveless, 1 = the elbow, about 2 = the wrist. Read from the garment's bind-pose vertices.
+    """
+    joints = build_bind_joints(profile, arm_angle_deg=bind_arm_angle_deg)
+    end = 0.0
+    for shoulder, elbow, bones in (
+        (LEFT_SHOULDER, LEFT_ELBOW, (BONE_L_UPPER_ARM, BONE_L_FOREARM)),
+        (RIGHT_SHOULDER, RIGHT_ELBOW, (BONE_R_UPPER_ARM, BONE_R_FOREARM)),
+    ):
+        weight = np.where(np.isin(bone_ids, bones), bone_weights, 0.0).sum(axis=1)
+        sleeve = positions[weight > 0.3]
+        if not len(sleeve):
+            continue
+        axis = joints[elbow] - joints[shoulder]
+        along = (sleeve - joints[shoulder]) @ axis / float(axis @ axis)
+        end = max(end, float(along.max()))
+    return end

@@ -30,7 +30,6 @@ FOREARM_RADIUS_M = (0.07, 0.045)
 HAND_RADIUS_M = (0.09, 0.065)
 IN_FRONT_M = 0.05  # over the body, an arm must be this much nearer than the torso
 BESIDE_M = 0.10  # beside the body, anything not clearly behind it counts
-BARE_ARM_FROM = 0.62  # a short sleeve covers the upper arm down to about here
 _MIN_VIS = 0.3
 _ARMS = (
     (LEFT_SHOULDER, LEFT_ELBOW, LEFT_WRIST, LEFT_INDEX, LEFT_PINKY),
@@ -44,10 +43,12 @@ def arm_front_mask(
     visibility: np.ndarray,
     frame_size: tuple[int, int],
     focal_px: float,
-    long_sleeves: bool = False,
+    sleeve_end: float = 0.0,
 ) -> np.ndarray | None:
     """(H, W) uint8 the size of depth_mm: 255 where the real arm/hand must stay visible.
 
+    sleeve_end: where the worn sleeve stops, in upper-arm lengths from the shoulder (1 = elbow).
+    Nothing between the shoulder and that point is ever cut, because the sleeve is around the arm there.
     None when the torso distance cannot be read (then the caller uses its estimated shapes).
     """
     h, w = depth_mm.shape
@@ -64,7 +65,7 @@ def arm_front_mask(
     radius_scale = focal_px * scale / (rough_mm / 1000.0)  # metres -> depth-picture pixels
 
     wide, narrow = (
-        _arm_region((h, w), px, visibility, long_sleeves, radius_scale, FOREARM_RADIUS_M[k], HAND_RADIUS_M[k])
+        _arm_region((h, w), px, visibility, sleeve_end, radius_scale, FOREARM_RADIUS_M[k], HAND_RADIUS_M[k])
         for k in (0, 1)
     )
     region = np.where(torso > 0, wide, narrow)
@@ -96,29 +97,48 @@ def _arm_region(
     shape: tuple[int, int],
     px: np.ndarray,
     visibility: np.ndarray,
-    long_sleeves: bool,
+    sleeve_end: float,
     radius_scale: float,
     forearm_m: float,
     hand_m: float,
 ) -> np.ndarray:
-    """1 where a bare arm or hand may be (a long sleeve leaves only the hands bare)."""
+    """1 where a bare arm or hand may be: below the end of the sleeve, plus the hands."""
     region = np.zeros(shape, np.uint8)
-    thick = max(int(2 * forearm_m * radius_scale), 3)
+    half = max(forearm_m * radius_scale, 1.5)
     for shoulder, elbow, wrist, index, pinky in _ARMS:
         if visibility[elbow] < _MIN_VIS:
             continue
-        if not long_sleeves and visibility[shoulder] >= _MIN_VIS:
-            cuff = px[shoulder] + BARE_ARM_FROM * (px[elbow] - px[shoulder])
-            cv2.line(region, _pt(cuff), _pt(px[elbow]), 1, thick)
+        upper = px[elbow] - px[shoulder]
+        bare_upper = 0.0  # pixels of upper arm showing below the sleeve
+        if sleeve_end < 1.0 and visibility[shoulder] >= _MIN_VIS:
+            _band(region, px[shoulder] + sleeve_end * upper, px[elbow], half)
+            bare_upper = (1.0 - sleeve_end) * float(np.linalg.norm(upper))
         if visibility[wrist] < _MIN_VIS:
             continue
-        if not long_sleeves:
-            cv2.line(region, _pt(px[elbow]), _pt(px[wrist]), 1, thick)
+        if sleeve_end < 2.0:
+            fore = px[wrist] - px[elbow]
+            length = max(float(np.linalg.norm(fore)), 1e-6)
+            # a bent elbow must not reach back past the cuff, so start that much down the forearm
+            skip = min(max(half - bare_upper, 0.0) / length, 1.0)
+            _band(region, px[elbow] + max(sleeve_end - 1.0, skip) * fore, px[wrist], half)
+            if bare_upper >= half:
+                cv2.circle(region, _pt(px[elbow]), int(half), 1, -1)
         hand = px[wrist]
         if min(visibility[index], visibility[pinky]) >= _MIN_VIS:
             hand = (px[index] + px[pinky]) / 2
         cv2.circle(region, _pt(hand), max(int(hand_m * radius_scale), 3), 1, -1)
     return region
+
+
+def _band(region: np.ndarray, start: np.ndarray, end: np.ndarray, half: float) -> None:
+    """A strip from start to end with flat ends (a thick line would stick out past them)."""
+    along = end - start
+    length = float(np.linalg.norm(along))
+    if length < 1.0:
+        return
+    side = np.array([-along[1], along[0]]) / length * half
+    corners = np.array([_pt(start + side), _pt(end + side), _pt(end - side), _pt(start - side)], np.int32)
+    cv2.fillConvexPoly(region, corners, 1)
 
 
 def _pt(p: np.ndarray) -> tuple[int, int]:

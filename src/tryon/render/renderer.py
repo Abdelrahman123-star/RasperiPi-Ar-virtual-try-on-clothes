@@ -414,11 +414,13 @@ class ModernGLRenderer:
             if vis[el_i] < _MIN_JOINT_VIS:
                 continue
             p_el = self._joint_pos_for_occluder(el_i, joints_cam, img_px, frame_w, frame_h)
-            if not skip_forearm and vis[sh_i] >= _MIN_JOINT_VIS:
+            if not skip_forearm and self._garment_pass.sleeve_end < 1.0 and vis[sh_i] >= _MIN_JOINT_VIS:
                 # Bare lower upper-arm (below short-sleeve cuff to elbow) so in 90 deg side views
                 # the real arm exits the short sleeve in front of the torso without piercing the sleeve.
                 p_sh = self._joint_pos_for_occluder(sh_i, joints_cam, img_px, frame_w, frame_h)
-                p_cuff = p_sh + 0.62 * (p_el - p_sh)
+                # the capsule's round end sticks out by its radius, so start that far below the cuff
+                reach = bicep_r / max(float(np.linalg.norm(p_el - p_sh)), 1e-3)
+                p_cuff = p_sh + min(self._garment_pass.sleeve_end + reach, 0.99) * (p_el - p_sh)
                 b_mat = segment_transform_matrix(p_cuff, p_el, bicep_r)
                 if b_mat is not None:
                     self._occ_prog["u_model"].write(to_gl_matrix(b_mat))
@@ -543,6 +545,10 @@ class ModernGLRenderer:
     @property
     def has_long_sleeves(self) -> bool:
         return self._garment_pass.has_long_sleeves
+
+    @property
+    def sleeve_end(self) -> float:
+        return self._garment_pass.sleeve_end
 
     def set_front_mask(self, mask: np.ndarray | None) -> None:
         """Depth-based arm pixels for the next frames; None falls back to the estimated shapes."""

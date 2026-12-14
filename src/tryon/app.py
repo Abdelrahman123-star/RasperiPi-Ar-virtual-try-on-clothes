@@ -787,7 +787,7 @@ def _run_gl_loop(
                             state.visibility,
                             (last_item[1].shape[1], last_item[1].shape[0]),
                             focal_px,
-                            renderer.has_long_sleeves,
+                            renderer.sleeve_end,
                         )
                     )
                 elif depth_mm is None:

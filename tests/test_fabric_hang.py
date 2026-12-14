@@ -7,6 +7,7 @@ import pytest
 
 from tryon.garments import GarmentSpec, default_body_profile, generate_garment
 from tryon.garments.mesh import fabric_softness
+from tryon.garments.skeleton import sleeve_end_fraction
 from tryon.reconstruct.preview import body_state
 from tryon.render import garment_pass
 from tryon.render.camera_math import place_body_joints_in_camera_space
@@ -59,3 +60,14 @@ def test_sleeves_sag_only_when_the_arm_is_held_out(monkeypatch: pytest.MonkeyPat
         assert held_out > 150 and hanging < 0.3 * held_out
     finally:
         renderer.close()
+
+
+def test_sleeve_end_is_read_from_the_garment():
+    profile = default_body_profile()
+    mesh = generate_garment(GarmentSpec(name="tee", garment_type="tshirt"), profile)
+    end = sleeve_end_fraction(
+        mesh.positions, mesh.bone_ids, mesh.bone_weights, profile, mesh.bind_arm_angle_deg
+    )
+    assert 0.2 < end < 1.2
+    pants = generate_garment(GarmentSpec(name="legs", garment_type="pants"), profile)
+    assert sleeve_end_fraction(pants.positions, pants.bone_ids, pants.bone_weights, profile, 17.5) == 0.0
