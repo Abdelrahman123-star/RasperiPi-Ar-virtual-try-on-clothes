@@ -183,6 +183,27 @@ class PositionGuide:
         return self.advice.value
 
 
+class DressGate:
+    """How visible the clothes should be: they fade away while the body cannot be read properly.
+
+    With the hips out of the picture or the person too close, the tracker only guesses where the body
+    is, and clothes drawn from a guess look wrong. The message on screen says what to do.
+    """
+
+    BLOCKING = (Advice.TOO_CLOSE, Advice.HIPS_HIDDEN)
+
+    def __init__(self, enabled: bool = True, fade_s: float = 0.4) -> None:
+        self.enabled = enabled
+        self.fade_s = fade_s
+        self.alpha = 1.0
+
+    def update(self, advice: Advice, dt_s: float) -> float:
+        target = 0.0 if self.enabled and advice in self.BLOCKING else 1.0
+        step = max(dt_s, 0.0) / self.fade_s
+        self.alpha += float(np.clip(target - self.alpha, -step, step))
+        return self.alpha
+
+
 class AutoMeasure:
     """Measures each new person once, as soon as they stand well. No key needed."""
 

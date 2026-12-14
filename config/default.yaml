@@ -88,5 +88,6 @@ runtime:
 guide:
   enabled: true           # large "step back" / "hold still" messages on the mirror
   hand_buttons: true      # change clothes by holding a hand on an on-screen button
+  dress_only_with_hips: false  # fade the clothes while hips are hidden or the person is too close
 logging:
   level: INFO

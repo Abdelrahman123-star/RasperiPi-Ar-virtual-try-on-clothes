@@ -7,7 +7,7 @@ import pytest
 
 from tryon.body import LEFT_HIP, LEFT_SHOULDER, RIGHT_HIP, RIGHT_SHOULDER
 from tryon.garments import default_body_profile
-from tryon.guide import Advice, GuideBanner, PositionGuide, judge_position, torso_distance_m
+from tryon.guide import Advice, DressGate, GuideBanner, PositionGuide, judge_position, torso_distance_m
 from tryon.reconstruct.preview import body_state
 
 SIZE = (640, 480)
@@ -101,3 +101,12 @@ def test_banner_draws_only_when_there_is_text():
     assert banner.apply(frame, "") is frame
     shown = banner.apply(frame, "Step back", "Your head is out of the picture")
     assert shown is not frame and (frame == 120).all() and (shown != 120).any()
+
+
+def test_clothes_fade_while_the_body_cannot_be_read():
+    gate = DressGate(fade_s=0.4)
+    assert gate.update(Advice.HOLD_STILL, 0.1) == 1.0
+    assert gate.update(Advice.HIPS_HIDDEN, 0.2) == 0.5
+    assert gate.update(Advice.TOO_CLOSE, 0.3) == 0.0
+    assert gate.update(Advice.READY, 0.4) == 1.0
+    assert DressGate(enabled=False).update(Advice.HIPS_HIDDEN, 5.0) == 1.0

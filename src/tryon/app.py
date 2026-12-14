@@ -55,7 +55,7 @@ from tryon.garments.halo_loader import HaloGarmentError, layer_outfit, load_halo
 from tryon.garments.halo_outfits import HaloOutfit, HaloWardrobe, scan_halo_wardrobe
 from tryon.garments.input_watcher import WardrobeInputWatcher
 from tryon.gestures import HandButtons
-from tryon.guide import AutoMeasure, GuideBanner, PositionGuide
+from tryon.guide import AutoMeasure, DressGate, GuideBanner, PositionGuide
 from tryon.pose import PoseTracker, compute_inference_size, create_pose_tracker
 from tryon.reconstruct.pipeline import WARDROBE_DIR, WARDROBE_INPUTS_DIR
 from tryon.reconstruct.report import notice_line
@@ -662,6 +662,7 @@ def _run_gl_loop(
     show_guide = bool(cfg.get("guide", {}).get("enabled", True))
     banner = GuideBanner()
     sensor_distance = SensorDistance()
+    dress_gate = DressGate(bool(cfg.get("guide", {}).get("dress_only_with_hips", False)))
     shown: BodyState | None = None  # the state the clothes were last drawn with
     hand_buttons = HandButtons() if cfg.get("guide", {}).get("hand_buttons", True) else None
     if input_watcher is not None:
@@ -810,7 +811,11 @@ def _run_gl_loop(
                     )
                     distance = sensor_distance.update(front, active_profile.chest_half_depth_m, now_s)
                     shown = replace(state, sensor_depth_m=distance, shape=BodyShape())
-                renderer.render_frame(last_item[0], screen, shown)
+                visible = dress_gate.update(guide.advice, dt_loop)
+                drawn = shown
+                if drawn is not None and visible < 1.0:
+                    drawn = replace(drawn, tracking_confidence=drawn.tracking_confidence * visible)
+                renderer.render_frame(last_item[0], screen, drawn)
                 render_times.append(loop_start)
                 if loop_start - last_title_t >= 0.5:
                     r_fps = _compute_fps(render_times)

@@ -9,3 +9,5 @@ render:
   width: 960               # 4:3 window, so there are no black side bars
   height: 720
   target_fps: 60
+guide:
+  dress_only_with_hips: true  # a mirror sees the whole person; never dress guessed hips
