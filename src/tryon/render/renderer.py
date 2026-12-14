@@ -220,6 +220,10 @@ class ModernGLRenderer:
         """Upload one VAO (and optional texture) per garment (never called per frame)."""
         self._garment_pass.set_outfit(garments, profile)
 
+    def reset_motion(self) -> None:
+        """Still the swaying cloth (used to redraw a snapshot the same way every time)."""
+        self._garment_pass.reset_motion()
+
     def _create_window(self, cfg: RenderConfig) -> Any:
         if not glfw.init():
             raise RuntimeError("glfw.init() failed — no OpenGL display available")
@@ -272,6 +276,8 @@ class ModernGLRenderer:
             glfw.set_window_should_close(self._window, True)
         elif key == glfw.KEY_C:
             self._actions.append("calibrate")
+        elif key == glfw.KEY_S:
+            self._actions.append("snapshot")
         elif key == glfw.KEY_R:
             self._actions.append("reset")
         elif key == glfw.KEY_O:

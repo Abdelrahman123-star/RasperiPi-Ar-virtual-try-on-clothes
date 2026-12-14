@@ -268,6 +268,9 @@ class GarmentRenderPass:
             self._last_mask_id = mid
         return True
 
+    def reset_motion(self) -> None:
+        self._cloth_sim.reset()
+
     def set_front_mask(self, mask: np.ndarray | None) -> None:
         """Pixels where a real arm/hand is in front (from depth); None = no information."""
         self.use_front_mask = mask is not None

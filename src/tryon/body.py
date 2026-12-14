@@ -224,6 +224,7 @@ class BodyState:
     shape: BodyShape = BodyShape()
     measurements: BodyMeasurements = BodyMeasurements()
     frame_size_px: tuple[int, int] = (0, 0)  # (width, height) of the frame image_joints_px refer to
+    sensor_depth_m: float = 0.0  # torso distance read by the depth sensor; 0 = not available
 
 
 def mp_world_to_project(world_landmarks: np.ndarray) -> np.ndarray:

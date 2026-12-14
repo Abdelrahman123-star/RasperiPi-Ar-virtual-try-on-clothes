@@ -35,6 +35,7 @@ from tryon.body import (
     predict_body_state,
 )
 from tryon.camera import FrameSource
+from tryon.capture import save_in_background
 from tryon.config import PROJECT_ROOT, load_config
 from tryon.garments import (
     TextureSpec,
@@ -812,7 +813,13 @@ def _run_gl_loop(
                     last_title_t = loop_start
             renderer.poll_events()
             for action in renderer.pop_actions() + ([pressed] if pressed else []):
-                if action == "calibrate":
+                if action == "snapshot":
+                    if state is not None and last_item is not None:
+                        names = [p.name for p in halo_garment or []]
+                        path, _ = save_in_background(last_item[1], depth_mm, state, active_profile, names)
+                        log.info("Snapshot saved to %s (stays on this PC)", path)
+                        notice.show("Snapshot saved", now_s=now_s)
+                elif action == "calibrate":
                     calibrator.start(now_s)
                     measure.running = False  # manual C: saved to disk as before
                 elif action == "reset":

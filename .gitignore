@@ -16,5 +16,6 @@ assets/test_videos/*.mp4
 data/wardrobe/
 data/test_inputs/
 data/wardrobe_inputs/
+data/captures/
 # Blender auto-backups
 *.blend1
