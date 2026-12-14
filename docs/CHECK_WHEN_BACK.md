@@ -30,7 +30,7 @@ For anything that fails, a screenshot plus one sentence is enough.
 
 ## Decisions waiting for you
 - Merge the branch `hands-free-depth` into `main` (after the checks).
-- Push to GitHub: nothing has been pushed.
+- Push to GitHub: the branch `Abdelrahman` is pushed; the fit-from-depth commits are not yet.
 
 ## Roadmap items that need things I do not have
 - **Phase 7 (Raspberry Pi):** needs the Pi. Start with `docs/05_SETUP_RASPBERRY_PI.md`.
