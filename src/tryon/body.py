@@ -802,6 +802,8 @@ class BodyCalibrator:
         self._start_t: float | None = None
         self._samples: list[dict[str, float]] = []
         self._depth_samples: list[dict[str, float]] = []
+        self._rejects: dict[str, int] = {}  # why frames were not used, for the failure message
+        self._reject_turns: list[float] = []  # degrees, frames rejected as turned
         self.used_depth = False
         self.result: BodyProfile | None = None
         self.status_message: str = "Press C to calibrate"
@@ -821,6 +823,8 @@ class BodyCalibrator:
         self._start_t = now_s
         self._samples.clear()
         self._depth_samples.clear()
+        self._rejects.clear()
+        self._reject_turns.clear()
         self.used_depth = False
         self.result = None
         self.status_message = "Stand facing camera, arms slightly away..."
@@ -841,8 +845,18 @@ class BodyCalibrator:
         from tryon.depth_body import measure_body  # it imports this module
 
         vis_ok = float(np.min(state.visibility[list(_CALIBRATION_REQUIRED)])) >= self.min_visibility
-        yaw_ok = state.facing_front and abs(state.yaw) <= self.max_yaw_rad
-        if vis_ok and yaw_ok and state.tracking_confidence >= 0.99:
+        # state.yaw is unwrapped (one full turn reads 360 deg); facing the mirror is any multiple of 360.
+        turn = abs(math.atan2(math.sin(state.yaw), math.cos(state.yaw)))
+        yaw_ok = state.facing_front and turn <= self.max_yaw_rad
+        conf_ok = state.tracking_confidence >= 0.99
+        if not vis_ok:
+            self._rejects["shoulders hidden"] = self._rejects.get("shoulders hidden", 0) + 1
+        elif not yaw_ok:
+            self._rejects["turned"] = self._rejects.get("turned", 0) + 1
+            self._reject_turns.append(math.degrees(turn))
+        elif not conf_ok:
+            self._rejects["tracking just started"] = self._rejects.get("tracking just started", 0) + 1
+        if vis_ok and yaw_ok and conf_ok:
             sample = measure_visible_sample(state.joints, state.visibility, self.min_visibility)
             ratio = _measure_mask_chest_ratio(state)
             sample["chest_width_ratio"] = ratio if ratio is not None else math.nan
@@ -876,8 +890,14 @@ class BodyCalibrator:
 
         self._start_t = None
         if len(self._samples) < self.min_samples:
+            why = ", ".join(f"{name} {n}" for name, n in self._rejects.items())
+            if self._reject_turns:
+                limit = math.degrees(self.max_yaw_rad)
+                why += f" (turned {np.median(self._reject_turns):.0f} deg, limit {limit:.0f})"
             self.status_message = (
-                f"Calibration failed ({len(self._samples)}/{self.min_samples} valid frames); press C to retry"
+                f"Calibration failed ({len(self._samples)}/{self.min_samples} valid frames"
+                + (f"; rejected: {why}" if why else "")
+                + "); press C to retry"
             )
             return None
 

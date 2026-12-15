@@ -393,6 +393,40 @@ def test_calibration_uses_limbs_from_the_frames_they_are_seen_in():
     assert "estimated" not in cal.status_message
 
 
+def test_calibration_works_after_a_full_turn():
+    """Turning around once leaves the smoothed yaw near 360 deg; facing the mirror again must still count."""
+    model = BodyModel()
+    t_s = 0.0
+    for deg in np.linspace(0.0, 360.0, 121):  # one full turn in 4 s (90 deg/s)
+        model.update(_synthetic_pose(yaw_rad=math.radians(float(deg))), 1280, 720, t_s)
+        t_s += 1 / 30.0
+    for _ in range(30):  # settle while facing the mirror
+        state = model.update(_synthetic_pose(), 1280, 720, t_s)
+        t_s += 1 / 30.0
+    assert state is not None and abs(state.yaw) > math.radians(300)  # unwrapped, as the renderer needs
+    assert state.facing_front
+
+    cal = BodyCalibrator(duration_s=1.0, min_samples=10, min_visibility=0.6, max_yaw_deg=20.0)
+    cal.start(t_s)
+    profile = None
+    for _ in range(40):
+        state = model.update(_synthetic_pose(), 1280, 720, t_s)
+        profile = cal.update(state) or profile
+        t_s += 1 / 30.0
+    assert profile is not None, cal.status_message
+
+
+def test_failed_calibration_says_why():
+    model = BodyModel()
+    cal = BodyCalibrator(duration_s=1.0, min_samples=10, min_visibility=0.6, max_yaw_deg=20.0)
+    cal.start(0.0)
+    for i in range(40):
+        state = model.update(_synthetic_pose(yaw_rad=math.radians(45.0)), 1280, 720, i / 30.0)
+        cal.update(state)
+    assert cal.result is None
+    assert "turned 45 deg" in cal.status_message, cal.status_message
+
+
 def test_calibration_still_fails_without_shoulders():
     def no_shoulders(i: int) -> PoseResult:
         p = _synthetic_pose(timestamp_ms=i * 33)

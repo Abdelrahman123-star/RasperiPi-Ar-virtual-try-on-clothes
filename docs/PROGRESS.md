@@ -284,3 +284,10 @@ Open: some shoulder still shows; sleeves look short on raised arms; chest-depth 
 
 ## 2026-12-15 Phone app to mirror (documentation only, D-070)
 Read the sync code and the local cache (13 items from the phone app). Findings: sync works but its items never become photo garments; the phone app gives one crop, the builder wants two; 5 of 13 crops are under 400 px; 9 of 13 have a garment template, 5 of 13 are also big enough to build. One real crop built into a valid shirt in 4.3 s (back shows the front print). Written: `docs/14_PHONE_TO_MIRROR.md`; updated 00, 01, 02, 05, 09, 12, SCHEMA_NOTES, README, security rule. Not built, not run on a Pi.
+
+## 2026-12-15 Quality plan step 1: measuring failed after a full turn (D-071)
+**Seen live (laptop webcam, 1 h run):** 16 measuring attempts in a row, each "0/20 valid frames", while someone was changing outfits.
+**Cause (reproduced in a test):** the body turn angle is unwrapped, so after one full turn it reads 360 deg while you face the mirror; the measuring check compared that raw number with its 20 deg limit and rejected every frame. The "facing" check wraps the angle, so the guide kept starting new attempts.
+**Fixed:** the check wraps the angle. A failed attempt now logs why frames were rejected (shoulders hidden / turned N deg / tracking just started).
+**Checks:** ruff clean; pytest 298 passed (2 new tests). Live 20 s webcam run with a person: measured first try (shoulders 0.30 m), body found in 99.8% of frames, render 58.5 FPS, pose 22.4 FPS (before: 58.6 / 24.7).
+**Not verified live:** measuring after a real full turn (the run started fresh). Raspberry Pi.

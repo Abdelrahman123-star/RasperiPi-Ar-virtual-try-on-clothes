@@ -309,3 +309,7 @@ Why: the front-view curvature reading moved from 20 to 34 cm with the pose; side
 ## D-070 Phone app to mirror: design written, build waits for the user (2026-12-15)
 Decision: documented the end-to-end flow in `docs/14_PHONE_TO_MIRROR.md`. Proposed: single-photo mode first, `.env` sign-in on the Pi, pairing and a back photo from the phone app later. Status: PROPOSED; nothing built, no change to the read-only rule or the phone-app repo.
 Why: the phone app stores one crop per item, the builder needs two photos; a test with one real crop built a valid shirt (4.3 s) with a wrong back print, and 5 of 13 cached crops are too small.
+
+## D-071 Measuring compares the wrapped turn angle (2026-12-15)
+Decision: the calibrator wraps BodyState.yaw to [-180, 180] deg before its 20 deg limit; the tracker keeps the unwrapped angle (the renderer and blending need it continuous). Failed attempts list the reject reasons.
+Why: after one full turn every frame was rejected (0/20 in the live log, reproduced in a test), so the clothes stayed on the default body.
