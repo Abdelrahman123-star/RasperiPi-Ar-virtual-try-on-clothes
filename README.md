@@ -12,7 +12,7 @@ Real-time AR try-on: camera -> body tracking -> 3D garments from your Supabase w
 - `AGENTS.md` / `GEMINI.md` — mission + non-negotiable rules (always active)
 - `.agents/rules/` — detailed rules (style, performance budget, geometry, security, testing, garments)
 - `.agents/workflows/` — repeatable procedures
-- `docs/` — brief, architecture, roadmap, setup guides, algorithms, risks, references, progress log
+- `docs/` — brief, architecture, roadmap, setup guides, algorithms, risks, references, progress log; `docs/14_PHONE_TO_MIRROR.md` = how phone-app clothes reach the mirror
 - `src/tryon/` — package (camera, config, filters, platform are implemented; the rest are stubs for later phases)
 - `scripts/` — environment check, OpenGL probe, model download, pose benchmark
 - `config/` — YAML profiles (`default`, `laptop`, `pi`; create `local.yaml` for personal overrides)

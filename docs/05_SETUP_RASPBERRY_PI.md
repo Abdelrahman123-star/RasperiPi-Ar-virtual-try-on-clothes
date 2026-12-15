@@ -44,3 +44,6 @@ sudo apt install -y build-essential python3-dev libgl-dev libegl-dev
 - **Camera:** the Kinect depth reader is Windows-only. On the Pi the automatic measuring and arm occlusion fall back to the colour-only methods. Using the Kinect's colour picture through Linux's `gspca_kinect` driver is untested.
 - **Autostart:** `deploy/run_mirror.sh` (restarts after a crash) and `deploy/tryon-mirror.desktop`. Untested; whether the Pi's desktop reads `~/.config/autostart` must be checked on the device.
 - **Speed:** unknown. No Pi number exists for pose, rendering or the new features.
+
+## Wardrobe from the phone app (see docs/14_PHONE_TO_MIRROR.md)
+The Pi signs in to the same Supabase account as the phone app with `SUPABASE_EMAIL` / `SUPABASE_PASSWORD` in `.env` (on the Pi only). For the Pi profile use `wardrobe.sync_interval_s: 60`. Building a garment from a photo takes 10-20 s on the laptop; the Pi time is not measured: run `python -m tryon.reconstruct` on one item and record it in `docs/PROGRESS.md` before relying on it.

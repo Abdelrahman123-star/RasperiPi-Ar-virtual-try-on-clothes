@@ -281,3 +281,6 @@ Fixed: replay_capture.py drew every snapshot over the first one's background. Fi
 ## 2026-12-15 Fit fixes from real snapshots (D-068, D-069)
 Same 5 snapshots, old -> new: sleeve on arm in front views 6-38% -> 91-100%; bare shoulder top 27-41% -> 11-15%; side view cut-out has no sliver from the hidden arm. pytest 295 passed, 1 skipped; live 58.3 FPS render, 30.1 pose; arm cut-out 3.2 ms per camera frame.
 Open: some shoulder still shows; sleeves look short on raised arms; chest-depth side reading not yet seen live.
+
+## 2026-12-15 Phone app to mirror (documentation only, D-070)
+Read the sync code and the local cache (13 items from the phone app). Findings: sync works but its items never become photo garments; the phone app gives one crop, the builder wants two; 5 of 13 crops are under 400 px; 9 of 13 have a garment template, 5 of 13 are also big enough to build. One real crop built into a valid shirt in 4.3 s (back shows the front print). Written: `docs/14_PHONE_TO_MIRROR.md`; updated 00, 01, 02, 05, 09, 12, SCHEMA_NOTES, README, security rule. Not built, not run on a Pi.
