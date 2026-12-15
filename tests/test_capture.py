@@ -21,6 +21,17 @@ def test_snapshot_round_trip(tmp_path):
     assert got.frame_bgr.max() == 7 and np.array_equal(got.depth_mm, depth)
     assert got.garments == ["tshirt_001"] and got.profile == default_body_profile()
     assert np.allclose(got.state.joints, state.joints) and got.state.mask.shape == (10, 12)
+    assert got.fov_horizontal_deg is None  # not given: older snapshots read the same way
+
+
+def test_snapshot_keeps_the_camera_field_of_view(tmp_path):
+    state = body_state(default_body_profile(), 0.0)
+    frame = np.zeros((48, 64, 3), np.uint8)
+    path, thread = save_in_background(
+        frame, None, state, default_body_profile(), [], tmp_path, fov_horizontal_deg=70.0
+    )
+    thread.join()
+    assert load_capture(path).fov_horizontal_deg == 70.0
 
 
 def test_scores_count_the_right_pixels():

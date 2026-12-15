@@ -37,6 +37,7 @@ class Capture:
     state: BodyState
     profile: BodyProfile
     garments: list[str]
+    fov_horizontal_deg: float | None = None  # camera field of view; None in snapshots from before 2026-12-15
 
 
 def save_capture(
@@ -46,6 +47,7 @@ def save_capture(
     state: BodyState,
     profile: BodyProfile,
     garments: list[str],
+    fov_horizontal_deg: float | None = None,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     arrays = {name: getattr(state, name) for name in _ARRAYS}
@@ -57,6 +59,7 @@ def save_capture(
         "state": {name: getattr(state, name) for name in _VALUES},
         "profile": asdict(profile),
         "garments": garments,
+        "fov_horizontal_deg": fov_horizontal_deg,
     }
     np.savez_compressed(path, frame_bgr=frame_bgr, meta=json.dumps(meta, default=float), **arrays)
 
@@ -79,6 +82,7 @@ def load_capture(path: Path) -> Capture:
             state=state,
             profile=BodyProfile(**{k: v for k, v in meta["profile"].items() if k in known}),
             garments=list(meta["garments"]),
+            fov_horizontal_deg=meta.get("fov_horizontal_deg"),
         )
 
 
@@ -89,6 +93,7 @@ def save_in_background(
     profile: BodyProfile,
     garments: list[str],
     directory: Path = CAPTURES_DIR,
+    fov_horizontal_deg: float | None = None,
 ) -> tuple[Path, threading.Thread]:
     """Copy the data now, write the file on another thread (the mirror must not stall on the disk)."""
     path = (
@@ -101,6 +106,7 @@ def save_in_background(
         replace(state, mask=None if state.mask is None else state.mask.copy()),
         profile,
         garments,
+        fov_horizontal_deg,
     )
     thread = threading.Thread(target=save_capture, args=args, daemon=False)
     thread.start()

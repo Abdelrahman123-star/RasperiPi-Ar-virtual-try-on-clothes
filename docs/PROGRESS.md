@@ -291,3 +291,8 @@ Read the sync code and the local cache (13 items from the phone app). Findings: 
 **Fixed:** the check wraps the angle. A failed attempt now logs why frames were rejected (shoulders hidden / turned N deg / tracking just started).
 **Checks:** ruff clean; pytest 298 passed (2 new tests). Live 20 s webcam run with a person: measured first try (shoulders 0.30 m), body found in 99.8% of frames, render 58.5 FPS, pose 22.4 FPS (before: 58.6 / 24.7).
 **Not verified live:** measuring after a real full turn (the run started fresh). Raspberry Pi.
+
+## 2026-12-15 Step 1 seen live; replay works for webcam snapshots
+**Live (webcam, 5 min, a person changing outfits):** measured 3 times without a key, shoulders 29 / 30 / 31 cm, torso 47-48 cm; body found in 98.1% of frames; render 58.5 FPS, pose 27.0. No full turn was logged, so the turn fix itself is still only tested in code.
+**Replay fix:** `scripts/replay_capture.py` assumed the Kinect (62 deg, 640x480). Snapshots now store the camera field of view; replay uses each snapshot's own size and field of view (old snapshots: 62 deg with depth, 70 deg without, or `--fov`). pytest 299 passed; ruff clean.
+**Waiting for:** the user's snapshots (key S) for step 2; none were taken in this session.

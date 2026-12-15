@@ -865,7 +865,9 @@ def _run_gl_loop(
                 elif action == "snapshot":
                     if shown is not None and last_item is not None:
                         names = [p.name for p in halo_garment or []]
-                        path, _ = save_in_background(last_item[1], depth_mm, shown, active_profile, names)
+                        path, _ = save_in_background(
+                            last_item[1], depth_mm, shown, active_profile, names, fov_horizontal_deg=fov
+                        )
                         log.info("Snapshot saved to %s (stays on this PC)", path)
                         notice.show("Snapshot saved", now_s=now_s)
                     else:
