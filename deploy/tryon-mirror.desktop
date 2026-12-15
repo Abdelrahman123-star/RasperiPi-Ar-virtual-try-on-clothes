@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=AR try-on mirror
+# Change the path to where the project is cloned, then copy this file to ~/.config/autostart/
+Exec=bash /home/pi/tryon/deploy/run_mirror.sh
+Terminal=false

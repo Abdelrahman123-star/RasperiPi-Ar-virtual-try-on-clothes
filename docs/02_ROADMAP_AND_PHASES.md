@@ -37,6 +37,11 @@ DoD: at least solid, striped, checked and one printed-pattern garment look plaus
 - docs/SCHEMA_NOTES.md from the phone repo; WardrobeRepository with Supabase + local folder; cache + background sync.
 - Category -> generator mapping; layering (bottom, top, outer); selection UI (keyboard/mouse; touch-free gesture optional).
 DoD: pick items from the real wardrobe and see a full outfit; app starts offline from the cache.
+Status 2026-12-15: sync and cache are built; photo garments are built from a local folder. **Phase 6b** (below) connects the two.
+
+## Phase 6b — Phone app wardrobe -> photo garments (not started, needs the decisions in docs/14 section 5)
+- `wardrobe/bridge.py`, single-photo mode in the builder, hide removed items, status messages, 60 s sync on the Pi.
+DoD: a garment photographed in the phone app appears on the mirror within 2 minutes without touching the Pi; the mirror still starts offline from the cache.
 
 ## Phase 7 — Raspberry Pi port, optimization and kiosk (2 weeks)
 - Follow docs/05 and docs/10; use `/port-to-pi` workflow.

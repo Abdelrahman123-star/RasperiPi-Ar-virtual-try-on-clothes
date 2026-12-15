@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
 import platform
+import subprocess
 import sys
 from pathlib import Path
+from typing import Any
+
+from tryon.platform.kinect_win import KinectV1Capture, parse_kinect_source
 
 
 def is_windows() -> bool:
@@ -28,10 +34,102 @@ def machine_name() -> str:
     return f"{platform.system()} {platform.machine()}"
 
 
-def default_capture_backend() -> int | None:
-    """OpenCV backend constant to use for webcams, or None for OpenCV's default."""
+def capture_backends() -> list[int | None]:
+    """OpenCV webcam backends to try in order (None = OpenCV's default).
+
+    Windows: Media Foundation first (measured 2026-12-08 on the HP ZBook webcam at 1280x720:
+    30.5 FPS, opens in 1.1 s) and DirectShow as fallback (20.2 FPS, 2.6 s). See D-025.
+    """
     if is_windows():
         import cv2
 
-        return cv2.CAP_DSHOW
+        return [cv2.CAP_MSMF, cv2.CAP_DSHOW]
+    return [None]
+
+
+def default_capture_backend() -> int | None:
+    """First-choice OpenCV backend for webcams, or None for OpenCV's default."""
+    return capture_backends()[0]
+
+
+def process_rss_bytes() -> int | None:
+    """Resident memory of this process in bytes (Windows psapi or Linux /proc), or None if unknown."""
+    if is_windows():
+        import ctypes
+        from ctypes import wintypes
+
+        class _Counters(ctypes.Structure):
+            _fields_ = [
+                ("cb", wintypes.DWORD),
+                ("PageFaultCount", wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+            ]
+
+        counters = _Counters()
+        counters.cb = ctypes.sizeof(_Counters)
+        kernel32 = ctypes.WinDLL("kernel32")
+        psapi = ctypes.WinDLL("psapi")
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Counters), wintypes.DWORD]
+        psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+        handle = kernel32.GetCurrentProcess()
+        if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+            return int(counters.WorkingSetSize)
+        return None
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1]) * 1024
+    except OSError:
+        return None
     return None
+
+
+def popen_low_priority(args: list[str], **kwargs: object) -> subprocess.Popen:
+    """Start a background worker process at lower CPU priority than the mirror.
+
+    Windows: BELOW_NORMAL_PRIORITY_CLASS at creation. Linux / Pi: niceness +10 right after start
+    (os.setpriority on the child; avoids preexec_fn, which is unsafe with threads)."""
+    if is_windows():
+        flags = int(kwargs.pop("creationflags", 0) or 0) | subprocess.BELOW_NORMAL_PRIORITY_CLASS
+        return subprocess.Popen(args, creationflags=flags, **kwargs)  # type: ignore[arg-type]
+    proc = subprocess.Popen(args, **kwargs)  # type: ignore[arg-type]
+    with contextlib.suppress(OSError, AttributeError):  # else it still works, at normal priority
+        os.setpriority(os.PRIO_PROCESS, proc.pid, 10)
+    return proc
+
+
+def open_kinect_capture(index: int = 0, depth: bool = False) -> Any:
+    """Open an Xbox 360 Kinect (v1) colour (and optionally depth) capture on Windows.
+
+    On Raspberry Pi OS / Linux, the kernel ``gspca_kinect`` driver exposes the
+    Kinect v1 as a regular ``/dev/videoX`` webcam, so pass an integer index
+    (e.g. ``--source 0``) instead.
+    """
+    if not is_windows():
+        raise RuntimeError(
+            "The 'kinect' source uses Windows Kinect10.dll. On Raspberry Pi / Linux, "
+            "use the built-in gspca_kinect driver with a webcam index (e.g. --source 0)."
+        )
+    return KinectV1Capture(index=index, depth=depth)
+
+
+__all__ = [
+    "KinectV1Capture",
+    "capture_backends",
+    "default_capture_backend",
+    "is_raspberry_pi",
+    "is_windows",
+    "machine_name",
+    "open_kinect_capture",
+    "parse_kinect_source",
+    "popen_low_priority",
+    "process_rss_bytes",
+]

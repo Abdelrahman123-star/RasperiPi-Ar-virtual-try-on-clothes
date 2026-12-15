@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Protocol
 
 import cv2
@@ -52,10 +51,10 @@ from tryon.render.camera_math import (
 )
 from tryon.render.garment_pass import GarmentInput, GarmentRenderPass
 from tryon.render.primitives import MeshData, build_capsule_mesh, build_fullscreen_quad, build_sphere_mesh
+from tryon.render.shader_source import load_shader
 
 log = logging.getLogger(__name__)
 
-SHADER_DIR = Path(__file__).resolve().parent / "shaders"
 
 # (joint_a, joint_b, radius_key, RGB color in [0..1])
 _LIMB_SPECS: tuple[tuple[int, int, str, tuple[float, float, float]], ...] = (
@@ -73,6 +72,27 @@ _TORSO_COLOR = (0.16, 0.68, 0.72)
 _HEAD_COLOR = (0.78, 0.78, 0.82)
 _LIGHT_DIR = (0.25, 0.65, 0.72)
 _MIN_JOINT_VIS = 0.30
+
+
+def compute_aspect_viewport(fb_w: int, fb_h: int, frame_w: int, frame_h: int) -> tuple[int, int, int, int]:
+    """Return a centered (x, y, w, h) viewport preserving frame_w/frame_h inside (fb_w, fb_h)."""
+    if fb_w <= 0 or fb_h <= 0:
+        return (0, 0, max(fb_w, 0), max(fb_h, 0))
+    if frame_w <= 0 or frame_h <= 0:
+        return (0, 0, fb_w, fb_h)
+    target_aspect = frame_w / frame_h
+    fb_aspect = fb_w / fb_h
+    if abs(fb_aspect - target_aspect) < 1e-3:
+        return (0, 0, fb_w, fb_h)
+    if fb_aspect > target_aspect:
+        vp_h = fb_h
+        vp_w = max(1, int(round(fb_h * target_aspect)))
+        vp_x = (fb_w - vp_w) // 2
+        return (vp_x, 0, vp_w, vp_h)
+    vp_w = fb_w
+    vp_h = max(1, int(round(fb_w / target_aspect)))
+    vp_y = (fb_h - vp_h) // 2
+    return (0, vp_y, vp_w, vp_h)
 
 
 @dataclass(frozen=True)
@@ -134,10 +154,6 @@ class Renderer(Protocol):
         ...
 
 
-def _load_shader(name: str) -> str:
-    return (SHADER_DIR / name).read_text(encoding="utf-8")
-
-
 _VIEW_MODES: tuple[str, ...] = ("garments", "limbs", "occtest")
 
 
@@ -160,8 +176,9 @@ class ModernGLRenderer:
         self._env_tex: moderngl.Texture | None = None
         self._closed = False
 
+        self._neck_radius_m = 0.0
         self._window = self._create_window(config)
-        self._ctx = moderngl.create_context()
+        self._ctx = moderngl.create_context(require=310)
         fb_w, fb_h = glfw.get_framebuffer_size(self._window)
         self._ctx.viewport = (0, 0, fb_w, fb_h)
 
@@ -202,26 +219,37 @@ class ModernGLRenderer:
         profile: BodyProfile,
     ) -> None:
         """Upload one VAO (and optional texture) per garment (never called per frame)."""
+        self._neck_radius_m = profile.neck_width_m / 2  # 0 = not measured
         self._garment_pass.set_outfit(garments, profile)
+
+    def reset_motion(self) -> None:
+        """Still the swaying cloth (used to redraw a snapshot the same way every time)."""
+        self._garment_pass.reset_motion()
 
     def _create_window(self, cfg: RenderConfig) -> Any:
         if not glfw.init():
             raise RuntimeError("glfw.init() failed — no OpenGL display available")
-        glfw.window_hint(glfw.CONTEXT_VERSION_MAJOR, 3)
-        glfw.window_hint(glfw.CONTEXT_VERSION_MINOR, 3)
-        glfw.window_hint(glfw.OPENGL_PROFILE, glfw.OPENGL_CORE_PROFILE)
         glfw.window_hint(glfw.DEPTH_BITS, 24)
-        glfw.window_hint(glfw.SAMPLES, 4)
         glfw.window_hint(glfw.VISIBLE, glfw.TRUE if cfg.visible else glfw.FALSE)
         monitor = glfw.get_primary_monitor() if (cfg.fullscreen and cfg.visible) else None
-        window = glfw.create_window(cfg.width, cfg.height, cfg.title, monitor, None)
-        if not window:
-            # Graceful fallback if a driver/headless surface rejects 4x MSAA.
-            glfw.window_hint(glfw.SAMPLES, 0)
+        window = None
+        # OpenGL 3.3 core first (laptop); 3.1 for the Raspberry Pi's driver. 4x MSAA if accepted.
+        for minor, profile, samples in (
+            (3, glfw.OPENGL_CORE_PROFILE, 4),
+            (3, glfw.OPENGL_CORE_PROFILE, 0),
+            (1, glfw.OPENGL_ANY_PROFILE, 4),
+            (1, glfw.OPENGL_ANY_PROFILE, 0),
+        ):
+            glfw.window_hint(glfw.CONTEXT_VERSION_MAJOR, 3)
+            glfw.window_hint(glfw.CONTEXT_VERSION_MINOR, minor)
+            glfw.window_hint(glfw.OPENGL_PROFILE, profile)
+            glfw.window_hint(glfw.SAMPLES, samples)
             window = glfw.create_window(cfg.width, cfg.height, cfg.title, monitor, None)
+            if window:
+                break
         if not window:
             glfw.terminate()
-            raise RuntimeError("glfw.create_window() failed for OpenGL 3.3 core context")
+            raise RuntimeError("glfw.create_window() failed: need OpenGL 3.1 or newer")
         glfw.make_context_current(window)
         glfw.swap_interval(1 if cfg.vsync else 0)
         glfw.set_key_callback(window, self._on_key)
@@ -229,8 +257,8 @@ class ModernGLRenderer:
 
     def _compile_program(self, vert_name: str, frag_name: str) -> moderngl.Program:
         return self._ctx.program(
-            vertex_shader=_load_shader(vert_name),
-            fragment_shader=_load_shader(frag_name),
+            vertex_shader=load_shader(vert_name, self._ctx.version_code),
+            fragment_shader=load_shader(frag_name, self._ctx.version_code),
         )
 
     def _upload_mesh(self, mesh: MeshData) -> tuple[moderngl.VertexArray, moderngl.VertexArray]:
@@ -250,6 +278,8 @@ class ModernGLRenderer:
             glfw.set_window_should_close(self._window, True)
         elif key == glfw.KEY_C:
             self._actions.append("calibrate")
+        elif key == glfw.KEY_S:
+            self._actions.append("snapshot")
         elif key == glfw.KEY_R:
             self._actions.append("reset")
         elif key == glfw.KEY_O:
@@ -264,6 +294,8 @@ class ModernGLRenderer:
             log.info("Render view mode: %s", self.view_mode)
         elif key == glfw.KEY_G:
             self._actions.append("next_outfit")
+        elif key == glfw.KEY_B:
+            self._actions.append("toggle_groom")
         elif key == glfw.KEY_T:
             self._actions.append("next_top")
         elif key == glfw.KEY_1:
@@ -384,15 +416,19 @@ class ModernGLRenderer:
         forearm_r = self.config.radii.forearm * 0.90
         hand_r = self.config.radii.forearm * 1.05
         skip_forearm = self._garment_pass.has_long_sleeves
+        if self._garment_pass.use_front_mask:
+            arm_chains = ()  # the depth sensor shows the real arms; no estimated shapes needed
         for sh_i, el_i, wr_i, hand_ids in arm_chains:
             if vis[el_i] < _MIN_JOINT_VIS:
                 continue
             p_el = self._joint_pos_for_occluder(el_i, joints_cam, img_px, frame_w, frame_h)
-            if not skip_forearm and vis[sh_i] >= _MIN_JOINT_VIS:
+            if not skip_forearm and self._garment_pass.sleeve_end < 1.0 and vis[sh_i] >= _MIN_JOINT_VIS:
                 # Bare lower upper-arm (below short-sleeve cuff to elbow) so in 90 deg side views
                 # the real arm exits the short sleeve in front of the torso without piercing the sleeve.
                 p_sh = self._joint_pos_for_occluder(sh_i, joints_cam, img_px, frame_w, frame_h)
-                p_cuff = p_sh + 0.62 * (p_el - p_sh)
+                # the capsule's round end sticks out by its radius, so start that far below the cuff
+                reach = bicep_r / max(float(np.linalg.norm(p_el - p_sh)), 1e-3)
+                p_cuff = p_sh + min(self._garment_pass.sleeve_end + reach, 0.99) * (p_el - p_sh)
                 b_mat = segment_transform_matrix(p_cuff, p_el, bicep_r)
                 if b_mat is not None:
                     self._occ_prog["u_model"].write(to_gl_matrix(b_mat))
@@ -437,7 +473,8 @@ class ModernGLRenderer:
                 neck_top = joints_cam[NOSE] + np.array([0.0, -0.02, -0.04], dtype=np.float32)
             neck_bot = sh_c + np.array([0.0, 0.025, -0.028], dtype=np.float32)
             neck_top = neck_top + np.array([0.0, 0.0, -0.020], dtype=np.float32)
-            neck_mat = segment_transform_matrix(neck_bot, neck_top, max(0.15 * sh_w, 0.048))
+            radius = self._neck_radius_m or max(0.15 * sh_w, 0.048)
+            neck_mat = segment_transform_matrix(neck_bot, neck_top, radius)
             if neck_mat is not None:
                 self._occ_prog["u_model"].write(to_gl_matrix(neck_mat))
                 self._capsule_occ_vao.render()
@@ -514,6 +551,18 @@ class ModernGLRenderer:
             self._mesh_prog["u_model"].write(to_gl_matrix(head_mat))
             self._sphere_mesh_vao.render()
 
+    @property
+    def has_long_sleeves(self) -> bool:
+        return self._garment_pass.has_long_sleeves
+
+    @property
+    def sleeve_end(self) -> float:
+        return self._garment_pass.sleeve_end
+
+    def set_front_mask(self, mask: np.ndarray | None) -> None:
+        """Depth-based arm pixels for the next frames; None falls back to the estimated shapes."""
+        self._garment_pass.set_front_mask(mask if self.occluders_enabled else None)
+
     def render_frame(
         self,
         frame_id: int,
@@ -528,6 +577,10 @@ class ModernGLRenderer:
 
         self._set_write_masks(color=True, depth=True)
         self._ctx.screen.clear(0.0, 0.0, 0.0, 1.0, depth=1.0)
+
+        h, w = frame_bgr.shape[:2]
+        if fb_w > 0 and fb_h > 0:
+            self._ctx.viewport = compute_aspect_viewport(fb_w, fb_h, w, h)
 
         # Pass 1: Video background (depth write OFF).
         self._upload_video_if_new(frame_id, frame_bgr, state.mask if state is not None else None)
@@ -582,6 +635,11 @@ class ModernGLRenderer:
 
         if swap_buffers:
             glfw.swap_buffers(self._window)
+
+    @property
+    def garment_stats(self) -> dict[str, tuple[int, int]]:
+        """Per garment type since start: (frames drawn, frames hidden because the part was not visible)."""
+        return {k: (v[0], v[1]) for k, v in self._garment_pass.draw_counts.items()}
 
     def read_framebuffer_rgb(self) -> np.ndarray:
         """Read back current framebuffer pixels as (H, W, 3) uint8 RGB (top-to-bottom, tests only)."""

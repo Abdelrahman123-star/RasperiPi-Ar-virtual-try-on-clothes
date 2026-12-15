@@ -260,7 +260,8 @@ def test_offscreen_gl_renders_three_layer_wardrobe_outfit(tmp_path: Path):
         renderer.view_mode = "garments"
         renderer.render_frame(1, bg, state, swap_buffers=False)
         rgb = renderer.read_framebuffer_rgb()
-        non_bg = np.any(np.abs(rgb.astype(np.int16) - 235) > 20, axis=2)
+        # white clothes on a near-white flat background: a small difference already means drawn
+        non_bg = np.any(np.abs(rgb.astype(np.int16) - 235) > 6, axis=2)
         assert int(np.sum(non_bg)) > 2000
     finally:
         renderer.close()

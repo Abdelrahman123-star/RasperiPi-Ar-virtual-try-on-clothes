@@ -5,12 +5,34 @@ camera:
   fps: 30
   mirror: true             # mirror image like a real mirror (flip ONCE, see docs/06)
   fov_horizontal_deg: 70   # calibrate per camera, used by the renderer's projection
+  depth: false             # read a depth sensor too (only the Kinect source has one)
 pose:
   model: models/pose_landmarker_lite.task
   inference_width: 256     # downscale before inference
   min_detection_confidence: 0.5
   min_tracking_confidence: 0.5
   segmentation: true
+segmentation:              # phase 7a Stage 1: body-part regions (see docs/THIRD_PARTY_INTEGRATION_AUDIT.md)
+  enabled: false           # OFF until visual quality + performance are demonstrated; CLI: --segmentation
+  model: models/selfie_multiclass_256x256.tflite  # Apache-2.0, ~90 ms/call on the laptop CPU
+  use_class_model: true    # false = parts from pose person mask + bone geometry only (no extra model)
+  schedule: thread         # thread = own latest-frame-wins worker | inline = inside pose thread every N frames
+  inline_every_n: 3
+  person_threshold: 0.5    # pose person-mask probability counted as a person pixel
+  min_part_visibility: 0.2 # below this a part is excluded, not guessed
+  full_part_visibility: 0.6  # between min and full: part pays a cost penalty (claims only pixels near its bone)
+  low_visibility_penalty: 0.5  # MediaPipe often reports wrists < 0.5 for clearly visible hands (measured)
+  max_part_cost: 1.6       # pixels with a higher best cost become UNKNOWN
+  margin_scale: 0.5        # cost margin to the 2nd-best part that gives full confidence
+  depth_weight: 0.6        # how strongly pose depth decides which overlapping part is in front
+  depth_separation_m: 0.08 # depth difference (m) treated as clearly in front / behind
+  label_hysteresis: 0.1    # cost bonus for last frame's label (reduces boundary flicker)
+  class_max_age_s: 0.4     # ignore class masks older than this
+  class_age_tau_s: 0.2     # class-hint trust decays with age ...
+  class_motion_scale_px: 6.0  # ... and with joint motion (inference-resolution pixels) since its frame
+  roi_crop: true           # feed the class model a person crop from the full-res frame (person is tiny otherwise)
+  roi_size: 256            # crop is resized to the model's native 256x256
+  roi_pad: 0.30            # padding around the landmark bounding box (fraction of its size, each side)
 smoothing:
   min_cutoff: 0.85         # One Euro filter: lower = steadier at rest
   beta: 0.08               # higher = less lag on fast motion
@@ -27,8 +49,8 @@ body:
   facing_front_yaw_deg: 80.0   # yaw below this angle can return to FRONT state
   max_yaw_rate_rad_s: 6.0  # clamp yaw angular velocity (rad/s) against 180-deg spikes
   hip_blend_width_m: 0.09  # blend hip yaw when projected shoulder x-span falls below this (m)
-  hold_timeout_s: 0.30     # hold last pose on tracking loss (seconds)
-  fade_duration_s: 0.30    # fade confidence to 0 after hold timeout (seconds)
+  hold_timeout_s: 0.60     # hold last pose on tracking loss (seconds); motion blur drops single frames
+  fade_duration_s: 0.40    # fade confidence to 0 after hold timeout (seconds)
   fade_in_duration_s: 0.20 # smooth fade-in duration when re-acquiring after loss (seconds)
   observation_max_world_step_m: 0.35 # reject implausible single-frame metric jumps
   observation_max_image_step_px: 180.0 # reject implausible single-frame pixel jumps
@@ -60,5 +82,12 @@ render:
 wardrobe:
   cache_dir: data/cache
   sync_interval_s: 300
+runtime:
+  gil_switch_interval_ms: null  # null = Python default (5 ms). 0.5 measured to stop the render loop starving
+                                # the inference thread (docs/DECISIONS.md D-019); opt-in until approved
+guide:
+  enabled: true           # large "step back" / "hold still" messages on the mirror
+  hand_buttons: true      # change clothes by holding a hand on an on-screen button
+  dress_only_with_hips: false  # fade the clothes while hips are hidden or the person is too close
 logging:
   level: INFO

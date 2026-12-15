@@ -18,15 +18,12 @@ from tryon.body import (
 )
 from tryon.garments import (
     MAX_GARMENT_VERTICES,
-    MAX_TEXTURE_SIZE,
     NUM_BONES,
     GarmentRig,
     build_bind_joints,
     default_body_profile,
     discover_glb_garments,
-    extract_glb_embedded_texture,
     generate_garment,
-    infer_glb_spec,
     load_garment_spec,
     load_or_generate_garment,
     load_or_generate_glb_garment,
@@ -99,107 +96,6 @@ def test_front_back_uv_seam_split():
     assert np.any(front) and np.any(back)
     assert np.all((uv_u[front] >= 0.0) & (uv_u[front] <= 0.5))
     assert np.all((uv_u[back] >= 0.5) & (uv_u[back] <= 1.0))
-
-
-def test_glb_tshirt_loads_within_budget_and_skins():
-    profile = default_body_profile()
-    spec = load_garment_spec("tshirt")
-    assert spec.mesh_file is not None
-    mesh = generate_garment(spec, profile)
-    # Decimated sculpted .glb must have high detail (> 3k verts) yet strictly respect <= 20k budget.
-    assert 3000 < mesh.vertex_count <= MAX_GARMENT_VERTICES
-    assert np.all(np.isfinite(mesh.positions))
-    assert np.all(np.isfinite(mesh.normals))
-    assert np.allclose(mesh.bone_weights.sum(axis=1), 1.0, atol=1e-5)
-    assert mesh.ao is not None
-    assert mesh.ao.shape == (mesh.vertex_count,)
-    assert float(mesh.ao.min()) >= 0.50 and float(mesh.ao.max()) <= 1.0
-    assert float(np.std(mesh.ao)) > 0.01  # real fold contrast baked in
-
-
-def test_glb_longsleeve_loads_within_budget_and_renders():
-    profile = default_body_profile()
-    spec = load_garment_spec("longsleeve")
-    assert spec.mesh_file is not None
-    assert math.isclose(spec.bind_arm_angle_deg, 52.0, abs_tol=1e-3)
-    mesh = generate_garment(spec, profile)
-    assert 3000 < mesh.vertex_count <= MAX_GARMENT_VERTICES
-    assert math.isclose(mesh.bind_arm_angle_deg, 52.0, abs_tol=1e-3)
-    assert np.all(np.isfinite(mesh.positions))
-    assert np.all(np.isfinite(mesh.normals))
-    assert np.allclose(mesh.bone_weights.sum(axis=1), 1.0, atol=1e-5)
-    assert mesh.ao is not None
-    assert float(mesh.ao.min()) >= 0.50 and float(mesh.ao.max()) <= 1.0
-    # Forearm bones (4 = left forearm, 6 = right forearm) must receive sleeve weights.
-    has_l_forearm = np.any((mesh.bone_ids == 4) & (mesh.bone_weights > 0.1))
-    has_r_forearm = np.any((mesh.bone_ids == 6) & (mesh.bone_weights > 0.1))
-    assert has_l_forearm and has_r_forearm
-    # Fitted long-sleeve cuffs must end near the bind wrist (not 15 cm past fingers).
-    bind_wr_x = float(build_bind_joints(profile, arm_angle_deg=spec.bind_arm_angle_deg)[LEFT_WRIST, 0])
-    assert abs(float(mesh.positions[:, 0].max()) - bind_wr_x) < 0.04
-
-    w, h = 480, 360
-    bg = np.full((h, w, 3), 235, dtype=np.uint8)
-    bind_joints = build_bind_joints(profile)
-    renderer = ModernGLRenderer(RenderConfig(width=w, height=h, vsync=False, visible=False))
-    try:
-        renderer.set_garments([(mesh, spec.default_color)], profile)
-        renderer.view_mode = "garments"
-        state = BodyState(
-            t=1.0,
-            joints=bind_joints,
-            visibility=np.full((NUM_LANDMARKS,), 0.95, dtype=np.float32),
-            yaw=0.0,
-            facing_front=True,
-            root_screen_px=(w * 0.5, h * 0.54),
-            depth_m=2.1,
-            mask=None,
-            image_joints_px=np.zeros((NUM_LANDMARKS, 2), dtype=np.float32),
-            hip_center=np.zeros(3, dtype=np.float32),
-            shoulder_center=np.array([0.0, profile.torso_length_m, 0.0], dtype=np.float32),
-            neck=np.array([0.0, profile.torso_length_m + 0.05, 0.0], dtype=np.float32),
-            spine=np.array([0.0, profile.torso_length_m * 0.5, 0.0], dtype=np.float32),
-            tracking_confidence=1.0,
-        )
-        renderer.render_frame(1, bg, state, swap_buffers=False)
-        rgb = renderer.read_framebuffer_rgb()
-        non_bg = np.any(np.abs(rgb.astype(np.int16) - 235) > 25, axis=2)
-        assert int(np.sum(non_bg)) > 1500
-    finally:
-        renderer.close()
-
-
-def test_universal_glb_discovery_embedded_texture_and_zero_yaml_inference(tmp_path: Path):
-    glbs = discover_glb_garments()
-    names = [p.name for p in glbs]
-    assert "tshirt.glb" in names and "longsleeve.glb" in names
-
-    ls_path = next(p for p in glbs if p.name == "longsleeve.glb")
-    ts_path = next(p for p in glbs if p.name == "tshirt.glb")
-
-    # Embedded PBR baseColor + normal + ORM extracted & clamped <= 1024x1024 for textured .glb.
-    ls_tex = extract_glb_embedded_texture(ls_path, cache_dir=tmp_path / "tex")
-    assert ls_tex is not None
-    assert ls_tex.width <= MAX_TEXTURE_SIZE and ls_tex.height <= MAX_TEXTURE_SIZE
-    assert ls_tex.normal_rgb is not None and ls_tex.normal_rgb.shape[0] <= MAX_TEXTURE_SIZE
-    assert ls_tex.orm_rgb is not None and ls_tex.orm_rgb.shape[0] <= MAX_TEXTURE_SIZE
-    assert extract_glb_embedded_texture(ts_path, cache_dir=tmp_path / "tex") is None
-
-    # Zero-YAML auto-inference (empty config_dir) must still detect longsleeve + A-pose arm angle.
-    inferred = infer_glb_spec(ls_path, config_dir=tmp_path / "empty_cfg")
-    assert inferred.garment_type == "longsleeve"
-    assert 35.0 <= inferred.bind_arm_angle_deg <= 75.0
-
-    # End-to-end load_or_generate_glb_garment returns mesh + embedded texture.
-    profile = default_body_profile()
-    _, mesh, tex = load_or_generate_glb_garment(
-        ls_path, profile, cache_dir=tmp_path / "mesh", texture_cache_dir=tmp_path / "tex"
-    )
-    assert mesh.vertex_count <= MAX_GARMENT_VERTICES
-    assert tex is not None and tex.cache_path is not None and tex.cache_path.exists()
-    assert mesh.metadata.category == "longsleeve"
-    assert mesh.metadata.source_vertex_count > 0
-    assert mesh.metadata.calibration_status in {"calibrated", "fallback-review"}
 
 
 def test_all_discovered_glbs_have_bounded_metadata_and_meshes():

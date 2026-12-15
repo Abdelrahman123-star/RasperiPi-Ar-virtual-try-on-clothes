@@ -32,3 +32,17 @@
   - `solid plain`, `plaid tartan`, `striped pattern`, `floral print`, `graphic logo print`, `camouflage pattern`, `polka dot`
 - **Does a background-removed cutout already exist? Where?**
   - **Yes!** `crop_base64` is already polygon-cropped, hanger-cleaned, deskewed, and centered on a clean white (`#FFFFFF`) background JPEG (`postprocess_garment_crop` in `services/api/app/ai/garment/postprocess.py`). Our Phase 5 `extract_foreground_mask()` segments directly from the white background to extract clean swatches and front decals!
+
+## Added 2026-12-15 (from the local cache and the builder, no new schema read)
+- Mapping from the recognition categories to the garment builder (`SUPPORTED_CATEGORIES`: tshirt, jeans, jacket, dress):
+
+| Phone-app category | Builder type | Today |
+|---|---|---|
+| `short_sleeved_shirt` | tshirt | yes |
+| `trousers` | jeans | yes |
+| `long_sleeved_dress`, `short_sleeved_dress`, `vest_dress`, `sling_dress`, `dress` | dress | yes (check each) |
+| `long_sleeved_outwear`, `short_sleeved_outwear`, `outwear` | jacket | yes (check each) |
+| `long_sleeved_shirt`, `shirt`, `shorts`, `skirt`, `vest`, `sling` | none | no template yet |
+
+- Crop sizes in the cached items range from 184x248 to 823x841; the builder needs at least 400 px on the short side (5 of 13 fail).
+- Re-read the phone-app repo before building the bridge: this file was written from the repo as of 2026-12-05.

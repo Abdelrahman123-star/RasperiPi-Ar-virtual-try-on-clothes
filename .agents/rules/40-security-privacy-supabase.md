@@ -7,3 +7,5 @@
 - Sync runs in a background thread; downloaded images are cached under `data/cache/` with ETag/updated_at checks. App must start and work with no internet if the cache exists.
 - Camera frames and body measurements stay on the device. Nothing from the camera is uploaded. Recordings only via the explicit `scripts/record_session.py`, saved under `data/recordings/` (gitignored).
 - Licenses: every third-party asset (model, texture, mesh) must be recorded in assets/LICENSES.md with source URL and license. No asset without a license that permits use in a university project.
+
+- Phone app -> mirror flow, pairing and the open decisions: `docs/14_PHONE_TO_MIRROR.md`. Pairing, status messages back to the phone, or any other write to Supabase / change in the phone-app repo is an exception to the read-only rule and needs the user's explicit approval first.

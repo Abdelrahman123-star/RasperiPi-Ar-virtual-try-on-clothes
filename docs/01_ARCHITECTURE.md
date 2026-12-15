@@ -2,7 +2,9 @@
 
 ## Data flow
 ```
- Supabase ──(background sync, read-only)──► Local cache (SQLite/JSON + images)
+ Phone app ─► Supabase ──(background sync, read-only)──► Local cache (JSON + images)
+                                                   │ bridge + garment builder (docs/14, bridge not built yet)
+                                                   │ one garment.glb per item
                                                    │ garment selection
                                                    ▼
 Camera ─► FrameSource ─► (mirror) ─► PoseTracker ─► BodyModel ─► GarmentRig ─► Renderer ─► Display
@@ -22,7 +24,9 @@ Camera ─► FrameSource ─► (mirror) ─► PoseTracker ─► BodyModel �
 | `body.py` | `BodyModel`: converts landmarks to the project coordinate system, metric measurements, yaw/facing, depth estimate, calibration |
 | `garments/` | Procedural generator, registry, texture builder, skin weights |
 | `render/` | moderngl renderer: video background, occluder proxies, garment pass, shaders |
-| `wardrobe/` | `WardrobeRepository` Protocol, Supabase + local-folder implementations, cache, background sync |
+| `wardrobe/` | `WardrobeRepository` Protocol, Supabase + local-folder implementations, cache, background sync. Turning synced items into photo garments: `docs/14_PHONE_TO_MIRROR.md` (not built yet) |
+| `reconstruct/` | Photos -> rigged `garment.glb` (`python -m tryon.reconstruct`); watches `data/wardrobe_inputs/` |
+| `depth_body.py`, `capture.py`, `fit_scores.py` | Body measurements from the Kinect depth (Windows only), snapshots (key S / Photo hand button), fit scores |
 | `platform/` | The ONLY place for OS-specific code (Windows backends, Pi specifics) |
 | `app.py` | Wires everything, owns threads, handles input (keyboard/mouse; gestures later) |
 

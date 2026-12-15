@@ -13,7 +13,7 @@ python scripts/download_models.py
 python scripts/check_env.py
 python scripts/check_gl.py
 ```
-3. Webcam: the code should use the DirectShow backend on Windows (`cv2.CAP_DSHOW`), which opens faster and is more reliable than the default for many webcams. Keep this inside `src/tryon/platform/`.
+3. Webcam: the code tries Media Foundation (`cv2.CAP_MSMF`) first and falls back to DirectShow (`cv2.CAP_DSHOW`). On the HP ZBook webcam at 1280x720, MSMF measured 30.5 FPS / 1.1 s to open vs DirectShow 20.2 FPS / 2.6 s (D-025). Keep this inside `src/tryon/platform/`.
 4. Hybrid graphics: the ZBook has Intel integrated graphics plus the NVIDIA T1000. For this project either is fine for rendering. If you want the NVIDIA GPU, set Python to "High performance" in Windows Settings > System > Display > Graphics.
 5. The T1000 has little VRAM, so do not plan on running large neural models locally. Use the cloud for the optional Phase 8.
 6. Test without a camera at any time with a video file: `python scripts/benchmark_pose.py --source assets/test_videos/walk.mp4`. Record one with your phone (person standing, turning slowly, raising arms) and put it in `assets/test_videos/`.

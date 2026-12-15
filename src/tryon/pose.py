@@ -3,7 +3,7 @@
 Contract (see docs/01 and docs/06):
     process(frame_rgb, timestamp_ms) -> PoseResult | None
 PoseResult holds image landmarks (normalized), world landmarks (meters), visibility and an optional
-segmentation mask. No other module may import mediapipe directly.
+segmentation mask. Only this module and segmentation.py (model wrappers) may import mediapipe.
 """
 
 from __future__ import annotations

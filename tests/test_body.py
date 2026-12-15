@@ -4,6 +4,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from tryon.body import (
     LEFT_ANKLE,
@@ -26,6 +27,7 @@ from tryon.body import (
     BodyModel,
     BodyProfile,
     BodyShape,
+    BodyState,
     blend_body_states,
     compute_focal_px,
     compute_raw_yaw,
@@ -34,6 +36,7 @@ from tryon.body import (
     estimate_depth_m,
     mp_world_to_project,
     predict_body_state,
+    profile_from_samples,
     unwrap_angle,
 )
 from tryon.pose import NUM_LANDMARKS, PoseResult
@@ -338,3 +341,117 @@ def test_body_measurements_are_confidence_weighted_and_plausible():
     assert math.isclose(measurements.shoulder_width_m, 0.46, abs_tol=0.01)
     assert math.isclose(measurements.hip_width_m, 0.34, abs_tol=0.01)
     assert measurements.chest_width_m > measurements.waist_width_m
+
+
+def _calibrate(poses, min_samples: int = 10):  # noqa: ANN001, ANN202
+    model = BodyModel()
+    cal = BodyCalibrator(duration_s=1.0, min_samples=min_samples, min_visibility=0.6, max_yaw_deg=20.0)
+    cal.start(0.0)
+    for i, pose in enumerate(poses):
+        state = model.update(pose, 1280, 720, i / 30.0)
+        assert state is not None
+        out = cal.update(state)
+        if out is not None:
+            return out, cal
+    return None, cal
+
+
+def test_calibration_at_a_laptop_needs_only_the_shoulders():
+    """Seated at a laptop: hips, knees, ankles and wrists are out of view. Calibration still works;
+    seen parts are measured, unseen parts follow the measured shoulders (not the old 'all joints')."""
+
+    def seated(i: int) -> PoseResult:
+        p = _synthetic_pose(shoulder_width_m=0.42, hip_width_m=0.32, torso_m=0.52, timestamp_ms=i * 33)
+        p.visibility[[LEFT_HIP, RIGHT_HIP, LEFT_KNEE, RIGHT_KNEE, LEFT_ANKLE, RIGHT_ANKLE]] = 0.1
+        p.visibility[[LEFT_WRIST, RIGHT_WRIST]] = 0.2
+        return p
+
+    profile, cal = _calibrate([seated(i) for i in range(40)])
+    assert profile is not None, cal.status_message
+    k = 0.42 / 0.38
+    assert math.isclose(profile.shoulder_width_m, 0.42, abs_tol=0.02)
+    assert math.isclose(profile.upper_arm_m, math.hypot(0.08, 0.30), abs_tol=0.02)  # elbows seen
+    assert math.isclose(profile.hip_width_m, 0.30 * k, abs_tol=1e-6)  # estimated, not the hidden joints
+    assert math.isclose(profile.thigh_m, 0.43 * k, abs_tol=1e-6)
+    assert math.isclose(profile.forearm_m, 0.25 * k, abs_tol=1e-6)
+    assert "estimated from shoulders" in cal.status_message and "forearm" in cal.status_message
+
+
+def test_calibration_uses_limbs_from_the_frames_they_are_seen_in():
+    def pose(i: int) -> PoseResult:
+        p = _synthetic_pose(shoulder_width_m=0.40, hip_width_m=0.30, torso_m=0.50, timestamp_ms=i * 33)
+        if i % 2:  # every other frame the hips drop out of view
+            p.visibility[[LEFT_HIP, RIGHT_HIP]] = 0.1
+        p.visibility[[RIGHT_ELBOW, RIGHT_WRIST]] = 0.1  # one arm hidden: the other side still counts
+        return p
+
+    profile, cal = _calibrate([pose(i) for i in range(40)])
+    assert profile is not None, cal.status_message
+    assert math.isclose(profile.hip_width_m, 0.30, abs_tol=0.02)
+    assert math.isclose(profile.torso_length_m, 0.50, abs_tol=0.02)
+    assert math.isclose(profile.forearm_m, math.hypot(0.04, 0.26), abs_tol=0.02)
+    assert "estimated" not in cal.status_message
+
+
+def test_calibration_still_fails_without_shoulders():
+    def no_shoulders(i: int) -> PoseResult:
+        p = _synthetic_pose(timestamp_ms=i * 33)
+        p.visibility[[LEFT_SHOULDER, RIGHT_SHOULDER]] = 0.2
+        return p
+
+    profile, cal = _calibrate([no_shoulders(i) for i in range(40)])
+    assert profile is None and "failed" in cal.status_message
+
+
+def test_calibration_corrects_a_shrunken_mediapipe_scale():
+    """Live case: seated close to the camera, every segment came out ~0.6x (shoulders 0.21 m)."""
+    samples = [
+        {
+            "shoulder_width_m": 0.21,
+            "hip_width_m": 0.12,
+            "torso_length_m": 0.43,
+            "upper_arm_m": 0.20,
+            "forearm_m": math.nan,
+            "thigh_m": math.nan,
+            "shin_m": math.nan,
+            "chest_width_ratio": 1.35,
+            "hip_width_ratio": 2.6,
+        }
+    ] * 20
+    profile, measured, estimated = profile_from_samples(samples)
+    scale = 0.28 / 0.21
+    assert math.isclose(profile.shoulder_width_m, 0.28, abs_tol=1e-6)
+    assert math.isclose(profile.torso_length_m, 0.43 * scale, abs_tol=1e-6)  # proportions kept
+    assert math.isclose(profile.upper_arm_m, 0.20 * scale, abs_tol=1e-6)
+    assert profile.hip_width_ratio == 1.0  # 2.6 is arms/lap, not hips
+    assert profile.chest_width_ratio == 1.35
+    assert any("scale corrected" in m for m in measured)
+    assert estimated == ["forearm", "thigh", "shin"]
+
+
+def _chest_state(mask: np.ndarray) -> BodyState:
+
+    joints = np.zeros((33, 2), np.float32)
+    joints[:, 0], joints[:, 1] = 320.0, 100.0
+    joints[LEFT_SHOULDER] = (370.0, 100.0)
+    joints[RIGHT_SHOULDER] = (270.0, 100.0)  # span 100 px
+    joints[LEFT_HIP] = (350.0, 300.0)
+    joints[RIGHT_HIP] = (290.0, 300.0)  # chest row = 100 + 0.3 * 200 = 160
+    st = BodyState.__new__(BodyState)
+    object.__setattr__(st, "mask", mask)
+    object.__setattr__(st, "image_joints_px", joints)
+    object.__setattr__(st, "frame_size_px", (640, 480))
+    return st
+
+
+def test_chest_ratio_ignores_arms_beside_the_body():
+    from tryon.body import _measure_mask_chest_ratio
+
+    mask = np.zeros((480, 640), np.uint8)
+    mask[100:320, 270:370] = 255  # torso 100 px = shoulder span -> ratio 1.0
+    mask[100:320, 240:262] = 255  # arms held a little away: separate outline runs
+    mask[100:320, 378:400] = 255
+    assert _measure_mask_chest_ratio(_chest_state(mask)) == pytest.approx(1.0, abs=0.03)
+    # arms pressed against the body (laptop): one run 160 px -> implausible, rejected not clipped
+    mask[100:320, 240:400] = 255
+    assert _measure_mask_chest_ratio(_chest_state(mask)) is None

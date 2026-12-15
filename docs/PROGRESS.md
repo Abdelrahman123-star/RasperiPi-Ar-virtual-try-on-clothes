@@ -1,7 +1,9 @@
 # PROGRESS (agent updates this at the end of every task)
 
 ## Current status
-- Phase: 6 (approved — ready for Phase 7: Raspberry Pi port, optimization and kiosk)
+- 2026-12-10 (latest): branch `hands-free-depth` holds Kinect depth, hands-free use, quality + gravity and Pi preparation. Not merged, not pushed. Waiting for the user's live checks (`docs/CHECK_WHEN_BACK.md`). Phases 7-9 need a Pi, a server decision and test users.
+- 2026-12-10: `main` includes phase 7b + Kinect capture (D-049). PC quality step with Kinect in progress; waiting for the user's garment photos and live test.
+- Phase: 7b garment reconstruction, branch `phase-7b-garment-reconstruction` (7a Stages 2-7 paused on `phase-7a-ar-realism`). Stage A approved. Stage B (T-shirt pipeline) implemented and tested on synthetic photos + in the AR app, waiting for real photos and approval.
 - Last approved phase: 6 (Wardrobe integration and outfits)
 
 ## Benchmarks (measured; append rows, never edit old ones)
@@ -29,6 +31,8 @@
 | 2026-12-05 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | synthetic (`benchmark_render.py --no-vsync --hidden`, PBR Option A) | 1280x720 | n/a | n/a | 6.24 (render) | 17.71 (render) | 122.8 | n/a | 366 frames; full glTF PBR (`baseColor` + `normalTexture` + `ORM`) + room-direction lighting; 92 tests pass |
 | 2026-12-05 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | synthetic (`benchmark_render.py --no-vsync --hidden`, Cloth+IBL+Shadows) | 1280x720 | n/a | n/a | 8.70 (render) | 12.16 (render) | 108.2 | n/a | 323 frames; 96-particle Verlet cloth cage + DQS + live 16x9 webcam IBL + dynamic bend wrinkles + soft contact shadows; 96 tests pass |
 | 2026-12-05 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | synthetic (`benchmark_render.py --no-vsync --hidden`, 4xMSAA+Phong+ACES) | 1280x720 | n/a | n/a | 11.21 (render) | 13.37 (render) | 88.6 | n/a | 264 frames; 4x MSAA + Phong subdivision (<4.5k->~14k verts) + UV-seam normal welding + cloth-calibrated ACES PBR; 96 tests pass |
+| 2026-12-10 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | Xbox 360 Kinect v1 (`tryon.app --source kinect`) | 640x480 (infer 256) | pose_landmarker_lite.task | 21.5 | 35.5 | 58.2 | 60.0 | n/a | 4 s live GL smoke test via direct `Kinect10.dll` ctypes wrapper (`src/tryon/platform/kinect_win.py`); zero extra deps/OBS |
+| 2026-12-10 | Windows AMD64 (HP ZBook G6, Intel UHD 630) | synthetic (`benchmark_render.py --no-vsync --hidden`, aspect viewport + fast-attack mask) | 1280x720 | n/a | n/a | 22.78 (render) | 33.30 (render) | 42.6 | n/a | 84 frames (shared iGPU while live app was open); verified 4:3 pillarbox viewport + clamped fast-attack person-mask shader |
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | synthetic (`benchmark_render.py --no-vsync --hidden`, Stage 0) | 1280x720 | n/a | n/a | 7.41 | 8.63 | 133.3 | n/a | 661 frames; current visual baseline, garments |
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | synthetic (`benchmark_render.py --vsync --hidden`, Stage 0) | 1280x720 | n/a | n/a | 7.03 | 12.59 | 129.1 | n/a | 641 frames; current visual baseline, garments |
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | synthetic (`benchmark_render.py --no-vsync --hidden --debug-limbs`, Stage 0) | 1280x720 | n/a | n/a | 5.32 | 6.39 | 184.0 | n/a | 909 frames; current visual baseline, debug limbs |
@@ -36,6 +40,13 @@
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | webcam `0` (`evaluate_fit.py`, Stage 0) | 1280x720 (infer 256) | pose_landmarker_lite.task | n/a | 10.9 | 12.6 | n/a | n/a | 197 evaluated; overlap 26.8%, spill 37.7%, shoulder error 133.1 px, jitter mean 8.16 px / p95 30.22 px, dropouts 0, facing flips 0 |
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | webcam `0` (`tryon.app --mode gl`, Stage 0) | 1280x720 (infer 256) | pose_landmarker_lite.task | 19.6 | 22.2 | 34.3 | 108.7 | n/a | 8 s live GL smoke test; local cache loaded 13 wardrobe items; read-only sync completed |
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | webcam `0` (`record_session.py`, Stage 0) | 1280x720 | pose_landmarker_lite.task | n/a | n/a | n/a | n/a | n/a | 898 frames, 893 detected; yaw -2.4..+79.0°, 0 flips, evaluator stability 100%; action segments were not labelled |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam `0` (`evaluate_segmentation.py`, live user, mode thread) | 1280x720 (infer 256, crop 256x256) | pose lite + selfie_multiclass_256x256 | 22.2 updates/s | 10.4 (pose) / 88.4 (class) | 11.8 (pose) / 96.1 (class) | n/a | n/a | label 2.2/2.8 ms; 255 of 503 class frames dropped (latest wins); RSS peak 401 MB; UNKNOWN 6.7%, conf 0.82, flicker 0.051 |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam `0` (`evaluate_segmentation.py`, live user, mode inline/3) | 1280x720 (infer 256) | pose lite + selfie_multiclass | 16.9 updates/s | 9.7 / 89.1 (class) | 10.8 / 95.8 (class) | n/a | n/a | pose gap p95 150 ms (stutter): inline schedule rejected |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam `0` (`tryon.app --standalone`, segmentation off, GIL 5 ms) | 1280x720 (infer 256) | pose lite | 20.2 | 21.7 | 29.8 | 143.2 | n/a | 25 s, person in frame; baseline for Stage 1 |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam `0` (`tryon.app --standalone --segmentation thread`, GIL 5 ms) | 1280x720 (infer 256) | pose lite + selfie_multiclass | 16.6 | 20.4 | 30.0 | 142.4 | n/a | label 33.4/53.7 ms: render thread starves inference thread (GIL) |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam `0` (`tryon.app --standalone`, segmentation off, GIL 0.5 ms) | 1280x720 (infer 256) | pose lite | 20.2 | 15.3 | 15.8 | 143.9 | n/a | switch interval alone speeds up existing pose inference |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam `0` (`tryon.app --standalone --segmentation thread`, GIL 0.5 ms) | 1280x720 (infer 256) | pose lite + selfie_multiclass | 20.3 | 15.2 | 17.0 | 140.2 | n/a | class 94/99 ms; label 4.9/8.4 ms; recommended configuration |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | recording `stage0_webcam_motion_20261206.mp4` (`compare_segmentation.py`) | 1280x720 (infer 256) | pose lite + selfie_multiclass | n/a | 81.0 (class) | 83.2 (class) | n/a | n/a | 448 frames; crop vs full frame: false person px turned 19.9% vs 39.2%, IoU 0.62 vs 0.53; front UNKNOWN 7.8% |
 
 ## Environment facts (fill in during Phase 0)
 - Laptop Python / pip freeze summary: Windows-11-10.0.26300-SP0, Python 3.12.5 (64bit, AMD64); `numpy==2.5.5`, `opencv-python==5.1.0.95`, `mediapipe==1.3.0`, `moderngl==5.13.0`, `glfw==2.11.0`, `pyyaml==6.0.4`, `pillow==13.0.0`, `python-dotenv==1.2.4`, `supabase==2.34.1`, `requests==2.34.2`; dev: `pytest==9.2.0`, `ruff==0.17.6`.
@@ -60,6 +71,23 @@
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | webcam `0` (`benchmark_pose.py`, Phase 7 visual changes) | 640x480 capture, infer 256 | pose_landmarker_lite.task | 9.9 | 11.3 | n/a | n/a | n/a | 100 frames, 92 detected |
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | webcam `0` (`tryon.app --mode gl`, Phase 7 visual changes) | 1280x720 (infer 256) | pose_landmarker_lite.task | 22.1 | 34.8 | 144.0 | 20.3 | n/a | 8 s live GL smoke test; 13 cached wardrobe items; no runtime failure |
 | 2026-12-06 | Windows AMD64 (Intel RaptorLake-S Mobile Graphics Controller) | webcam `0` (`evaluate_fit.py`, Phase 7 visual changes) | 1280x720 (infer 256) | pose_landmarker_lite.task | n/a | 11.4 | 13.1 | n/a | n/a | 200 evaluated; overlap 89.3%, spill 19.0%, shoulder error 48.3 px, jitter mean 1.70 px / p95 5.53 px, dropouts 0, facing flips 0 |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | Stage 0 recording (`tryon.app --halo-garment`, synthetic-photo T-shirt) | 1280x720 (infer 256) | pose_landmarker_lite.task | 30.2 | 21.4 | 28.4 | 124.9 | n/a | Stage B: 13,034-vert photo-reconstructed tee via HALO loader (load 18 ms); offscreen frame 4.19 ms p50 vs 2.68 ms without garment |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam (`tryon.app --halo-garment data/wardrobe/tshirt_001`, live user, ~90 s) | 1280x720 (infer 256) | pose_landmarker_lite.task | 20.2 | 21.2 | 29.6 | 144.0 | n/a | First real-photo T-shirt (15,000 verts, 29,260 tris, load 58 ms); scale = size-M estimate (no tape measurement) |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam MSMF (`tryon.app --halo-garment tshirt_001`, live user, ~6 min) | 1280x720 (infer 256) | pose_landmarker_lite.task | 29.5 | 20.4 | 32.8 | 141.3 | n/a | After D-025..D-027: pose 20.2 -> 29.5 FPS; no body 7.3 % of frames, fading 2.6 %; not calibrated (default body, tee 75 cm) |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam MSMF (`tryon.app --halo-garment tshirt_001`, live user, ~73 s) | 1280x720 (infer 256) | pose_landmarker_lite.task | 23.9 | 12.5 | 19.4 | 58.4 | n/a | After D-028..D-030: loop capped 60 FPS -> inference p50 20.4 -> 12.5 ms; auto-calibrated in 26 s (shoulder 0.31 m); tee 61.4 cm; body lost 0.1 %, fading 0.7 %; tee drawn 4234 / hidden 0 |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam MSMF (`tryon.app --halo-garment tshirt_001 --halo-garment jeans_001`, live user, ~2.3 min) | 1280x720 (infer 256) | pose_landmarker_lite.task | 18.7 | 11.0 | 12.5 | 58.4 | n/a | First full outfit (tee 12,482 + jeans 10,540 verts); auto-calibrated in 27 s (tee 60.2 cm, jeans 110.4 cm); body lost 2.0 %, fading 2.0 %; tee drawn 7902/0, jeans drawn 4788 / hidden 3114 (knees not visible); hip_width_ratio stayed 1.0 (mask-scale bug, fixed after) |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam MSMF (outfit tshirt_001 + jeans_001 after D-035, live user, ~1.7 min) | 1280x720 (infer 256) | pose_landmarker_lite.task | 24.4 | 9.8 | 11.1 | 58.5 | n/a | Jeans hidden 1350/5742 (23.5 %, was 39 %; hips out of view); tee 5742/0; body lost 4.8 %, fading 5.0 %; auto-calibration never succeeded (0/20 valid frames each try: wrists/elbows/hips not all visible), so the hip-outline fix is NOT yet verified live; pose FPS back to 24.4, so the 18.7 earlier was not caused by the second mesh |
+| 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam MSMF (groomed outfit, after D-036/D-037, live user, ~1.9 min) | 1280x720 (infer 256) | pose_landmarker_lite.task | 18.1 | 10.4 | 79.9 | n/a | n/a | Jeans drawn 6622 / hidden 169 (2.5 %, was 23.5-39 %); tee 6791/0; body lost 0.1 %, fading 0.3 %; auto-calibration failed all session (0/20 valid frames); B toggle not used; session ended with a traceback in the camera and render threads at cv2 calls (exception line filtered out of the log; looks like an external interrupt, not confirmed); render_fps not reported (0.0) |
+
+- 2026-12-08 Stage 0 third-party integration audit (AR-only, no Pi work): cloned FashionCraft, Softwear, Drakit0 Try-On and PBD_Taichi to `..\HALO-AR-References\` (outside this repo). Results in `docs/THIRD_PARTY_INTEGRATION_AUDIT.md`. PBD_Taichi has no license and `taichi` has no aarch64 wheel, so it was rejected; Softwear has no portable code; Drakit0 contributes the multiclass-segmenter idea; FashionCraft is usable only as an offline GUI tool. 3 of 5 GLBs are missing from `assets/LICENSES.md` (all CC-BY-4.0). No source code changed; no tests run because nothing executable changed. Waiting for approval of the integration plan.
+
+- 2026-12-08 Stage 1 (phase 7a) body segmentation: new `src/tryon/segmentation.py` (multiclass class model on a person crop in a latest-frame-wins thread + pose-guided, confidence-aware body-part map with UNKNOWN), app/CLI wiring (`--segmentation`, off by default), opt-in `runtime.gil_switch_interval_ms`, `scripts/evaluate_segmentation.py`, `scripts/compare_segmentation.py`, 36 new tests. Full report: `docs/INTEGRATION_IMPLEMENTATION_REPORT.md`. Quality gate: ruff clean, format clean, 139 passed, 2 failed (pre-existing on `main`, see below). Not connected to rendering yet (Stage 6).
+- Pre-existing failing tests on `main` (commit `c892e5a`), reproduced in a clean worktree: `test_wardrobe.py::test_category_registry_maps_phone_app_taxonomy[long_sleeved_dress-...]` (dress maps to `longsleeve`, test expects `tshirt`) and `test_category_registry_exposes_distinct_fitting_profiles` (expects fit category `dress`). Not touched in Stage 1.
+- Pre-existing performance issue found: the GL render loop (144 FPS) holds the GIL in `moderngl.Framebuffer.use` (~0.6 ms per call), starving the inference thread (pose infer ~21 ms in-app vs ~10 ms standalone). Opt-in mitigation `--gil-switch-ms 0.5` measured; renderer fix belongs to Stage 6.
+- `assets/LICENSES.md` still lacks the 3 CC-BY-4.0 GLBs found in the Stage 0 audit (planned for Stage 3).
+- 2026-12-08 Blender reference rig (tooling + docs only; no production code changed): `assets/blender/halo_reference_rig.{blend,glb}` + `_spec.json`, built by `scripts/blender/export_rig_spec.py` (reads `skeleton.py`) and `build_reference_rig.py` (Blender 5.2.3), checked by `verify_reference_rig.py` (PASS: 11 names match, heads <= 0.0005 mm, axes <= 0.011 deg, IBM err <= 1.2e-6) and `tests/test_reference_rig.py`. Guide: `docs/BLENDER_GARMENT_GUIDE.md`. Quality gate: ruff clean, format clean, 141 passed, 2 failed (same pre-existing wardrobe tests).
+- GLB loader does NOT support glTF skins: `skins`, `JOINTS_0`, `WEIGHTS_0` and inverse bind matrices are never read (accessor reader cannot parse MAT4); garments are refit and auto-skinned, never using `neck` or leg bones. Role detection matches substrings of the node path, so names containing "arm" (e.g. `Armature`, `Garment`) become sleeves (confirmed by probe). GLB bottoms are not supported. Not fixed (out of scope).
+- 2026-12-08 Garment reconstruction Stage A (research + architecture only, no production code): `docs/GARMENT_RECONSTRUCTION_ARCHITECTURE.md`. Cloned Clothware, AutoGarmentCode and the official GarmentCode (`korostele/garmentcode` does not exist) to `..\HALO-AR-References\`. Clothware: no root license, Py3.7/CUDA/PyTorch 1.10 stack. AutoGarmentCode `work/`: calls an OpenAI-compatible API (privacy violation) + SMPL tools. GarmentCode/pygarment 2.0.2 (MIT): installs on Py3.12/Windows in a separate scratch venv but pins numpy<2; T-shirt pattern 8 panels/16 stitches in 1.3 s, box mesh 7,175 verts in 0.56-2.0 s, crashes at 2 cm resolution, draping needs a CUDA Warp fork (not built). Proposed: local deterministic flat-lay-as-pattern reconstructor, no new dependencies for Stage B.
 
 ## Report template (use for every task)
 **What changed:**
@@ -67,3 +95,192 @@
 **What was NOT verified:**
 **Known limitations:**
 **Suggested next step:**
+
+## 2026-12-08 Garment reconstruction Stage B (T-shirt) - phase-7b
+- Added `src/tryon/reconstruct/` (photo checks, segmentation, back->front registration, landmarks, panel mesh, T-shirt wrap, inner shell/rims, atlas texture, analytic weights, GLB writer/reader, cloth sidecar, validation, pipeline, engine preview, CLI `python -m tryon.reconstruct <dir> [--chest-width-cm] [--try-on]`).
+- Added separate loader `src/tryon/garments/halo_loader.py` (name-mapped 11-bone skin, stored weights, photo atlas, layout + panel-hash checks, refit per BodyProfile). Generic `glb_loader.py` untouched.
+- `app.py`: `--halo-garment DIR` (replaces the top layer), opt-in `--screenshot-dir/--screenshot-every`.
+- Scripts: `make_synthetic_tshirt_inputs.py`, `evaluate_halo_garment.py`. Tests: `tests/test_reconstruct_tshirt.py` (7 tests incl. no-network check), fixture `tests/fixtures/synthetic_tshirt.py`.
+- `.gitignore`: `data/wardrobe/`, `data/test_inputs/`, `data/wardrobe_inputs/`, `*.blend1`.
+- Measured: build 2.1 s; load 18 ms / refit 37 ms; frame +1.5 ms on laptop; live 124.9 render FPS / 30.2 pose FPS. Synthetic accuracy: length 71.5/72 cm, neck drop 9.4/9 cm.
+- Quality gate: ruff check + format clean; pytest 148 passed, 2 failed (pre-existing `test_wardrobe.py` taxonomy failures, unrelated).
+- Open: no real photos tested yet; standing live webcam test with the user pending; shoulder ridge in side view; see docs/GARMENT_RECONSTRUCTION_STAGE_B_REPORT.md. Decisions D-022..D-024.
+
+## 2026-12-08 Stage B on the first real photo pair (data/test_inputs/tshirt_001)
+- Real flat-lay photos on a patterned carpet: the plain-background segmenter failed (carpet in the mask, shaded shirt removed); validation marked the item invalid. Added a textured-background mode (bilateral smoothing, garment seeds beyond the 98th percentile of border colour distance, GrabCut with border-only background seeds, close + open). Plain-background path unchanged.
+- Fixed zero normals where front/back meet at a fold (fallback to unwelded / horizontal normal); the pipeline now also accepts `front.jpg.jpeg`-style names.
+- Result `tshirt_001`: valid, outline IoU 0.95, build 3.4 s. Live webcam session ~90 s: render 144 FPS, pose 20.2 FPS. Scale is the size-M estimate (chest 52 cm -> length 82 cm, likely too large); armpit confidence 0.32 on the wearer-left side.
+- Deleted (user request): all of `data/recordings/` (Stage 0 video + landmark JSON, Stage 1 frames) and the AR screenshots made from that video. User photos and generated garments kept.
+- Open: user feedback from the live session; real chest measurement for scale; armpit landmark on fitted women's tees.
+
+## 2026-12-08 AR fixes after user feedback (D-025..D-027)
+- Webcam MSMF-first backend, fit-to-me garment sizing, top drawn with one visible shoulder, 0.6 s hold + 0.4 s fade, per-session visibility counts, screenshot option removed (no webcam data written by the app), script default to the deleted recording removed.
+- Live session (~6 min): pose 29.5 FPS (was 20.2), render 141 FPS, body lost in 7.3 % of frames, fading 2.6 %. The user did not calibrate, so the default body was used (tee 75 cm; 64 cm expected on a 0.32 m-shoulder profile).
+- Limitation of the counters: `hidden_low_vis` (26,932) counts all garment layers, including the pants hidden when hips/knees are out of view; per-layer counts are needed.
+- Next (approved direction "do everything right"): cap the render loop to 60 FPS (GIL starvation, PROGRESS 2026-12-08), then phase 7a realism stages (silhouette occlusion, lighting match, stability).
+
+## 2026-12-08 Landmark fit + auto-calibration live check (D-028..D-030)
+- Auto-calibration needed 5 attempts (26 s) before 20 valid frames (wrists/hips visibility >= 0.6); result in memory only: shoulder 0.31 m, hip 0.20 m, torso 0.48 m, upper arm 0.21 m, forearm 0.18 m. The tee was refitted to 61.4 cm (63.2 cm on the default body).
+- 60 FPS cap: render 58.4 FPS, pose inference p50 12.5 ms / p95 19.4 ms (was 20.4 / 32.8 at 141 FPS). Pose FPS 23.9 (camera-limited; 30.5 FPS measured in good light).
+- Tracking loss fell to 0.1 % no-body + 0.7 % fading (was 7.3 % + 2.6 %); the tee was never hidden by the visibility rule (4234 drawn / 0 hidden). The default pants were hidden in 33 % of frames (hips/knees out of view), which inflated the earlier hidden count.
+- Waiting for the user's visual feedback (fit at shoulders/hips, hand occluders with O toggle).
+
+## 2026-12-08 Jeans as the bottom of a full outfit (D-031..D-034)
+- What changed: trousers template (`reconstruct/trousers.py`); pipeline `reconstruct_garment()` with category auto-detection, photo names containing front/back (e.g. `Jeansfront.jpeg`), per-leg back-photo warp (`refine_back_rowwise`), texture-only fringe cleanup (`clean_texture_mask`), waist trim above the waistband corners; `validate_trousers` + a shared hole check; loader supports `jeans` (garment_type pants, layer 0, `fit_trousers_to_body`); `--halo-garment` can be repeated (bottom -> layer 0, top -> layer 1) with `layer_outfit` separation; CLI `--category`, `--waist-width-cm`, `--inseam-cm`, `--wear-with`; preview renders outfits; calibration measures `hip_width_ratio` from the person mask.
+- Bug fixed on the way: `mesh_outline` matched OpenCV's float32 Delaunay points with rounded float64 keys, so some lattice columns silently lost their triangles (holes, seen as a white zigzag on the jeans). Fixed by keying the float32 values; validation now fails any mesh with holes. The existing tshirt_001 had 0 hole edges (checked).
+- Real photos `data/test_inputs/jeans_001` (carpet background, no tape measurement -> fit_to_body): status valid, 10,540 verts / 19,716 tris, build 7.2 s (segmentation 4.5 s, textured mode). Measured flat (scale estimated from the default body hips): waist 29.2 cm, seat 48.4 cm, rise 38.6 cm (estimated, legs touch in the photo), inseam 81.5 cm. Back alignment IoU 0.867 affine -> 0.995 after the per-leg warp.
+- Tests: new `tests/test_reconstruct_trousers.py` (8 tests, synthetic jeans fixture). Full suite 158 passed, 2 failed: `test_wardrobe` long_sleeved_dress mapping, which fails the same way on the previous commit (not touched here). ruff check/format clean.
+- Known limits: ~20 hem vertices of one leg clamp onto the seam (ragged hem in the photo); white waistband label can show at the waist; the pants visibility rule needs both hips and one knee visible (stand back so knees are in view).
+- Live full-outfit session (row above): pose 18.7 FPS (23.9 in the tee-only session; not yet investigated whether the second mesh or the scene caused it), render 58.4 FPS, inference p50 11.0 ms.
+- Fixes after that session (D-035): (1) the person-outline measurements (hip_width_ratio and the older chest_width_ratio) guessed the mask scale from the farthest joint, but MediaPipe's mask is at inference resolution (256 px) while joints are in 1280x720 frame pixels, so they sampled the wrong place; BodyState now carries frame_size_px and both use it. (2) Pants/jeans are drawn whenever both hips are visible; knees below the frame are already posed hanging by the rig. Full suite 160 passed, same 2 old test_wardrobe failures.
+
+## 2026-12-08 Garment grooming, steps 1-2 of the approved plan (D-036, D-037)
+- What changed: `reconstruct/groom.py` (de-lighting, relief normal map, ORM); GLB stores normal/ORM/raw atlases (standard glTF material slots); loader `groomed=` switch; live **B** key toggles groomed/raw; pipeline `groom=True` (CLI `--no-groom`), `preview_raw.png` next to `preview.png`, `metadata.json["grooming"]` with metrics; background-palette edge cleanup for tops and bottoms; level waist trim.
+- Measured on the real photos: fabric lighting variation tee 6.2 % -> 2.0 % (front), jeans 45 % -> 21 % (front, gain clamped 0.6..1.7). Build: groom 0.24 s (tee) / 0.35 s (jeans); texture step +0.6 s for the k-means edge cleanup. Render (1280x720 offscreen, outfit, incl. readback): raw 16.3-17.6 ms, groomed 17.7-17.9 ms per frame. Texture data 4.4 -> 13.3 MB.
+- Tests: `tests/test_groom.py` (6). Full suite 166 passed, same 2 old test_wardrobe failures. Live check with the user not done yet.
+- Next (approved plan): step 3 tidy shape (outline smoothing, straight hems/cuffs/waistband, symmetry when close), step 4 finished edges (clean hem bands, label removal).
+
+## 2026-12-08 Switch between photo outfits with G; build every input folder (D-038)
+- What changed: `python -m tryon.reconstruct --all` builds every sub-folder of `data/test_inputs/` as `data/wardrobe/<folder name>/` (garment type from the folder name: tshirt/tee, jeans/trousers/pants; unknown names use outline detection; dress/jacket/coat/hoodie/skirt/shorts/shirt/... are reported "not supported yet"); a failing folder is reported and the others continue; unchanged items come from the cache. New `garments/halo_outfits.py` reads `data/wardrobe/outfits.json` (named lists of item folders; without the file every built item is its own outfit) and skips missing/invalid/unsupported items with a warning. `python -m tryon.app --mode gl --standalone --outfits`: G = next outfit (loaded on the key press only), B = groomed/raw. A photo item that fails to load is skipped instead of stopping the mirror.
+- User's folders: tshirt_001 and jeans_001 OK (rebuilt once because the cache key now includes the category; measurements identical, 0 hole edges). dress_011 and jacket_001 SKIP (no dress/jacket template). Also noticed: dress_011 front and back are the same file; jacket_001 photos are screenshots (close button on the front; the back shows a person wearing what looks like a different jacket).
+- Measured: outfit switch (load + fit + layer, CPU) 159-173 ms for T-shirt + jeans, 87-98 ms for jeans alone, so the picture pauses ~0.2 s on a G press (never per frame). 10 s live smoke run: render 58.5 FPS, pose 22.0 FPS, inference p50 11.9 ms, switch to outfit 2 worked, no errors. An outfit without a top shows the built-in demo top (existing fallback).
+- Tests: `tests/test_outfits.py` (19). Full suite 185 passed, same 2 old test_wardrobe failures; ruff check/format clean.
+- Open: dress and jacket templates (separate tasks, need usable photos: flat front + back of the same item, no UI overlays or people); grooming steps 3-4; calibration at the laptop webcam.
+
+## 2026-12-08 Photo garments are the default; new photos build automatically (D-039)
+- Photos moved (user request) from `data/test_inputs/` to `data/wardrobe_inputs/` (git-ignored; the location the architecture doc planned); checksums of all 8 photos identical after the move. `data/test_inputs/` is now only for synthetic test data.
+- `python -m tryon.app` (no flags) now shows the user's photo garments only: no demo/phone-wardrobe fallback layers are mixed in. `--demo` brings back the old demo mode; it is also used when there are no photo folders at all.
+- Automatic outfit rules (no JSON needed): tops (T-shirt, later jacket) are worn on the current bottom, a dress is worn alone, bottoms alone only if there is nothing else. G or 1 = next outfit, 2 = next bottom, B = groomed/raw. `data/wardrobe/outfits.json` stays an optional override (removed the one made in the previous step: it overrode these rules).
+- New photos: at start, if `data/wardrobe_inputs/` changed since the last build (file names/sizes/times + builder version, stored in `data/wardrobe/.inputs_signature.json`), `python -m tryon.reconstruct --all` runs first. While the mirror runs, `garments/input_watcher.py` checks every 5 s and, once the files stopped changing for one check, runs the same build as a separate lower-priority process (`platform.popen_low_priority`); finished items join the outfit list without a restart.
+- Measured: startup build check with nothing new 0.3 s; with an unchanged signature no build process at all. 15 s live run with the user's exact command: outfit T-shirt + jeans, render 58.1 FPS, pose 20.5 FPS, inference p50 12.5 ms. Live adding of a folder while running was tested with a unit test (real child process, fake build command), not with a real photo build in the live app.
+- Tests: `tests/test_outfits.py` 23. Full suite: 185 passed, 6 failed = the 2 old `test_wardrobe` failures + 4 `test_garments` failures caused by the 5 demo GLBs in `assets/garments/` being deleted in the working copy (not by this change; not committed; waiting for the user's decision).
+
+## 2026-12-08 Calibration that works at a laptop webcam (D-040)
+- Before: every calibration frame needed shoulders, elbows, wrists and hips at visibility >= 0.6, and thigh/shin were measured even from knees the camera could not see. At the laptop it failed for whole sessions.
+- Now: only both shoulders (and facing the camera) are required. Each other segment is measured from the frames where its joints are visible (limbs per side); a segment seen in < 5 frames is estimated from the measured shoulder width with average proportions. The status message lists measured vs estimated parts and is logged.
+- Plausibility guards: a shoulder-joint span outside 0.28-0.46 m rescales all measured lengths together (keeps proportions); an outline hip ratio outside 1.0-2.0 is ignored.
+- Live run 1 (before the guards): calibrated on the 2nd attempt (~10 s) but MediaPipe's scale was ~0.6x (shoulders 0.21 m, hips 0.12 m, hip ratio 2.6) -> tee shrank to x0.69. Live run 2 (with guards): calibrated on the 1st attempt, all 7 segments measured, shoulders 0.29 m (no correction needed), tee refitted 63.2 -> 61.6 cm, jeans 120.6 -> 105.5 cm; tracking lost 0.2 %, jeans drawn 1352/1444 frames, render 58.2 FPS, pose 23.5 FPS.
+- Tests: 4 new calibration tests in `tests/test_body.py`. Full suite 189 passed, 6 failed (2 old test_wardrobe + 4 test_garments from the deleted demo GLBs, unchanged).
+- Not verified: whether the fitted sizes match the user's real body (needs the user's eye / a tape measure).
+
+## 2026-12-08 Fix: T-shirt too big after calibration (D-041)
+- User report: the tee fit before calibration and was too big after. Cause: the calibrated chest_width_ratio was 1.35 in both live runs = the clip ceiling, because the outline row at chest height included the arms resting against the body. Now only the torso run is measured and implausible values are discarded. Test: `test_chest_ratio_ignores_arms_beside_the_body`. Live re-check of the fit by the user pending.
+- "G does not change the outfit": correct behaviour for a wardrobe with one wearable outfit (jacket/dress not buildable yet); next work adds jacket and dress templates.
+
+## 2026-12-08 Jacket and dress from photos; G now cycles 3 outfits (D-042..D-045)
+- Jacket (`category jacket`): the T-shirt template with long sleeves (sleeve weights already move from upper arm to forearm at the wearer's elbow distance). Two fixes made it work on the user's denim jacket: (1) orientation: the T-shirt rule turned it upside down (sleeves laid along the body); jackets now pick the view where the sleeve/body split rows are in the lower part (D-042); (2) landmarks: garment height is measured down the centre column, because the cuffs hang below the hem (T-shirt output unchanged except one sleeve 8.4 -> 8.6 cm). Outer layer 2 (+10 mm over a T-shirt when both are worn via outfits.json).
+- Dress (`reconstruct/dress.py`): one body tube from the outline (bodice + skirt, cap sleeves fold onto the shoulders); waist row on the wearer's waist, bust width fitted with 2 cm ease, the skirt compressed if the hem would go below the ankles; skirt weights follow the thighs at the sides (max 0.6), pelvis at the centre, max 2 bones per vertex. Refit at load time like the other items (D-043).
+- Shop photos smaller than 400 px are enlarged in memory (>= 250 px; file never changed) with a "texture is soft" warning; identical front/back photos are allowed with a warning (the user asked for this for the dress).
+- Two general fixes found on the dark dress: (1) the strict outline mesher dropped triangles on concave outline stretches (see-through notches, "white diamonds" on side seams; 12 of 225 outline edges on the synthetic dress); outline edges are now exempt from the midpoint test (D-044); (2) the texture mask now stops 2 px inside the outline (anti-aliased edge pixels showed white on black fabric) (D-045). All 4 items rebuilt: valid, 0 holes, measurements unchanged.
+- Results: jacket_001 valid (12,050 verts, sleeves 41.9/47.5 cm, low confidence on neckline/symmetry, white sherpa collar not segmented: it matches the beige carpet); dress_011 valid (14,528 verts, bust 50.4 / waist 37.3 / hem 90.9 cm flat, 142.9 cm long, back = front design). Outfit load on G: 115-140 ms (tops + jeans), 72 ms (dress). 30 s live run: outfits jacket+jeans / tshirt+jeans / dress, auto-calibrated (shoulder 0.30 m), render 58.0 FPS, pose 28.0 FPS, jacket drawn 1641/1641 tracked frames.
+- Tests: `tests/test_reconstruct_dress_jacket.py` (6, incl. a notch test that fails on the old mesher); `test_outfits.py` updated (dress/jacket are now supported). Full suite 198 passed, 6 failed (2 old test_wardrobe + 4 from the deleted demo GLBs).
+- Open: jacket collar/neck tips, sleeve length asymmetry; the dress skirt is a rigid tube with partial leg following (no cloth simulation); user's visual check of all three outfits and of the T-shirt size fix.
+
+## 2026-12-08 Fix: garments started at the face instead of the shoulders/neck (D-046, D-047)
+- User report: "all items start from my face". Measured in the bind pose (hip at 0, shoulder joints at 0.50 m, nose at +0.18 m above them): the top edge was +9.2 cm (T-shirt), +12.7 cm (dress, high neck) and +16.0 cm (jacket collar) above the shoulder joints, i.e. chin to mouth height. Causes: (1) the garment shoulder point was placed 5 cm above the pose shoulder landmark; (2) collars / high necklines rise another 4-11 cm above the shoulder point in the photos; (3) live, the spine bone scaled everything from mid-torso, so a clamped or wrong torso stretch (hips off-screen = guessed) moved the shoulder seam off the shoulders and stretched the collar upwards.
+- Fix: shoulder point 2.5 cm above the shoulder landmark; everything above it is squeezed (one smooth vertical scale) so no upper garment rises more than 6.5 cm above the shoulder joints (base of the neck) (D-046). Live rig: the spine bone's top end is pinned to the real shoulders; when either hip has visibility < 0.5 the hips are placed the calibrated torso length below the shoulders (direction kept) instead of trusting the guess (D-047). The bind skeleton is unchanged (reference rig tests still pass).
+- After (bind pose): top edge +6.5 cm for all three tops; centre-front neckline T-shirt +1.7 cm, jacket +4.6 cm, dress +6.4 cm. PIPELINE_VERSION 1 -> 2, so the app rebuilds the photo items once on next start; all 4 rebuilt: valid.
+- Live check: inconclusive. During the 15 s runs the webcam tracked a small/distant figure (shoulder span 28-67 px), not a person sitting at the laptop, so the numbers do not show the fix on the user's body. Needs the user's visual check.
+- Tests: `tests/test_neck_anchor.py` (4: collar squeeze, low necklines untouched, seam stays on the shoulders with a clamped stretch, guessed hips do not stretch the collar; the last two fail on the old rig). Full suite 202 passed, 6 failed (unchanged: 2 old test_wardrobe + 4 from the deleted demo GLBs).
+
+## 2026-12-08 Cleanup after removing the demo GLBs
+- The user removed the 5 imported demo GLBs from `assets/garments/` (commit 9cba98f) and wants them gone. `config/garments/{tshirt,longsleeve,jacket}.yaml` no longer point at them: demo mode uses the procedural garments (it already fell back to them with a warning). Procedural T-shirt ease 0.016 -> 0.024 m: without the sculpted GLB its waist sat 4 mm inside the procedural pants (`test_tshirt_layers_outside_pants_at_waist` caught it).
+- Removed the 3 tests that loaded those specific GLB files. The GLB import code (`glb_loader.py`) stays (Blender garments); it has no asset-based test until a licensed GLB is added.
+- Deleted (not in git): `.venv-1` (unused Python 3.14 venv containing only pip) and the empty `data/recordings/` and `data/test_inputs/` (scripts recreate them). Kept `.agent/workflows/`: README says it is the copy for older Antigravity versions.
+- Full suite 203 passed, 2 failed (the 2 old `test_wardrobe` failures, unchanged).
+
+## 2026-12-10 Merge into main and Kinect profile (D-049)
+**What changed:** `main` fast-forwarded to `phase-7b-garment-reconstruction`, then Kinect capture merged; fixed the 2 old `test_wardrobe` failures (long-sleeved dress profile, coat subtype); added `config/kinect.yaml` (640x480, FOV 62 nominal, 960x720 window). Not pushed.
+**Verified:** ruff check and format clean; pytest 214 passed, 1 skipped. 8 s `tryon.app --profile kinect --demo --standalone`: Kinect opened, render 58.2 FPS, pose 30.2 FPS, inference p50 16.8 / p95 20.3 ms. `benchmark_render.py --profile kinect --no-vsync --hidden`: 106.5 FPS, p50 8.52 / p95 13.15 ms (synthetic pose, procedural garments).
+**Not verified:** nobody was in front of the Kinect (0 of 456 frames had a body), so fit, K clipping and occlusion are untested on the merged code. No photo garments exist on this PC yet. Pi not tested.
+**Next step:** user adds front/back photos, recalibrates with the Kinect and reports what looks wrong.
+
+## 2026-12-10 Photo garments failed to build from bed photos (D-050)
+**What changed:** fallback cut-out in `reconstruct/images.py` + `tests/test_segment_clutter.py`.
+**Verified:** `tshirt_001` and `jeans_001` now build; 6 s Kinect run loaded and drew both (143 tracked frames), render 58.0 FPS, pose 30.1 FPS, inference p50 19.6 / p95 24.2 ms. ruff clean; pytest 216 passed, 1 skipped.
+**Not verified:** how the outfit looks on the user (no visual check).
+**Open (seen in preview renders):** ridge across the T-shirt chest; trousers lose most of the white side stripes and bulge at the hips; jeans front and back are the same photo; trouser cuffs are cut off in the photo.
+
+## 2026-12-10 Automatic wardrobe (docs/PLAN_AUTO_WARDROBE.md)
+**What changed:** one bad folder no longer stops the batch; removed or failed items are hidden; `REPORT.txt` + on-screen line; garments appear even if the app started empty; better cut-out when floor or other items show; stripes near edges kept better; armpit ridge and thigh bulge fixed; builder version 3.
+**Verified:** user photos: `jeans_001`, `tshirt_001`, `tshirt_003`, `tshirt_004` build and their previews were inspected. `tshirt_002` (long-sleeved sweatshirt) fails, also as a jacket. Kinect run (nobody in view): a copied folder was ready in 24 s while running, a removed one was no longer wearable; render 57.6 FPS, pose 29.9 FPS, inference p50 13.8 / p95 14.8 ms. ruff clean; pytest 221 passed, 1 skipped.
+**Not verified:** garments on a person; the on-screen line seen by eye; starting with an empty wardrobe (code only, no test); Raspberry Pi.
+**Open:** faint horizontal bands on light and printed shirts; colours look greyer than the photos (black jeans look navy); striped trousers still lose part of the stripe (24,157 of 63,611 bright pixels, was 45,420).
+
+## 2026-12-10 Sleeve glitch investigation (plan only, no code changed)
+Plan in `docs/PLAN_SLEEVES.md`. Found: saved body profile is implausible (torso 1.63 m); sleeve twist flips up to 145 deg with the arm toward the camera; 75 deg jump at the elbow visibility threshold. Synthetic poses only, not verified on live video.
+
+## 2026-12-10 Sleeve glitch fixes (docs/PLAN_SLEEVES.md, D-052)
+**Measured (synthetic poses):** worst frame-to-frame sleeve rotation with ~2 deg noise, arm toward camera: 145 -> 17 deg. Elbow visibility 0.46 -> 0.44: 75 -> 6 deg. Skeleton cost per frame 1.02 -> 0.55 ms. The bad saved profile is now ignored with a warning. Renders of six arm poses inspected.
+**Checks:** ruff clean; pytest 227 passed, 1 skipped. Clothes rebuilt (builder version 4): 4 of 5 wearable.
+**Live Kinect runs:** render 23.6 FPS, pose 14.7-18.6 FPS, lower than earlier today (57.6 / 29.9). The laptop was on battery; render benchmark (no vsync, hidden) still 105 FPS. Cause not confirmed: recheck on mains power.
+**Not verified:** sleeves on a person; Raspberry Pi.
+
+## 2026-12-10 Open neck fix from the user's live screenshot (D-053)
+**Seen by user:** hole across the stomach, inside of the shirt at the neck, person very close (hips out of view).
+**Fixed:** neck opening (builder version 5; inner shell and back faces hidden). Checked in renders and on the three T-shirt photos; ruff clean, pytest 229 passed, 1 skipped. 4 of 5 items wearable.
+**Not changed:** the stomach hole matches the arm cut-out (reproduced; gone with cut-outs off, key O). Needs the user's live check with O, standing further back.
+**Not verified:** on a person; Raspberry Pi.
+
+## 2026-12-10 Plan: hands-free use and Kinect depth (docs/PLAN_HANDS_FREE_DEPTH.md, no code changed)
+Probe: colour 30.2 FPS + depth 29.3 FPS at 640x480; depth-to-colour mapping 1.7 ms; only 18 % of pixels valid (0.80-1.00 m) in an uncontrolled scene, so a 2 m test is still needed. Waiting for approval. Physics/quality plan to follow separately.
+
+## 2026-12-10 Hands-free plan, step 1: Kinect depth (branch hands-free-depth, D-054)
+**Built:** depth capture lined up with colour; `scripts/check_depth.py` (live check, saves nothing). pytest 233 passed, 1 skipped; ruff clean.
+**Measured (laptop on battery):** app before 57.9 render / 29.0-30.1 pose FPS, with depth 58.3 / 30.0-30.1. Lining up costs 1.4 ms per depth frame in the capture thread, plus the SDK mapping.
+**Not passed yet:** the 90 % body-coverage mark. With the person about 0.87 m away only 2-4 % of the body had depth (the sensor starts at about 0.8 m); farthest reading seen 1.26 m. Needs the user's test at about 2 m.
+
+**Step 1 passed (user's test, 2026-12-10):** body with depth 95 % (pass mark 90 %) at a median 2.38 m, 706 measured frames, farthest reading 3.98 m. At 0.6-0.87 m it was only 2-4 %. The tool's own 20.7 frames/s is its loop speed, not the camera's. Whether the colour overlay sat exactly on the body was not reported.
+
+## 2026-12-10 Hands-free plan, step 2: "where to stand" messages
+**Built:** `src/tryon/guide.py` (step back / come closer / move left or right / show your hips / hold still / perfect), distance from depth when there is one, large text on the mirror; `guide.enabled` in config. pytest 251 passed, 1 skipped; ruff clean. Banner costs 0.15 ms per frame.
+**Live runs (2 x 20 s):** render 58.0 / 58.1 FPS, pose 29.9 / 30.2 FPS. Two automatic measurements gave torso 0.43 m and 0.60 m: auto-calibration still starts in any position (step 3).
+**Not verified:** the messages have not been checked by the user on screen.
+
+## 2026-12-10 Hands-free plan, step 3: automatic measuring (D-055)
+**Built:** after "Hold still" a 3 s countdown measures each new person with real depth distances (colour estimate as fallback); no C key.
+**Live runs (2 x 25 s):** measured with depth: shoulders 32 / 31 cm, torso 45 / 49 cm, hips 15 / 17 cm, upper arm 24 / 25 cm. Render 57.9 / 51.1 FPS, pose 30.0 / 28.5.
+**Not verified:** the 3 cm tape-measure pass mark. Hip numbers look low: they are the distance between the tracker's hip points, not the width of the body.
+
+## 2026-12-10 Hands-free plan, step 4: real arms in front using depth (D-056)
+pytest 261 passed, 1 skipped; ruff clean. Live runs (2 x 25 s): render 57.6 / 58.1 FPS, pose 30.1 / 30.0. Arm mask 1.6 ms per camera frame (laptop).
+**Not verified:** how it looks on a person (the user was away). Check: arms across the stomach, a hand on the chest, arms at the sides.
+
+## 2026-12-10 Hands-free plan, step 5: change clothes by hand (D-057)
+pytest 265 passed, 1 skipped; ruff clean. Live run: render 58.0 FPS, pose 29.8.
+**Not verified:** the "9 of 10 presses, no accidental change in 2 minutes" pass mark (needs a person). With one pair of jeans only the "Next" button is shown.
+
+## 2026-12-10 Physics and quality plan (docs/PLAN_PHYSICS_QUALITY.md, D-058, D-059)
+- Colour on a flat test pose, photo vs screen (RGB): blue 48,72,96 -> 47,69,89 (before 64,87,105); black 24,32,40 -> 27,34,42 (before 40,48,57); pink 162,145,145 -> 153,139,137; jeans 30,36,44 -> 29,34,41.
+- Torso surface ripple (normal-picture column std) pink 2.0 -> 0.7, black 1.1 -> 0.5, blue 1.1 -> 1.0. Sleeve stripes gone.
+- Gravity visible with arms held out, none with arms down. render_frame 2.5 ms (offscreen, laptop). pytest 268 passed, 1 skipped.
+- One test threshold changed (white clothes on near-white background now differ by less).
+**Not verified:** how any of this looks on a real body.
+
+## 2026-12-10 Raspberry Pi preparation (no Pi available, D-060)
+OpenGL 3.1 + GLSL 1.40 path renders correctly when forced on the laptop. aarch64 wheels exist for all pins except `moderngl` 5.13.0 (compile on the Pi). Autostart files added, untested. Phase 7 is **not** done: its DoD needs the device.
+
+Note on speed measurements this night: after the PC sat idle, vsync dropped to 24 FPS even for an empty window (11,000 FPS with vsync off), so the 23.5 FPS live runs after 23:25 measure Windows throttling, not the app. Last runs with an active screen: 58.0 render / 29.8 pose.
+
+## 2026-12-14 Calculated-fit plan, step 1: sleeve holes (D-061, docs/PLAN_CALCULATED_FIT.md)
+Cut-out pixels inside the sleeve on the reproduced pose, before -> after: tshirt_001 556/359 -> 0/0, tshirt_003 1139/429 -> 0/0, tshirt_004 2916/766 -> 0/0 (arms at 20/75 degrees). pytest 276 passed, 1 skipped. Live run: render 57.9 FPS, pose 30.0.
+**Not verified:** on the user's body.
+
+## 2026-12-14 Calculated-fit plan, steps 2-6 (D-062..D-066)
+pytest 289 passed, 1 skipped; ruff clean. Sleeve holes still 0 on all three shirts. Simulated bodies: chest 30/30 cm and 43/44 cm (measured/true), neck 10/10 and 13/14, half depth 9/9 and 12/14. Arm mask cost 3.0 ms per camera frame. Live: 58.3 FPS render, 30.0 pose.
+Collar: the dark jagged lines in the user's screenshot were **not reproduced**; a rim shading defect was fixed (stray dark pixels in a bright test room 4 -> 0).
+**Not verified on a person:** in the live runs the user was too close for the sensor, so measuring from depth and the depth arm cut-out never ran on them. Snapshot key S not pressed by anyone yet.
+
+## 2026-12-14 "Photo" hand button (D-067)
+Hold a hand on "Photo", take a pose, the frame is saved after 5 s. Tested without a person pressing it.
+
+## 2026-12-14 First snapshots on the user (5 usable)
+Fit is poor. Measured: sleeve vertices follow the arm at most 61% (raised arms leave the sleeves behind); body reaches 6-7 cm above the shoulder joint, the shirts 3-5 cm; chest depth measured 30 cm but 23-26 cm in side views; arm cut edges are stair-stepped in side views. Fit scores (coverage, holes) did not catch any of this.
+Fixed: replay_capture.py drew every snapshot over the first one's background. Fixes to the fit are proposed, not started.
+
+## 2026-12-15 Fit fixes from real snapshots (D-068, D-069)
+Same 5 snapshots, old -> new: sleeve on arm in front views 6-38% -> 91-100%; bare shoulder top 27-41% -> 11-15%; side view cut-out has no sliver from the hidden arm. pytest 295 passed, 1 skipped; live 58.3 FPS render, 30.1 pose; arm cut-out 3.2 ms per camera frame.
+Open: some shoulder still shows; sleeves look short on raised arms; chest-depth side reading not yet seen live.
+
+## 2026-12-15 Phone app to mirror (documentation only, D-070)
+Read the sync code and the local cache (13 items from the phone app). Findings: sync works but its items never become photo garments; the phone app gives one crop, the builder wants two; 5 of 13 crops are under 400 px; 9 of 13 have a garment template, 5 of 13 are also big enough to build. One real crop built into a valid shirt in 4.3 s (back shows the front print). Written: `docs/14_PHONE_TO_MIRROR.md`; updated 00, 01, 02, 05, 09, 12, SCHEMA_NOTES, README, security rule. Not built, not run on a Pi.

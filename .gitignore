@@ -7,7 +7,15 @@ __pycache__/
 config/local.yaml
 models/*.task
 models/*.onnx
+models/*.tflite
 data/recordings/
 data/cache/
 assets/test_videos/*.mp4
 *.egg-info/
+# Private wardrobe data: user photos and garments generated from them (never commit)
+data/wardrobe/
+data/test_inputs/
+data/wardrobe_inputs/
+data/captures/
+# Blender auto-backups
+*.blend1

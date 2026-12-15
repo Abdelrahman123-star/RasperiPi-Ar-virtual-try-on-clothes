@@ -5,36 +5,79 @@ from __future__ import annotations
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 
 import cv2
 import moderngl
 import numpy as np
 
 from tryon.body import (
+    LEFT_ELBOW,
     LEFT_HIP,
-    LEFT_KNEE,
     LEFT_SHOULDER,
+    RIGHT_ELBOW,
     RIGHT_HIP,
-    RIGHT_KNEE,
     RIGHT_SHOULDER,
     BodyProfile,
     BodyShape,
 )
 from tryon.garments.cloth_sim import CLOTH_RINGS, CLOTH_SEGS, ClothProxySim, compute_arm_bend_factors
-from tryon.garments.mesh import GarmentMesh
-from tryon.garments.skeleton import MAX_SHADER_BONES, GarmentRig, default_body_profile
+from tryon.garments.mesh import GarmentMesh, fabric_softness
+from tryon.garments.skeleton import MAX_SHADER_BONES, GarmentRig, default_body_profile, sleeve_end_fraction
 from tryon.garments.textures import MAX_TEXTURE_SIZE, GarmentTexture
 from tryon.render.camera_math import to_gl_matrix_array
+from tryon.render.shader_source import SHADER_DIR, load_shader
 
 GarmentInput = (
     tuple[GarmentMesh, tuple[float, float, float]]
     | tuple[GarmentMesh, tuple[float, float, float], GarmentTexture | None]
 )
 
-SHADER_DIR = Path(__file__).resolve().parent / "shaders"
 _LIGHT_DIR = (0.25, 0.65, 0.72)
 _MIN_VIS = 0.30
+_MASK_RELEASE_DECAY = 0.45
+
+
+def hang_directions(joints_cam: np.ndarray, vis: np.ndarray) -> list[tuple[float, float, float]]:
+    """Unit directions of the left and right upper arm and of the torso (hips to shoulders).
+
+    A part that is not clearly visible gets the neutral direction (arm hanging, torso upright), so a
+    guessed joint never makes cloth move.
+    """
+    down, up = np.array([0.0, -1.0, 0.0]), np.array([0.0, 1.0, 0.0])
+    out = []
+    for shoulder, elbow in ((LEFT_SHOULDER, LEFT_ELBOW), (RIGHT_SHOULDER, RIGHT_ELBOW)):
+        v = joints_cam[elbow] - joints_cam[shoulder]
+        out.append(_unit(v, down) if min(vis[shoulder], vis[elbow]) >= 0.5 else down)
+    ids = [LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP]
+    torso = (joints_cam[ids[:2]].sum(axis=0) - joints_cam[ids[2:]].sum(axis=0)) / 2
+    out.append(_unit(torso, up) if min(vis[i] for i in ids) >= 0.5 else up)
+    return [(float(v[0]), float(v[1]), float(v[2])) for v in out]
+
+
+def _unit(v: np.ndarray, fallback: np.ndarray) -> np.ndarray:
+    n = float(np.linalg.norm(v))
+    return v / n if n > 1e-4 else fallback
+
+
+def smooth_person_mask(
+    mask: np.ndarray,
+    prev_smooth: np.ndarray | None,
+    kernel: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Dilate, lightly feather, and apply fast-attack/gentle-release temporal smoothing.
+
+    Fast attack (``maximum(blurred, decay * prev)``) prevents the mask from lagging behind
+    the forward-predicted garment and slicing the leading edge during movement.
+    """
+    arr_u8 = np.ascontiguousarray(mask, dtype=np.uint8)
+    dilated = cv2.dilate(arr_u8, kernel, iterations=1)
+    blurred = cv2.GaussianBlur(dilated, (3, 3), 0.9).astype(np.float32)
+    if prev_smooth is None or prev_smooth.shape != blurred.shape:
+        smooth = blurred
+    else:
+        smooth = np.maximum(blurred, _MASK_RELEASE_DECAY * prev_smooth)
+    out_u8 = np.ascontiguousarray(np.clip(smooth, 0.0, 255.0), dtype=np.uint8)
+    return smooth, out_u8
 
 
 @dataclass
@@ -51,6 +94,7 @@ class _GpuGarment:
     tex_bytes: int = 0
     y_min: float = -0.1
     y_max: float = 0.5
+    sleeve_end: float = 0.0
 
     def release(self) -> None:
         self.vao.release()
@@ -70,16 +114,20 @@ class GarmentRenderPass:
     def __init__(self, ctx: moderngl.Context) -> None:
         self._ctx = ctx
         self._prog = ctx.program(
-            vertex_shader=(SHADER_DIR / "garment.vert").read_text(encoding="utf-8"),
-            fragment_shader=(SHADER_DIR / "garment.frag").read_text(encoding="utf-8"),
+            vertex_shader=load_shader("garment.vert", ctx.version_code, SHADER_DIR),
+            fragment_shader=load_shader("garment.frag", ctx.version_code, SHADER_DIR),
         )
         self._items: list[_GpuGarment] = []
+        # Diagnostics for the session summary, per garment type: draws vs skips (part not visible).
+        self.draw_counts: dict[str, list[int]] = {}
         self._rig = GarmentRig(default_body_profile())
         self._mask_tex: moderngl.Texture | None = None
+        self._front_tex: moderngl.Texture | None = None
+        self.use_front_mask = False
         self._mask_size: tuple[int, int] = (0, 0)
         self._last_mask_id: int = -1
         self._smooth_mask: np.ndarray | None = None
-        self._mask_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        self._mask_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
         # Lightweight 8x12 Verlet proxy-cage cloth simulator uploaded as a tiny 12x8 RGB32F texture.
         self._cloth_sim = ClothProxySim(rings=CLOTH_RINGS, segs=CLOTH_SEGS)
         self._cloth_tex = ctx.texture((CLOTH_SEGS, CLOTH_RINGS), 3, dtype="f4")
@@ -91,6 +139,11 @@ class GarmentRenderPass:
     @property
     def garment_count(self) -> int:
         return len(self._items)
+
+    @property
+    def sleeve_end(self) -> float:
+        """Where the longest worn sleeve stops, in upper-arm lengths from the shoulder."""
+        return max((item.sleeve_end for item in self._items), default=0.0)
 
     @property
     def has_long_sleeves(self) -> bool:
@@ -174,6 +227,9 @@ class GarmentRenderPass:
                     tex_bytes=tex_bytes,
                     y_min=float(mesh.positions[:, 1].min()),
                     y_max=float(mesh.positions[:, 1].max()),
+                    sleeve_end=sleeve_end_fraction(
+                        mesh.positions, mesh.bone_ids, mesh.bone_weights, profile, mesh.bind_arm_angle_deg
+                    ),
                 )
             )
 
@@ -184,10 +240,13 @@ class GarmentRenderPass:
 
     def _should_draw(self, garment_type: str, vis: np.ndarray) -> bool:
         if garment_type in ("pants", "shorts"):
-            hips_ok = min(float(vis[LEFT_HIP]), float(vis[RIGHT_HIP])) >= 0.45
-            knees_ok = max(float(vis[LEFT_KNEE]), float(vis[RIGHT_KNEE])) >= 0.35
-            return hips_ok and knees_ok
-        return min(float(vis[LEFT_SHOULDER]), float(vis[RIGHT_SHOULDER])) >= _MIN_VIS
+            # Hips are enough: knees below the frame (close to a laptop camera) are posed hanging
+            # straight down by GarmentRig._sanitize_low_vis_limbs. Requiring a visible knee hid the
+            # jeans in 39 % of frames of a live session.
+            return min(float(vis[LEFT_HIP]), float(vis[RIGHT_HIP])) >= 0.45
+        # One clearly visible shoulder is enough: when the user turns sideways the far shoulder is
+        # hidden behind the body and its visibility drops, which used to erase the whole top.
+        return max(float(vis[LEFT_SHOULDER]), float(vis[RIGHT_SHOULDER])) >= _MIN_VIS
 
     def _upload_mask(self, mask: np.ndarray | None) -> bool:
         if mask is None or mask.ndim != 2 or mask.size == 0:
@@ -196,25 +255,36 @@ class GarmentRenderPass:
         if self._mask_tex is None or self._mask_size != (mw, mh):
             if self._mask_tex is not None:
                 self._mask_tex.release()
-            self._mask_tex = self._ctx.texture((mw, mh), 1)
+            self._mask_tex = self._ctx.texture((mw, mh), 1, alignment=1)
             self._mask_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+            self._mask_tex.repeat_x = False
+            self._mask_tex.repeat_y = False
             self._mask_size = (mw, mh)
             self._last_mask_id = -1
         mid = id(mask)
         if mid != self._last_mask_id:
-            # Dilate slightly (loose garment room), soften edges, and apply temporal EMA
-            # so MediaPipe's low-res 256x144 segmentation mask never blinks along shirt edges.
-            arr_u8 = np.ascontiguousarray(mask, dtype=np.uint8)
-            dilated = cv2.dilate(arr_u8, self._mask_kernel, iterations=1)
-            blurred = cv2.GaussianBlur(dilated, (5, 5), 1.4).astype(np.float32)
-            if self._smooth_mask is None or self._smooth_mask.shape != blurred.shape:
-                self._smooth_mask = blurred
-            else:
-                self._smooth_mask = 0.72 * self._smooth_mask + 0.28 * blurred
-            out_u8 = np.ascontiguousarray(np.clip(self._smooth_mask, 0.0, 255.0), dtype=np.uint8)
+            self._smooth_mask, out_u8 = smooth_person_mask(mask, self._smooth_mask, self._mask_kernel)
             self._mask_tex.write(out_u8.tobytes())
             self._last_mask_id = mid
         return True
+
+    def reset_motion(self) -> None:
+        self._cloth_sim.reset()
+
+    def set_front_mask(self, mask: np.ndarray | None) -> None:
+        """Pixels where a real arm/hand is in front (from depth); None = no information."""
+        self.use_front_mask = mask is not None
+        if mask is None:
+            return
+        h, w = mask.shape
+        if self._front_tex is None or self._front_tex.size != (w, h):
+            if self._front_tex is not None:
+                self._front_tex.release()
+            self._front_tex = self._ctx.texture((w, h), 1, alignment=1)
+            self._front_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+            self._front_tex.repeat_x = False
+            self._front_tex.repeat_y = False
+        self._front_tex.write(np.ascontiguousarray(mask).tobytes())
 
     def render(
         self,
@@ -244,6 +314,13 @@ class GarmentRenderPass:
         else:
             self._prog["u_use_mask"].value = 0.0
 
+        if self.use_front_mask and self._front_tex is not None:
+            self._front_tex.use(location=7)
+            self._prog["u_front_mask"].value = 7
+            self._prog["u_use_front"].value = 1.0
+        else:
+            self._prog["u_use_front"].value = 0.0
+
         # Step 96-particle Verlet cloth cage (<0.5 ms) and upload tiny 1.1 KB displacement grid.
         cloth_disp = self._cloth_sim.step(joints_cam, time.perf_counter())
         self._cloth_tex.write(np.ascontiguousarray(cloth_disp, dtype=np.float32).tobytes())
@@ -266,15 +343,23 @@ class GarmentRenderPass:
         self._prog["u_white_ceil"].value = float(white_ceil)
         self._prog["u_frame_seed"].value = float(frame_seed)
         self._prog["u_bend_factors"].value = compute_arm_bend_factors(joints_cam, vis)
+        for name, value in zip(
+            ("u_arm_l", "u_arm_r", "u_torso_up"), hang_directions(joints_cam, vis), strict=True
+        ):
+            self._prog[name].value = value
 
         for item in self._items:
+            counts = self.draw_counts.setdefault(item.mesh.garment_type, [0, 0])
             if not self._should_draw(item.mesh.garment_type, vis):
+                counts[1] += 1
                 continue
+            counts[0] += 1
             skin_mats = item.rig.compute_skin_matrices(joints_cam, visibility=vis)
             self._prog["u_bones"].write(to_gl_matrix_array(skin_mats, pad_to=MAX_SHADER_BONES))
             self._prog["u_color"].value = item.color
             self._prog["u_hem_y_bounds"].value = (item.y_min, item.y_max)
             self._prog["u_use_cloth"].value = 1.0 if item.mesh.layer > 0 else 0.0
+            self._prog["u_softness"].value = fabric_softness(item.mesh.garment_type)
             if body_shape is not None and item.mesh.garment_type not in ("pants", "shorts"):
                 self._prog["u_shape"].value = (
                     body_shape.chest_scale,
@@ -313,5 +398,8 @@ class GarmentRenderPass:
         if self._mask_tex is not None:
             self._mask_tex.release()
             self._mask_tex = None
+        if self._front_tex is not None:
+            self._front_tex.release()
+            self._front_tex = None
         self._cloth_tex.release()
         self._prog.release()

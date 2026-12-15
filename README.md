@@ -12,7 +12,7 @@ Real-time AR try-on: camera -> body tracking -> 3D garments from your Supabase w
 - `AGENTS.md` / `GEMINI.md` — mission + non-negotiable rules (always active)
 - `.agents/rules/` — detailed rules (style, performance budget, geometry, security, testing, garments)
 - `.agents/workflows/` — repeatable procedures
-- `docs/` — brief, architecture, roadmap, setup guides, algorithms, risks, references, progress log
+- `docs/` — brief, architecture, roadmap, setup guides, algorithms, risks, references, progress log; `docs/14_PHONE_TO_MIRROR.md` = how phone-app clothes reach the mirror
 - `src/tryon/` — package (camera, config, filters, platform are implemented; the rest are stubs for later phases)
 - `scripts/` — environment check, OpenGL probe, model download, pose benchmark
 - `config/` — YAML profiles (`default`, `laptop`, `pi`; create `local.yaml` for personal overrides)
@@ -20,7 +20,7 @@ Real-time AR try-on: camera -> body tracking -> 3D garments from your Supabase w
 
 ## Quick start (Windows, PowerShell)
 ```powershell
-py -3.11 -m venv .venv ; .\.venv\Scripts\Activate.ps1
+py -3.12 -m venv .venv ; .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt -r requirements-dev.txt ; pip install -e .
 python scripts/download_models.py ; python scripts/check_env.py ; python scripts/check_gl.py
 pytest -q
@@ -28,4 +28,10 @@ pytest -q
 Full guides: `docs/04_SETUP_WINDOWS.md`, `docs/05_SETUP_RASPBERRY_PI.md`.
 
 ## Status
-See `docs/PROGRESS.md`. Phase 0 is next.
+See `docs/PROGRESS.md`. Phases 0-6 are approved; what still needs testing is in `docs/CHECK_WHEN_BACK.md`.
+
+## Run the mirror with a Kinect v1
+```powershell
+python -m tryon.app --profile kinect
+```
+Stand 2-2.5 m away: it tells you where to stand and measures you by itself. Hold a hand on an on-screen button to change clothes.

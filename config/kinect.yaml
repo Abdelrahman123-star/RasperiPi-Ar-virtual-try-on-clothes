@@ -1,0 +1,13 @@
+# Windows laptop + Xbox 360 Kinect v1. Run: python -m tryon.app --profile kinect
+camera:
+  source: kinect
+  depth: true              # Kinect depth sensor (Windows only)
+  width: 640               # the Kinect driver in platform/kinect_win.py delivers 640x480 only
+  height: 480
+  fov_horizontal_deg: 62   # Kinect v1 colour camera (nominal; not calibrated on this unit)
+render:
+  width: 960               # 4:3 window, so there are no black side bars
+  height: 720
+  target_fps: 60
+guide:
+  dress_only_with_hips: true  # a mirror sees the whole person; never dress guessed hips

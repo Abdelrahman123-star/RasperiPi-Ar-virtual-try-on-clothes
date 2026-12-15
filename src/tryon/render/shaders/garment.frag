@@ -7,6 +7,8 @@ uniform vec3 u_ambient_tint;
 uniform vec3 u_light_dir;
 uniform sampler2D u_person_mask;
 uniform float u_use_mask;
+uniform sampler2D u_front_mask;  // real arm/hand pixels (from depth)
+uniform float u_use_front;
 uniform sampler2D u_albedo_tex;
 uniform float u_has_tex;
 uniform sampler2D u_normal_tex;
@@ -48,12 +50,40 @@ vec3 perturb_normal(vec3 geom_n, vec3 view_dir, vec2 uv) {
 }
 
 void main() {
+    // The inside of a worn garment is filled by the body, so never paint it: the real neck and arms
+    // show through the openings instead of the dark inside of the back panel.
+    if (!gl_FrontFacing) {
+        discard;
+    }
+
+    // Optional soft person-mask silhouette clipping (prevents garment spill outside the body).
+    float mask_alpha = 1.0;
+    if (u_use_mask > 0.5) {
+        vec2 ndc = v_clip_pos.xy / max(v_clip_pos.w, 1e-5);
+        vec2 screen_uv = clamp(vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5), vec2(0.0), vec2(1.0));
+        float person_m = texture(u_person_mask, screen_uv).r;
+        mask_alpha = smoothstep(0.22, 0.48, person_m);
+        if (mask_alpha < 0.05) {
+            discard;
+        }
+    }
+
+    // The depth sensor saw a real arm or hand in front here: leave the video showing.
+    if (u_use_front > 0.5) {
+        vec2 ndc = v_clip_pos.xy / max(v_clip_pos.w, 1e-5);
+        vec2 screen_uv = clamp(vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5), vec2(0.0), vec2(1.0));
+        mask_alpha *= 1.0 - smoothstep(0.35, 0.65, texture(u_front_mask, screen_uv).r);
+        if (mask_alpha < 0.05) {
+            discard;
+        }
+    }
+
     // Soft skin contact-shadow pre-pass: casts a gentle dark rim around collar, cuffs, and hem.
     if (u_shadow_pass > 0.5) {
-        vec3 gn = normalize(gl_FrontFacing ? v_normal : -v_normal);
+        vec3 gn = normalize(v_normal);
         vec3 vd = normalize(-v_view_pos);
         float rim = 1.0 - clamp(dot(gn, vd), 0.0, 1.0);
-        float shadow_a = smoothstep(0.25, 0.85, rim) * 0.26 * u_alpha;
+        float shadow_a = smoothstep(0.25, 0.85, rim) * 0.26 * u_alpha * mask_alpha;
         if (shadow_a < 0.01) {
             discard;
         }
@@ -61,22 +91,9 @@ void main() {
         return;
     }
 
-    // Optional soft person-mask silhouette clipping (prevents garment spill outside the body).
-    float mask_alpha = 1.0;
-    if (u_use_mask > 0.5) {
-        vec2 ndc = v_clip_pos.xy / max(v_clip_pos.w, 1e-5);
-        vec2 screen_uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-        float person_m = texture(u_person_mask, screen_uv).r;
-        mask_alpha = smoothstep(0.15, 0.52, person_m);
-        if (mask_alpha < 0.02) {
-            discard;
-        }
-    }
-
-    // Flip normal on interior back-faces (visible inside open collars, cuffs, and hems).
-    vec3 geom_n = normalize(gl_FrontFacing ? v_normal : -v_normal);
+    vec3 geom_n = normalize(v_normal);
     vec3 view_dir = normalize(-v_view_pos);
-    vec3 n = (u_has_normal > 0.5 && gl_FrontFacing) ? perturb_normal(geom_n, view_dir, v_uv) : geom_n;
+    vec3 n = (u_has_normal > 0.5) ? perturb_normal(geom_n, view_dir, v_uv) : geom_n;
     vec3 key_dir = normalize(u_light_dir);
     vec3 fill_dir = normalize(vec3(-key_dir.x * 0.85, 0.20, 0.72));
 
@@ -93,8 +110,9 @@ void main() {
         metallic = clamp(orm.b * 0.75, 0.0, 0.75);
     }
 
-    // Dynamic bend-driven wrinkle occlusion at elbows and armpits.
-    float bend_amt = dot(v_crease_weights, u_bend_factors);
+    // Dynamic bend-driven wrinkle occlusion at the elbows only. At the armpits it striped short
+    // sleeves whenever the arms simply hung down.
+    float bend_amt = dot(v_crease_weights.xy, u_bend_factors.xy);
     float crease_wave = 0.5 + 0.5 * sin(v_bind_pos.y * 85.0 + v_bind_pos.x * 45.0);
     float dynamic_wrinkle_ao = 1.0 - clamp(bend_amt * (0.14 + 0.16 * crease_wave), 0.0, 0.32);
     float ao = v_ao * tex_ao * dynamic_wrinkle_ao;
@@ -129,19 +147,19 @@ void main() {
     float grain_amt = (u_has_normal > 0.5) ? 0.004 : 0.012;
     float grain = (1.0 - grain_amt) + grain_amt * fract(sin(dot(floor(v_uv * 260.0), vec2(12.9898, 78.233))) * 43758.5453);
 
-    float back_tint = gl_FrontFacing ? 1.0 : 0.76;
     float exposure = clamp(0.56 + 0.76 * u_brightness, 0.44, 1.18);
-    float diffuse_energy = (0.24 + 0.50 * ndotl + 0.20 * wrap + fill) * hemi * ao * back_tint * grain;
+    float diffuse_energy = (0.24 + 0.50 * ndotl + 0.20 * wrap + fill) * hemi * ao * grain;
     vec3 diffuse_col = albedo * (1.0 - 0.50 * metallic) * diffuse_energy;
-    vec3 spec_col = spec_tint * (spec + sheen) * back_tint;
+    vec3 spec_col = spec_tint * (spec + sheen);
 
-    vec3 lit = (diffuse_col + spec_col) * env_bounce * exposure;
-    // Soft ACES filmic highlight rolloff so bright folds look natural like a real camera.
-    lit = (lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14);
+    vec3 lit = (diffuse_col + spec_col) * env_bounce * exposure * 1.38;  // light on flat cloth ~ the photo
+    // Soft highlight rolloff only: colours below 0.8 stay as photographed.
+    vec3 over = max(lit - 0.8, vec3(0.0));
+    lit = min(lit, vec3(0.8)) + 0.2 * (1.0 - exp(-over / 0.2));
 
     // Match the webcam's real lifted shadow floor, highlight ceiling, and subtle sensor grain
     // so the 3D garment blends into live video instead of popping out like sterile CGI.
-    lit = mix(vec3(u_black_floor), vec3(u_white_ceil), clamp(lit, 0.0, 1.0));
+    lit = mix(vec3(0.2 * u_black_floor), vec3(u_white_ceil), clamp(lit, 0.0, 1.0));
     float cam_noise = fract(sin(dot(gl_FragCoord.xy + vec2(u_frame_seed * 17.3, u_frame_seed * 31.7), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
     lit = clamp(lit + vec3(cam_noise * 0.020), 0.0, 1.0);
 
