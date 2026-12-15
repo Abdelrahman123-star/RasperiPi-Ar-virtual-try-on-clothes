@@ -217,10 +217,13 @@ class ModernGLRenderer:
         self,
         garments: Sequence[GarmentInput],
         profile: BodyProfile,
+        keep_textures: bool = False,
     ) -> None:
-        """Upload one VAO (and optional texture) per garment (never called per frame)."""
+        """Upload one VAO (and optional texture) per garment (never called per frame).
+
+        keep_textures: the same garments refitted to a new body (their textures are reused)."""
         self._neck_radius_m = profile.neck_width_m / 2  # 0 = not measured
-        self._garment_pass.set_outfit(garments, profile)
+        self._garment_pass.set_outfit(garments, profile, keep_textures)
 
     def reset_motion(self) -> None:
         """Still the swaying cloth (used to redraw a snapshot the same way every time)."""

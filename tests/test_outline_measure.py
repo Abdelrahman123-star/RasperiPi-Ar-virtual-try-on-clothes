@@ -1,5 +1,6 @@
 """Webcam (no depth sensor): body widths are read from the person outline in the renderer's own scale."""
 
+import math
 from dataclasses import replace
 
 import cv2
@@ -174,3 +175,24 @@ def test_the_outline_is_drawn_where_the_mask_says():
     )
     width_m = (mask[row] > 127).sum() * 2.2 / FOCAL
     assert abs(width_m - 0.34) <= 0.02
+
+
+def test_side_view_takes_out_the_part_of_the_width_that_still_shows():
+    """65 deg from the front: the outline is wider than the depth; the measured width corrects it."""
+    a, b, phi = 0.17, 0.11, math.radians(65.0)
+    seen = math.sqrt((a * math.cos(phi)) ** 2 + (b * math.sin(phi)) ** 2)  # 0.123 m
+    side = replace(person(chest=seen, side_on=True), yaw=phi)
+    args = (outline_depth_mm(side, FOCAL), side.image_joints_px, side.visibility, FRAME, FOCAL)
+    assert abs(side_half_depth_m(*args) - seen) <= 0.01  # without the turn: too deep
+    corrected = side_half_depth_m(*args, yaw_rad=phi, chest_half_width_m=a)
+    assert abs(corrected - b) <= 0.01
+    # the tracker says "facing the camera" but the outline looks side-on: no reading
+    assert math.isnan(side_half_depth_m(*args, yaw_rad=math.radians(20.0), chest_half_width_m=a))
+
+
+def test_a_side_reading_deeper_than_the_chest_is_wide_is_refused():
+    """Live: 29 cm deep for a 28 cm wide chest. Arms swinging beside the body widen the side outline."""
+    side = replace(person(chest=0.15, side_on=True), yaw=math.radians(90.0))
+    args = (outline_depth_mm(side, FOCAL), side.image_joints_px, side.visibility, FRAME, FOCAL)
+    assert math.isnan(side_half_depth_m(*args, yaw_rad=math.radians(90.0), chest_half_width_m=0.14))
+    assert abs(side_half_depth_m(*args, yaw_rad=math.radians(90.0), chest_half_width_m=0.17) - 0.15) <= 0.01

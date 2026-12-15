@@ -40,6 +40,7 @@ from tryon.camera import FrameSource
 from tryon.capture import save_in_background
 from tryon.config import PROJECT_ROOT, load_config
 from tryon.depth_body import SensorDistance, SideDepth, outline_depth_mm, side_half_depth_m, torso_depth_m
+from tryon.fit_watch import LIVE_KEYS, LiveBodyMeasure, OutfitRefitter
 from tryon.garments import (
     TextureSpec,
     default_body_profile,
@@ -55,7 +56,7 @@ from tryon.garments.halo_loader import HaloGarmentError, layer_outfit, load_halo
 from tryon.garments.halo_outfits import HaloOutfit, HaloWardrobe, scan_halo_wardrobe
 from tryon.garments.input_watcher import WardrobeInputWatcher
 from tryon.gestures import Countdown, HandButtons
-from tryon.guide import AutoMeasure, DressGate, GuideBanner, PositionGuide
+from tryon.guide import Advice, AutoMeasure, DressGate, GuideBanner, PositionGuide
 from tryon.pose import PoseTracker, compute_inference_size, create_pose_tracker
 from tryon.reconstruct.pipeline import WARDROBE_DIR, WARDROBE_INPUTS_DIR
 from tryon.reconstruct.report import notice_line
@@ -684,6 +685,10 @@ def _run_gl_loop(
     banner = GuideBanner()
     sensor_distance = SensorDistance()
     side_depth = SideDepth()  # chest depth, read the first time the person turns sideways
+    # After the first measurement the body keeps being measured from the camera; settled new sizes
+    # refit the photo clothes on a worker thread (fit_watch.py).
+    live_measure = LiveBodyMeasure()
+    refitter = OutfitRefitter()
     dress_gate = DressGate(bool(cfg.get("guide", {}).get("dress_only_with_hips", False)))
     shown: BodyState | None = None  # the state the clothes were last drawn with
     hand_buttons = HandButtons() if cfg.get("guide", {}).get("hand_buttons", True) else None
@@ -729,6 +734,12 @@ def _run_gl_loop(
                     log.info("Auto-calibration: %s", calibrator.status_message)
             if new_prof is not None:
                 side_depth.reset()
+                # same person: what the 3 s measurement could not read comes from the live readings
+                completed = live_measure.complete(new_prof)
+                if completed != new_prof:
+                    filled = [k for k in LIVE_KEYS if getattr(completed, k) != getattr(new_prof, k)]
+                    log.info("Taken from the live readings (not seen in the 3 s): %s", ", ".join(filled))
+                new_prof = completed
             elif (
                 raw_state is not None
                 and not side_depth.done
@@ -739,12 +750,41 @@ def _run_gl_loop(
             ):
                 half = side_depth.update(
                     side_half_depth_m(
-                        side_view, raw_state.image_joints_px, raw_state.visibility, size, focal_px
+                        side_view,
+                        raw_state.image_joints_px,
+                        raw_state.visibility,
+                        size,
+                        focal_px,
+                        yaw_rad=raw_state.yaw,
+                        chest_half_width_m=active_profile.chest_half_width_m,
                     )
                 )
                 if half is not None:
                     log.info("Chest depth seen from the side: %.0f cm", 200 * half)
                     new_prof = replace(active_profile, chest_half_depth_m=half)
+            refit = refitter.poll()
+            # only if nothing else changed the outfit or the body while it was being rebuilt
+            if (
+                refit is not None
+                and refit[0] == (tuple(halo_garment or []), halo_groomed)
+                and refit[2] is active_profile
+                and new_prof is None
+            ):
+                upload_t = time.perf_counter()
+                renderer.set_garments(
+                    [(m, t.dominant_color, t) for m, t in refit[1]], refit[3], keep_textures=True
+                )
+                active_profile = refit[3]
+                log.info("Clothes refitted (GPU upload %.0f ms)", 1000 * (time.perf_counter() - upload_t))
+            if guide.advice is Advice.NOBODY and not guide.ready:
+                live_measure.reset()  # they left: the next person starts from their own measurement
+            elif halo_mode and new_prof is None and not calibrator.active and halo_garment:
+                live_measure.update(raw_state, depth_mm, focal_px)
+                found = None if refitter.busy else live_measure.refined(active_profile, side_depth.done)
+                if found is not None:
+                    key = (tuple(halo_garment), halo_groomed)
+                    refitter.start(key, halo_garment, active_profile, found[0], halo_groomed)
+                    log.info("Refitting the clothes to sizes measured live: %s", ", ".join(found[1]))
             if new_prof is not None:
                 active_profile = new_prof
                 outfit_label = _load_outfit(

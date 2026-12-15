@@ -145,8 +145,14 @@ def side_half_depth_m(
     visibility: np.ndarray,
     frame_size: tuple[int, int],
     focal_px: float,
+    yaw_rad: float | None = None,
+    chest_half_width_m: float = 0.0,
 ) -> float:
-    """Half the chest depth, read while the person stands side-on; NaN in any other pose."""
+    """Half the chest depth, read while the person stands side-on; NaN in any other pose.
+
+    "Side-on" allows about 17 deg either way, where part of the chest width still shows. With the turn
+    (yaw_rad, 0 = facing the camera) and the measured chest half width, that part is taken out: an
+    elliptic chest seen at angle phi shows a half width sqrt(a^2 cos^2 phi + b^2 sin^2 phi)."""
     distance = torso_depth_m(depth_mm, image_px, visibility, frame_size[0])
     hips_seen = min(visibility[LEFT_HIP], visibility[RIGHT_HIP]) >= 0.5
     if distance is None or not hips_seen:
@@ -173,6 +179,14 @@ def side_half_depth_m(
     if len(spans) < 3:
         return math.nan
     half = float(np.median(spans)) / 2
+    if yaw_rad is not None and chest_half_width_m > 0:
+        phi = math.atan2(math.sin(yaw_rad), math.cos(yaw_rad))
+        sin_phi, cos_phi = abs(math.sin(phi)), math.cos(phi)
+        if sin_phi < math.sin(math.radians(60)):  # the tracker's turn disagrees with a side view
+            return math.nan
+        half = math.sqrt(max(half**2 - (chest_half_width_m * cos_phi) ** 2, 0.0)) / sin_phi
+    if 0 < chest_half_width_m < half:  # deeper than wide: an arm in front or behind is in the outline
+        return math.nan
     low, high = LIMITS_M["chest_half_depth_m"]
     return half if low <= half <= high else math.nan
 

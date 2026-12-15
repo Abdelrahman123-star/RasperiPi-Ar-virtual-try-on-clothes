@@ -96,10 +96,14 @@ class _GpuGarment:
     y_max: float = 0.5
     sleeve_end: float = 0.0
 
-    def release(self) -> None:
+    texture_key: tuple | None = None  # (texture name, source file): same garment, same pictures
+
+    def release(self, keep_textures: bool = False) -> None:
         self.vao.release()
         self.vbo.release()
         self.ibo.release()
+        if keep_textures:
+            return
         if self.tex is not None:
             self.tex.release()
         if self.normal_tex is not None:
@@ -182,9 +186,16 @@ class GarmentRenderPass:
         self,
         garments: Sequence[GarmentInput],
         profile: BodyProfile,
+        keep_textures: bool = False,
     ) -> None:
-        """Upload one VAO (and optional mipmapped texture) per garment sorted by layer."""
-        self.clear()
+        """Upload one VAO (and optional mipmapped texture) per garment sorted by layer.
+
+        keep_textures: the same garments refitted to a new body; their pictures are already on the GPU
+        (re-uploading them took most of a 20-36 ms refit hand-over)."""
+        reuse = {item.texture_key: item for item in self._items if keep_textures and item.texture_key}
+        for item in self._items:
+            item.release(keep_textures=item.texture_key in reuse)
+        self._items.clear()
         self._rig = GarmentRig(profile)
         normalized: list[tuple[GarmentMesh, tuple[float, float, float], GarmentTexture | None]] = []
         for entry in garments:
@@ -212,7 +223,12 @@ class GarmentRenderPass:
                 index_buffer=ibo,
             )
             rig = GarmentRig(profile, bind_arm_angle_deg=mesh.bind_arm_angle_deg)
-            tex, nrm_tex, orm_tex, tex_bytes = self._upload_pbr_textures(gtex)
+            key = (gtex.name, str(gtex.cache_path)) if gtex is not None and gtex.cache_path else None
+            old = reuse.pop(key, None)
+            if old is not None:
+                tex, nrm_tex, orm_tex, tex_bytes = old.tex, old.normal_tex, old.orm_tex, old.tex_bytes
+            else:
+                tex, nrm_tex, orm_tex, tex_bytes = self._upload_pbr_textures(gtex)
             self._items.append(
                 _GpuGarment(
                     mesh=mesh,
@@ -225,6 +241,7 @@ class GarmentRenderPass:
                     normal_tex=nrm_tex,
                     orm_tex=orm_tex,
                     tex_bytes=tex_bytes,
+                    texture_key=key,
                     y_min=float(mesh.positions[:, 1].min()),
                     y_max=float(mesh.positions[:, 1].max()),
                     sleeve_end=sleeve_end_fraction(
@@ -232,6 +249,10 @@ class GarmentRenderPass:
                     ),
                 )
             )
+        for unused in reuse.values():  # kept for reuse but not in the new outfit
+            for t in (unused.tex, unused.normal_tex, unused.orm_tex):
+                if t is not None:
+                    t.release()
 
     def clear(self) -> None:
         for item in self._items:

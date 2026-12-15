@@ -321,3 +321,7 @@ Why: the chest/waist/depth/neck sizes were rules of thumb on the webcam and Pi; 
 ## D-073 Fitted tops: at most 1.2 cm (T-shirt) / 2 cm (jacket) of ease (2026-12-15)
 Decision: the gap between body and top is capped per height (`FITTED_MAX_EASE_M`); tighter photographed parts stay as they are. A measured waist is placed at the height it was measured (0.35 of the torso above the hips), not at the rule-of-thumb height.
 Why: the user asked for fitted tops; the shirt width followed the shoulders and the photo, leaving up to 3 cm of air per side on a slim body (+27 % at the waist on screen, now +9 %). 1.2 cm radial = 7.5 cm round the chest, the top of the usual fitted range.
+
+## D-074 Keep measuring the wearer; refit on a worker thread (2026-12-15)
+Decision: after (and before) the 3 s measurement, `LiveBodyMeasure` reads the sizes ~10x/s from good frames; widths use the 30th percentile of 10 s, others the median; a change > 1.5 cm refits at most every 5 s on `OutfitRefitter`'s thread, and the GPU keeps the textures of the same garments.
+Why: the 3 s window often cannot see the chest (arms against the body). Arms only ever widen an outline, so a low percentile is the honest estimate; the median made the chest swing 30-37 cm and the shirt "breathe". A refit costs 56-93 ms per item, too long for the render loop.
