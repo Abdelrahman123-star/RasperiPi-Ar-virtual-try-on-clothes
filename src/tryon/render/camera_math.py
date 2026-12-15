@@ -123,7 +123,7 @@ def unproject_joint_at_depth(
     )
 
 
-def _image_matched_depth(
+def image_matched_depth(
     state: BodyState,
     frame_w: int,
     frame_h: int,
@@ -194,7 +194,7 @@ def place_body_joints_in_camera_space(
     shoulders and chest stay glued to the video even with uncalibrated FOV or off-screen hips.
     """
     focal_px = compute_focal_px(frame_w, fov_horizontal_deg)
-    depth_m = _image_matched_depth(state, frame_w, frame_h, focal_px)
+    depth_m = image_matched_depth(state, frame_w, frame_h, focal_px)
     off_z = -depth_m - float(state.hip_center[2])
 
     img_px = state.image_joints_px

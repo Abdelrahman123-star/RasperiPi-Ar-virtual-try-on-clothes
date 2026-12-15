@@ -11,6 +11,7 @@ any body and every bone weight still belongs to the same vertex.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -148,8 +149,11 @@ def pose_geometry(
     params: TeeParams | TrouserParams | DressParams,
     profile: BodyProfile,
     thickness: float = DEFAULT_THICKNESS_M,
+    max_ease_m: float = math.inf,
 ) -> Posed:
-    """Positions + normals for every vertex from the panel attribute (generator and loader path)."""
+    """Positions + normals for every vertex from the panel attribute (generator and loader path).
+
+    max_ease_m: tops only, fitted look on the wearer (see tshirt.FITTED_MAX_EASE_M)."""
     shell = (panel[:, 3] >= 16).astype(np.int64)
     n_outer = int(np.count_nonzero(shell == 0))
     if not np.all(shell[:n_outer] == 0) or not np.all(shell[n_outer:] == 1) or len(panel) != 2 * n_outer:
@@ -162,7 +166,7 @@ def pose_geometry(
     elif isinstance(params, DressParams):
         wr = wrap_dress(xy, side, params, profile)
     else:
-        wr = wrap_tee(xy, side, params, profile)
+        wr = wrap_tee(xy, side, params, profile, max_ease_m)
     pos = wr.positions.astype(np.float64)
 
     # Zip seams: pair each front seam vertex with the back vertex at the same 2D point.

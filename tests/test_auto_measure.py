@@ -81,7 +81,7 @@ def test_each_new_person_is_measured_once():
     guide.ready, guide.advice = True, Advice.READY
     measure.update(guide, calibrator, True, 1.0)
     assert measure.running and calibrator.active
-    assert measure.text(calibrator, 2.0) == ("Hold still", "Measuring you... 2")
+    assert measure.text(calibrator, 2.0) == ("Hold still, arms a little out", "Measuring you... 2")
     calibrator.cancel()
     measure.finished(default_body_profile(), 4.0)
     assert measure.text(calibrator, 5.0)[0] == "Perfect"

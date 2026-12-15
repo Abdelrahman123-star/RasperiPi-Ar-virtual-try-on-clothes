@@ -239,7 +239,8 @@ class AutoMeasure:
         """Text that replaces the position advice, or None."""
         if self.running:
             left = calibrator.duration_s * (1.0 - calibrator.progress(now_s))
-            return "Hold still", f"Measuring you... {max(math.ceil(left), 1)}"
+            # arms away from the sides: the chest width can only be read where the arm does not touch it
+            return "Hold still, arms a little out", f"Measuring you... {max(math.ceil(left), 1)}"
         return self._message if now_s < self._message_until else None
 
 

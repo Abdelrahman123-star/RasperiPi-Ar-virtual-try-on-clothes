@@ -22,7 +22,7 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 
-from tryon.body import LEFT_SHOULDER, RIGHT_SHOULDER, BodyProfile
+from tryon.body import LEFT_SHOULDER, RIGHT_SHOULDER, WAIST_ROW, BodyProfile
 from tryon.garments.skeleton import (
     BONE_L_FOREARM,
     BONE_L_UPPER_ARM,
@@ -54,6 +54,10 @@ FIT_EASE_FLAT_M = 0.035
 # Fitted sizing from the camera's body landmarks (see fit_tee_to_body).
 FIT_SHOULDER_MARGIN_M = 0.03  # shoulder seam this far outside each shoulder joint (deltoid)
 HEM_BELOW_HIP_M = 0.04  # regular T-shirt hem a little below the hip joints
+# Fitted look on the wearer: the most air between body and garment at any height (radial, metres).
+# 1.2 cm is 7.5 cm round the chest, the top of the usual fitted-garment range (5-8 cm); a jacket is
+# worn over a shirt. Where the photographed garment is tighter, it stays as photographed.
+FITTED_MAX_EASE_M = {"tshirt": 0.012, "jacket": 0.02}
 
 
 def _smoothstep(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
@@ -372,7 +376,9 @@ def body_half_axes(y: np.ndarray, profile: BodyProfile) -> tuple[np.ndarray, np.
     if profile.chest_half_depth_m > 0:
         chest_b = hip_b = profile.chest_half_depth_m  # one measured depth, not a second guess for hips
     waist_a = profile.waist_half_width_m or 0.46 * (chest_a + hip_a)
-    ky = [-0.10, 0.0, 0.45 * tl, tl - 0.12, tl + 0.03]
+    # a measured waist sits at the height it was measured at; the rule of thumb keeps its old height
+    waist_y = (1.0 - WAIST_ROW) * tl if profile.waist_half_width_m > 0 else 0.45 * tl
+    ky = [-0.10, 0.0, waist_y, tl - 0.12, tl + 0.03]
     ka = [hip_a, hip_a, waist_a, chest_a, 0.5 * sw + 0.035]
     kb = [hip_b, hip_b, 0.95 * chest_b, chest_b, 0.27 * sw]
     return np.interp(y, ky, ka), np.interp(y, ky, kb)
@@ -439,7 +445,14 @@ def _smooth_profile(y: np.ndarray, prof_y: list[float], prof_w: list[float]) -> 
     return np.interp(y, grid, smooth)
 
 
-def _torso_map(xy: np.ndarray, side: np.ndarray, p: TeeParams, profile: BodyProfile, y_anchor: float):  # noqa: ANN202
+def _torso_map(  # noqa: ANN202
+    xy: np.ndarray,
+    side: np.ndarray,
+    p: TeeParams,
+    profile: BodyProfile,
+    y_anchor: float,
+    max_ease_m: float = math.inf,
+):
     X, Y = xy[:, 0], xy[:, 1]  # noqa: N806 - garment-frame axes
     c = np.interp(Y, p.prof_y, p.prof_c)
     w = np.maximum(np.interp(Y, p.prof_y, p.prof_w), 0.02)
@@ -454,6 +467,9 @@ def _torso_map(xy: np.ndarray, side: np.ndarray, p: TeeParams, profile: BodyProf
     # The roundness uses a smoothed width: bumps in the photographed edge would become rings.
     w_round = np.maximum(_smooth_profile(Y, p.prof_y, p.prof_w), 0.02)
     a, b, g = _garment_ellipse(2.0 * w_round, a_b, b_b)
+    if math.isfinite(max_ease_m):  # fitted: never further from the body than max_ease_m
+        g = np.minimum(g, max(max_ease_m, MIN_EASE_M))
+        a, b = a_b + g, b_b + g
     frac = 0.5 * (1.0 - xn)  # 0 at wearer-left side seam, 1 at wearer-right side seam
     x_body, z_body = _ellipse_point_at_arc(a, b, frac)
     z_body = z_body * side
@@ -508,13 +524,17 @@ def _raise_shoulders(
     pos[:, 1] += lift * yoke * (1.0 - on_arm)
 
 
-def wrap_tee(xy: np.ndarray, side: np.ndarray, p: TeeParams, profile: BodyProfile) -> WrapResult:
-    """Map garment-frame panel points (V, 2) with side +1 (front) / -1 (back) into bind space."""
+def wrap_tee(
+    xy: np.ndarray, side: np.ndarray, p: TeeParams, profile: BodyProfile, max_ease_m: float = math.inf
+) -> WrapResult:
+    """Map garment-frame panel points (V, 2) with side +1 (front) / -1 (back) into bind space.
+
+    max_ease_m: fitted look, see FITTED_MAX_EASE_M (inf = the photographed width everywhere)."""
     xy = np.asarray(xy, dtype=np.float64)
     side = np.asarray(side, dtype=np.float64)
     joints = build_bind_joints(profile, arm_angle_deg=p.bind_arm_angle_deg)
     y_anchor = float(profile.torso_length_m + SHOULDER_SEAM_ABOVE_JOINT_M)
-    torso, outside_m, gap = _torso_map(xy, side, p, profile, y_anchor)
+    torso, outside_m, gap = _torso_map(xy, side, p, profile, y_anchor, max_ease_m)
 
     pos = torso.copy()
     beta = np.zeros(len(xy))
@@ -547,7 +567,7 @@ def wrap_tee(xy: np.ndarray, side: np.ndarray, p: TeeParams, profile: BodyProfil
         zf = np.array([0.0, 0.0, 1.0])
         sd = side[sel][:, None]
         # armhole oval through the torso-mapped shoulder point (top) and armpit (bottom)
-        ends, _, _ = _torso_map(np.stack([sh, ap]), np.array([1.0, 1.0]), p, profile, y_anchor)
+        ends, _, _ = _torso_map(np.stack([sh, ap]), np.array([1.0, 1.0]), p, profile, y_anchor, max_ease_m)
         T3, B3 = ends[0], ends[1].copy()  # noqa: N806
         # the armhole goes around the arm: one as deep as a loosely laid shirt hangs below a raised
         # arm like a skirt

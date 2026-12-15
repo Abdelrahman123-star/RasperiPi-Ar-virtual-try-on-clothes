@@ -313,3 +313,11 @@ Why: the phone app stores one crop per item, the builder needs two photos; a tes
 ## D-071 Measuring compares the wrapped turn angle (2026-12-15)
 Decision: the calibrator wraps BodyState.yaw to [-180, 180] deg before its 20 deg limit; the tracker keeps the unwrapped angle (the renderer and blending need it continuous). Failed attempts list the reject reasons.
 Why: after one full turn every frame was rejected (0/20 in the live log, reproduced in a test), so the clothes stayed on the default body.
+
+## D-072 Webcam measures the body from the person outline (2026-12-15)
+Decision: without a depth sensor, the pose model's person mask is turned into a flat depth picture at `image_matched_depth` (the distance the renderer draws the body at) and fed to the existing depth measuring. Arm thickness is not read from it (an arm touching the body cannot be told apart).
+Why: the chest/waist/depth/neck sizes were rules of thumb on the webcam and Pi; using the renderer's own scale makes a measured width come out as wide on screen as the outline. No new dependency; measuring runs only during the 3 s measurement (side view: 0.13 ms/frame until read).
+
+## D-073 Fitted tops: at most 1.2 cm (T-shirt) / 2 cm (jacket) of ease (2026-12-15)
+Decision: the gap between body and top is capped per height (`FITTED_MAX_EASE_M`); tighter photographed parts stay as they are. A measured waist is placed at the height it was measured (0.35 of the torso above the hips), not at the rule-of-thumb height.
+Why: the user asked for fitted tops; the shirt width followed the shoulders and the photo, leaving up to 3 cm of air per side on a slim body (+27 % at the waist on screen, now +9 %). 1.2 cm radial = 7.5 cm round the chest, the top of the usual fitted range.

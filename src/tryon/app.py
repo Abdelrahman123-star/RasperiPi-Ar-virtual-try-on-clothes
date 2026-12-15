@@ -39,7 +39,7 @@ from tryon.body import (
 from tryon.camera import FrameSource
 from tryon.capture import save_in_background
 from tryon.config import PROJECT_ROOT, load_config
-from tryon.depth_body import SensorDistance, SideDepth, side_half_depth_m, torso_depth_m
+from tryon.depth_body import SensorDistance, SideDepth, outline_depth_mm, side_half_depth_m, torso_depth_m
 from tryon.garments import (
     TextureSpec,
     default_body_profile,
@@ -302,7 +302,11 @@ def _handle_calibration(
         log.info(
             "Measured with %s: shoulders %.0f cm, hips %.0f cm, torso %.0f cm, upper arm %.0f cm, "
             "forearm %.0f cm",
-            "depth" if calibrator.used_depth else "the colour picture only",
+            "depth"
+            if calibrator.used_depth
+            else "the person outline"
+            if calibrator.used_outline
+            else "the colour picture only",
             *(
                 100 * v
                 for v in (
@@ -312,6 +316,22 @@ def _handle_calibration(
                     new_profile.upper_arm_m,
                     new_profile.forearm_m,
                 )
+            ),
+        )
+        p = new_profile
+        sizes = {
+            "chest": 2 * p.chest_half_width_m,
+            "waist": 2 * p.waist_half_width_m,
+            "hips": 2 * p.hip_half_width_m,
+            "chest depth": 2 * p.chest_half_depth_m,
+            "neck": p.neck_width_m,
+            "shoulder top above joint": p.shoulder_rise_m,
+        }
+        log.info(
+            "Body widths used for the clothes: %s",
+            ", ".join(
+                f"{k} {100 * v:.0f} cm" if v > 0 else f"{k} not measured (rule of thumb)"
+                for k, v in sizes.items()
             ),
         )
     return new_profile
@@ -710,14 +730,16 @@ def _run_gl_loop(
             if new_prof is not None:
                 side_depth.reset()
             elif (
-                depth_mm is not None
-                and raw_state is not None
+                raw_state is not None
                 and not side_depth.done
                 and active_profile.chest_half_width_m > 0
+                # webcam: the person outline stands in for the depth picture
+                and (side_view := depth_mm if depth_mm is not None else outline_depth_mm(raw_state, focal_px))
+                is not None
             ):
                 half = side_depth.update(
                     side_half_depth_m(
-                        depth_mm, raw_state.image_joints_px, raw_state.visibility, size, focal_px
+                        side_view, raw_state.image_joints_px, raw_state.visibility, size, focal_px
                     )
                 )
                 if half is not None:

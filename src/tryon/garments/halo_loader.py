@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -30,7 +31,7 @@ from tryon.reconstruct.dress import DressParams, fit_dress_to_body, scale_dress_
 from tryon.reconstruct.geometry import DEFAULT_THICKNESS_M, pose_geometry
 from tryon.reconstruct.gltf_io import HALO_FORMAT, read_halo_glb
 from tryon.reconstruct.trousers import TrouserParams, fit_trousers_to_body, scale_trouser_params_xy
-from tryon.reconstruct.tshirt import TeeParams, fit_tee_to_body, scale_tee_params_xy
+from tryon.reconstruct.tshirt import FITTED_MAX_EASE_M, TeeParams, fit_tee_to_body, scale_tee_params_xy
 
 log = logging.getLogger(__name__)
 
@@ -160,7 +161,12 @@ def load_halo_garment(
         positions, normals = g.positions, g.normals
     else:
         posed = pose_geometry(
-            panel, g.indices, params, profile, float(ex.get("thickness_m", DEFAULT_THICKNESS_M))
+            panel,
+            g.indices,
+            params,
+            profile,
+            float(ex.get("thickness_m", DEFAULT_THICKNESS_M)),
+            max_ease_m=FITTED_MAX_EASE_M.get(category, math.inf),
         )
         positions, normals = posed.positions, posed.normals
 

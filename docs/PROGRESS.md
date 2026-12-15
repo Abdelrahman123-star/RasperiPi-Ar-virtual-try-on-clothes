@@ -296,3 +296,14 @@ Read the sync code and the local cache (13 items from the phone app). Findings: 
 **Live (webcam, 5 min, a person changing outfits):** measured 3 times without a key, shoulders 29 / 30 / 31 cm, torso 47-48 cm; body found in 98.1% of frames; render 58.5 FPS, pose 27.0. No full turn was logged, so the turn fix itself is still only tested in code.
 **Replay fix:** `scripts/replay_capture.py` assumed the Kinect (62 deg, 640x480). Snapshots now store the camera field of view; replay uses each snapshot's own size and field of view (old snapshots: 62 deg with depth, 70 deg without, or `--fov`). pytest 299 passed; ruff clean.
 **Waiting for:** the user's snapshots (key S) for step 2; none were taken in this session.
+
+## 2026-12-15 Fitted tops sized from the person outline (webcam / Pi, D-072, D-073)
+**Problem:** without the Kinect, chest, waist, body depth, neck and shoulder height were rules of thumb (e.g. depth = 0.31 x shoulders), and a top kept the photographed shirt's width wherever it was looser than the body.
+**Built:** the pose model's person outline becomes a flat depth picture at the distance the renderer draws the body at, so the existing depth measuring reads chest / waist / hip width, shoulder height, neck and side-view chest depth in the renderer's own scale. Tops are capped at 1.2 cm (T-shirt) / 2 cm (jacket) between body and garment at every height. A measured waist is used at the height it was measured. The measuring banner now says "arms a little out".
+**Measured (synthetic bodies, off-screen render, shirt width vs body outline below the sleeves, chest / waist / hip):**
+- slim body: old -> new +13/+27/+20 % -> +4/+9/+6 %
+- average: -2/+12/0 % -> +8/+8/+4 %
+- large: -9/-6/-1 % (body showing at the sides) -> +7/+6/+5 %
+Outline measuring within 1.5 cm of the true size at 1.8, 2.2 and 2.6 m (new tests). pytest 307 passed; ruff clean.
+**Live (webcam, 45 s, laptop):** measured from the outline: waist 36 cm, hips 38 cm, shoulder top 6-8 cm above the joint. Chest and neck were not measured (arms against the body hide the chest edge; neck cause not checked). Render 58.4 FPS, pose 30.0. Side-view check costs 0.13 ms per frame until it has its reading.
+**Open:** chest needs arms held a little out during the 3 s; neck not read live; the jacket front shows wavy folds at the hem (was there before); the outline includes the user's own clothes; not tried on the Raspberry Pi.

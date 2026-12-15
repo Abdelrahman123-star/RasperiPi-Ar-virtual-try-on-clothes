@@ -3,6 +3,10 @@
 The sensor reports, for every pixel, how far the surface is. A width in pixels times that distance,
 divided by the focal length, is a width in metres. Only the front of the body is visible; the back is
 assumed to mirror it.
+
+Without a depth sensor (webcam, Raspberry Pi) outline_depth_mm() turns the pose model's person outline
+into a flat depth picture at the distance the renderer draws the body at, so the same functions measure
+widths from the outline in the renderer's own scale.
 """
 
 from __future__ import annotations
@@ -25,7 +29,10 @@ from tryon.body import (
     RIGHT_HIP,
     RIGHT_SHOULDER,
     RIGHT_WRIST,
+    WAIST_ROW,
+    BodyState,
 )
+from tryon.render.camera_math import image_matched_depth
 
 # plausible adult sizes; a reading outside them is discarded, not clipped
 LIMITS_M = {
@@ -40,7 +47,22 @@ LIMITS_M = {
 _ARM_RADIUS_M = 0.05
 DEPTH_TO_WIDTH = 0.70  # typical adult chest depth / width; used until the person has been seen side-on
 _SIDE_ON = 0.3  # shoulders seen narrower than this share of the torso height = side view
-_CHEST_ROW, _WAIST_ROW = 0.30, 0.65  # fractions of the way from shoulders to hips
+_CHEST_ROW = 0.30  # fraction of the way from shoulders to hips (waist: body.WAIST_ROW)
+OUTLINE_UNRELIABLE = ("upper_arm_radius_m",)  # an outline cannot tell an arm from the body it touches
+
+
+def outline_depth_mm(state: BodyState, focal_px: float) -> np.ndarray | None:
+    """A depth picture made from the person outline: every person pixel at the distance the renderer
+    places the body at. Widths read from it therefore come out in the scale the clothes are drawn in.
+
+    None without an outline. The picture has the frame's aspect ratio (the mask may be rounded)."""
+    fw, fh = state.frame_size_px
+    if state.mask is None or state.mask.size == 0 or focal_px <= 0 or fw <= 0 or fh <= 0:
+        return None
+    distance = image_matched_depth(state, fw, fh, focal_px)
+    mw = state.mask.shape[1]
+    mask = cv2.resize(state.mask, (mw, max(round(mw * fh / fw), 1)), interpolation=cv2.INTER_NEAREST)
+    return np.where(mask > 127, np.uint16(round(distance * 1000.0)), np.uint16(0))
 
 
 def torso_depth_m(
@@ -247,7 +269,7 @@ def measure_body(
     if hips_seen:
         keep("chest_half_width_m", along_torso(_CHEST_ROW))
         keep("chest_half_depth_m", [DEPTH_TO_WIDTH * out["chest_half_width_m"]])
-        keep("waist_half_width_m", along_torso(_WAIST_ROW))
+        keep("waist_half_width_m", along_torso(WAIST_ROW))
         keep("hip_half_width_m", along_torso(1.0))
 
     # facing the camera: how far the body reaches above each shoulder joint (the head is not there)

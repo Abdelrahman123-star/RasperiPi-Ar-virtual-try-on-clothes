@@ -125,6 +125,7 @@ def impossible_segments(values: dict[str, float]) -> list[str]:
 
 
 ASSUMED_HALF_DEPTH_M = 0.10  # used only while the chest depth could not be measured
+WAIST_ROW = 0.65  # the waist is measured this fraction of the way from the shoulders to the hips
 _DEPTH_FIELDS = (
     "chest_half_width_m",
     "waist_half_width_m",
@@ -805,6 +806,7 @@ class BodyCalibrator:
         self._rejects: dict[str, int] = {}  # why frames were not used, for the failure message
         self._reject_turns: list[float] = []  # degrees, frames rejected as turned
         self.used_depth = False
+        self.used_outline = False  # body widths read from the person outline (no depth sensor)
         self.result: BodyProfile | None = None
         self.status_message: str = "Press C to calibrate"
 
@@ -826,6 +828,7 @@ class BodyCalibrator:
         self._rejects.clear()
         self._reject_turns.clear()
         self.used_depth = False
+        self.used_outline = False
         self.result = None
         self.status_message = "Stand facing camera, arms slightly away..."
 
@@ -839,10 +842,11 @@ class BodyCalibrator:
         """Ingest one BodyState frame; returns BodyProfile once calibration succeeds.
 
         With a depth picture the lengths are real distances; the pose estimate is the fallback.
+        Without one, body widths, shoulder height and neck come from the person outline (focal_px > 0).
         """
         if self._start_t is None:
             return None
-        from tryon.depth_body import measure_body  # it imports this module
+        from tryon.depth_body import OUTLINE_UNRELIABLE, measure_body, outline_depth_mm  # imports this module
 
         vis_ok = float(np.min(state.visibility[list(_CALIBRATION_REQUIRED)])) >= self.min_visibility
         # state.yaw is unwrapped (one full turn reads 360 deg); facing the mirror is any multiple of 360.
@@ -884,6 +888,12 @@ class BodyCalibrator:
                     real["hip_width_ratio"] = sample["hip_width_ratio"]
                     real.update(body)
                     self._depth_samples.append(real)
+            elif focal_px > 0 and (outline := outline_depth_mm(state, focal_px)) is not None:
+                body = measure_body(
+                    outline, state.image_joints_px, state.visibility, state.frame_size_px, focal_px
+                )
+                sample.update({k: v for k, v in body.items() if k not in OUTLINE_UNRELIABLE})
+                self.used_outline = True
 
         if state.t - self._start_t < self.duration_s:
             return None
