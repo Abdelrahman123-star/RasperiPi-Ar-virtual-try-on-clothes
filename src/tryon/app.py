@@ -13,7 +13,6 @@ import collections
 import logging
 import math
 import sys
-import threading
 import time
 from collections.abc import Callable
 from dataclasses import replace
@@ -26,7 +25,6 @@ import numpy as np
 from tryon.body import (
     SKELETON_EDGES,
     BodyCalibrator,
-    BodyModel,
     BodyProfile,
     BodyShape,
     BodyState,
@@ -34,7 +32,6 @@ from tryon.body import (
     compute_focal_px,
     create_body_model,
     create_calibrator,
-    predict_body_state,
 )
 from tryon.camera import FrameSource
 from tryon.capture import save_in_background
@@ -57,13 +54,14 @@ from tryon.garments.halo_outfits import HaloOutfit, HaloWardrobe, scan_halo_ward
 from tryon.garments.input_watcher import WardrobeInputWatcher
 from tryon.gestures import Countdown, HandButtons
 from tryon.guide import Advice, DressGate, GuideBanner, GuidedSetup, PositionGuide
-from tryon.guide_overlay import draw_hints
-from tryon.pose import PoseTracker, compute_inference_size, create_pose_tracker
+from tryon.guide_overlay import ScreenNotice, draw_hints
+from tryon.inference import InferenceWorker
+from tryon.pose import PoseTracker, create_pose_tracker
 from tryon.reconstruct.pipeline import WARDROBE_DIR, WARDROBE_INPUTS_DIR
 from tryon.reconstruct.report import notice_line
 from tryon.render import ModernGLRenderer, create_renderer
 from tryon.render.occlusion import arm_front_mask
-from tryon.segmentation import SegmentationPipeline, create_segmentation_pipeline
+from tryon.segmentation import create_segmentation_pipeline
 from tryon.wardrobe import (
     WardrobeItem,
     WardrobeSyncWorker,
@@ -85,133 +83,6 @@ def _parse_source(value: str | int) -> int | str:
     if isinstance(value, int):
         return value
     return int(value) if value.isdigit() else value
-
-
-class InferenceWorker:
-    """Dedicated background thread that runs pose tracking on the newest available frame."""
-
-    def __init__(
-        self,
-        tracker: PoseTracker,
-        body_model: BodyModel,
-        inference_width: int = 256,
-        max_prediction_s: float = 0.045,
-        segmentation: SegmentationPipeline | None = None,
-    ) -> None:
-        self._tracker = tracker
-        self.segmentation = segmentation
-        self._body = body_model
-        self._inference_width = inference_width
-        self._max_prediction_s = max_prediction_s
-        self._lock = threading.Lock()
-        self._new_frame = threading.Event()
-        self._stop = threading.Event()
-        self._pending: tuple[int, np.ndarray, float] | None = None
-        self._prev_state: BodyState | None = None
-        self._state: BodyState | None = None
-        self._infer_ms: collections.deque[float] = collections.deque(maxlen=120)
-        self._pose_times: collections.deque[float] = collections.deque(maxlen=60)
-        self._reset_requested = False
-        self._thread: threading.Thread | None = None
-
-    def start(self) -> None:
-        if self._thread is not None:
-            return
-        self._stop.clear()
-        if self.segmentation is not None:
-            self.segmentation.start()
-        self._thread = threading.Thread(target=self._run, name="pose-inference", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        self._new_frame.set()
-        if self._thread is not None:
-            self._thread.join(timeout=2.0)
-            self._thread = None
-        if self.segmentation is not None:
-            self.segmentation.close()
-
-    def submit(self, frame_id: int, frame_bgr: np.ndarray, t_s: float) -> None:
-        """Overwrite the pending slot with the latest BGR frame (non-blocking)."""
-        with self._lock:
-            self._pending = (frame_id, frame_bgr, t_s)
-        self._new_frame.set()
-
-    def request_reset(self) -> None:
-        """Ask the inference thread to reset smoothing filters on the next cycle."""
-        with self._lock:
-            self._reset_requested = True
-
-    def set_profile(self, profile: BodyProfile) -> None:
-        """Update the calibrated body profile used for depth scaling."""
-        with self._lock:
-            self._body.profile = profile
-
-    def latest(self, now_s: float | None = None) -> tuple[BodyState | None, float, float, float]:
-        """Return (latest or predicted BodyState, pose_fps, p50_ms, p95_ms)."""
-        with self._lock:
-            prev_state = self._prev_state
-            state = self._state
-            ms = list(self._infer_ms)
-            ts = list(self._pose_times)
-        if now_s is not None and state is not None:
-            state = predict_body_state(prev_state, state, now_s, max_lead_s=self._max_prediction_s)
-        fps = (len(ts) - 1) / (ts[-1] - ts[0]) if len(ts) >= 2 and ts[-1] > ts[0] else 0.0
-        if not ms:
-            return state, fps, 0.0, 0.0
-        ms_sorted = sorted(ms)
-        p50 = ms_sorted[len(ms_sorted) // 2]
-        p95 = ms_sorted[int(0.95 * (len(ms_sorted) - 1))]
-        return state, fps, p50, p95
-
-    def _run(self) -> None:
-        while not self._stop.is_set():
-            if not self._new_frame.wait(timeout=0.05):
-                continue
-            self._new_frame.clear()
-            with self._lock:
-                item = self._pending
-                self._pending = None
-                do_reset = self._reset_requested
-                self._reset_requested = False
-            if do_reset:
-                self._body.reset()
-                if self.segmentation is not None:
-                    self.segmentation.reset()
-                with self._lock:
-                    self._prev_state = None
-            if item is None:
-                continue
-            _, frame_bgr, t_s = item
-            try:
-                self._process_one(frame_bgr, t_s)
-            except Exception as exc:  # noqa: BLE001 - never crash inference thread on one bad frame
-                log.warning("Pose inference failed on frame: %s", exc)
-
-    def _process_one(self, frame_bgr: np.ndarray, t_s: float) -> None:
-        h, w = frame_bgr.shape[:2]
-        # Downscale BEFORE BGR->RGB to cut memory bandwidth by ~25x at 1280x720.
-        tw, th = compute_inference_size(w, h, self._inference_width)
-        small_bgr = (
-            cv2.resize(frame_bgr, (tw, th), interpolation=cv2.INTER_AREA)
-            if (tw != w or th != h)
-            else frame_bgr
-        )
-        frame_rgb = cv2.cvtColor(small_bgr, cv2.COLOR_BGR2RGB)
-        t0 = time.perf_counter()
-        pose = self._tracker.process(frame_rgb, int(t_s * 1000.0))
-        dt_ms = (time.perf_counter() - t0) * 1000.0
-        state = self._body.update(pose, w, h, t_s)
-        if self.segmentation is not None:
-            # Same inference-resolution frame as the pose, so masks and landmarks stay aligned.
-            self.segmentation.process(frame_rgb, pose, int(t_s * 1000.0), full_frame_bgr=frame_bgr)
-        now = time.perf_counter()
-        with self._lock:
-            self._prev_state = self._state
-            self._state = state
-            self._infer_ms.append(dt_ms)
-            self._pose_times.append(now)
 
 
 def draw_skeleton(frame: np.ndarray, state: BodyState, min_vis: float = 0.35) -> None:
@@ -566,38 +437,6 @@ def _format_gl_title(
     )
 
 
-class _ScreenNotice:
-    """Text drawn on a copy of the camera frame (the frame is already mirrored, so it reads right).
-
-    Costs nothing while there is no message; the copy reuses one buffer."""
-
-    def __init__(self, duration_s: float = 12.0) -> None:
-        self.duration_s = duration_s
-        self._text = ""
-        self._until = 0.0
-        self._canvas: np.ndarray | None = None
-
-    def show(self, text: str, now_s: float) -> None:
-        self._text, self._until = text, now_s + self.duration_s
-
-    def apply(self, frame: np.ndarray, now_s: float, busy_text: str = "") -> np.ndarray:
-        text = busy_text or (self._text if now_s < self._until else "")
-        if not text:
-            return frame
-        if self._canvas is None or self._canvas.shape != frame.shape:
-            self._canvas = np.empty_like(frame)
-        np.copyto(self._canvas, frame)
-        h, w = frame.shape[:2]
-        (tw, _), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 1.0, 1)
-        scale = min(w / 1100.0, 0.94 * w / max(tw, 1))
-        org = (int(0.03 * w), int(0.07 * h))
-        for color, thickness in (((0, 0, 0, 255), 3), ((255, 255, 255, 255), 1)):
-            cv2.putText(
-                self._canvas, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, color, thickness, cv2.LINE_AA
-            )
-        return self._canvas
-
-
 def _button_choices(halo_mode: bool, wardrobe: HaloWardrobe | None) -> list[tuple[str, str, int]]:
     """Hand buttons to offer: a button that could not change anything is left out."""
     photo = ("photo", "Photo", 1)
@@ -707,7 +546,7 @@ def _run_gl_loop(
     target_period = 1.0 / max(int(cfg["render"]["target_fps"]), 1)
     smooth_tau = float(cfg["smoothing"].get("render_smooth_tau_s", 0.022))
     # Short text on the mirror about the photo builds (the terminal is not visible on a TV).
-    notice = _ScreenNotice()
+    notice = ScreenNotice()
     # Large "step back" / "hold still" text for the person; there is no keyboard at a mirror.
     guide = PositionGuide(frame_source.mirror)
     show_guide = bool(cfg.get("guide", {}).get("enabled", True))

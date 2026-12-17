@@ -5,7 +5,7 @@ import json
 import numpy as np
 from PIL import Image
 
-from tryon.app import _ScreenNotice
+from tryon.guide_overlay import ScreenNotice
 from tryon.reconstruct import pipeline
 from tryon.reconstruct.images import clean_texture_mask
 from tryon.reconstruct.report import ItemReport, hidden_reason, notice_line, write_report
@@ -62,7 +62,7 @@ def test_removed_or_failed_items_are_hidden_and_come_back(tmp_path):
 
 def test_screen_notice_leaves_the_camera_frame_alone():
     frame = np.full((480, 640, 3), 100, np.uint8)
-    notice = _ScreenNotice(duration_s=5.0)
+    notice = ScreenNotice(duration_s=5.0)
     assert notice.apply(frame, 0.0) is frame
     notice.show("Clothes ready: 2", 0.0)
     shown = notice.apply(frame, 1.0)

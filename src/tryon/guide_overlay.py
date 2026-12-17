@@ -19,6 +19,38 @@ AMBER = (40, 180, 255, 255)
 ARM_TARGET_DEG = 25.0  # drawn a bit beyond the limit, so copying the picture is enough
 
 
+class ScreenNotice:
+    """Text drawn on a copy of the camera frame (the frame is already mirrored, so it reads right).
+
+    Costs nothing while there is no message; the copy reuses one buffer."""
+
+    def __init__(self, duration_s: float = 12.0) -> None:
+        self.duration_s = duration_s
+        self._text = ""
+        self._until = 0.0
+        self._canvas: np.ndarray | None = None
+
+    def show(self, text: str, now_s: float) -> None:
+        self._text, self._until = text, now_s + self.duration_s
+
+    def apply(self, frame: np.ndarray, now_s: float, busy_text: str = "") -> np.ndarray:
+        text = busy_text or (self._text if now_s < self._until else "")
+        if not text:
+            return frame
+        if self._canvas is None or self._canvas.shape != frame.shape:
+            self._canvas = np.empty_like(frame)
+        np.copyto(self._canvas, frame)
+        h, w = frame.shape[:2]
+        (tw, _), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 1.0, 1)
+        scale = min(w / 1100.0, 0.94 * w / max(tw, 1))
+        org = (int(0.03 * w), int(0.07 * h))
+        for color, thickness in (((0, 0, 0, 255), 3), ((255, 255, 255, 255), 1)):
+            cv2.putText(
+                self._canvas, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, color, thickness, cv2.LINE_AA
+            )
+        return self._canvas
+
+
 def draw_hints(
     layer: np.ndarray, step: Step, advice: Advice, state: BodyState | None, progress: float
 ) -> bool:
