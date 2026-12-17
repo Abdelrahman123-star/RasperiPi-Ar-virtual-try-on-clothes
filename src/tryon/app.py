@@ -586,7 +586,7 @@ class _ScreenNotice:
         (tw, _), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 1.0, 1)
         scale = min(w / 1100.0, 0.94 * w / max(tw, 1))
         org = (int(0.03 * w), int(0.07 * h))
-        for color, thickness in (((0, 0, 0), 3), ((255, 255, 255), 1)):
+        for color, thickness in (((0, 0, 0, 255), 3), ((255, 255, 255, 255), 1)):
             cv2.putText(
                 self._canvas, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, color, thickness, cv2.LINE_AA
             )
@@ -671,6 +671,7 @@ def _run_gl_loop(
     )
     render_times: collections.deque[float] = collections.deque(maxlen=60)
     last_item: tuple[int, np.ndarray] | None = None
+    ui_blank: np.ndarray | None = None  # transparent layer for text and buttons, drawn over the clothes
     displayed_state: BodyState | None = None
     t0 = time.perf_counter()
     prev_loop_t = t0
@@ -855,7 +856,9 @@ def _run_gl_loop(
                 elif state.tracking_confidence < 0.999:
                     frames_fading += 1
                 building = input_watcher is not None and input_watcher.building
-                screen = notice.apply(last_item[1], now_s, "Preparing new clothes..." if building else "")
+                if ui_blank is None or ui_blank.shape[:2] != last_item[1].shape[:2]:
+                    ui_blank = np.zeros((*last_item[1].shape[:2], 4), np.uint8)
+                screen = notice.apply(ui_blank, now_s, "Preparing new clothes..." if building else "")
                 if hand_buttons is not None:
                     # only for someone who is standing well and has been measured
                     # hidden while counting down, so that posing cannot press anything
@@ -900,7 +903,8 @@ def _run_gl_loop(
                 drawn = shown
                 if drawn is not None and visible < 1.0:
                     drawn = replace(drawn, tracking_confidence=drawn.tracking_confidence * visible)
-                renderer.render_frame(last_item[0], screen, drawn)
+                renderer.set_overlay(None if screen is ui_blank else screen, new_frame=item is not None)
+                renderer.render_frame(last_item[0], last_item[1], drawn)
                 render_times.append(loop_start)
                 if loop_start - last_title_t >= 0.5:
                     r_fps = _compute_fps(render_times)

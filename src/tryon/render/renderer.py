@@ -174,6 +174,8 @@ class ModernGLRenderer:
         self._video_tex: moderngl.Texture | None = None
         self._video_size: tuple[int, int] = (0, 0)
         self._env_tex: moderngl.Texture | None = None
+        self._overlay_tex: moderngl.Texture | None = None
+        self._overlay_on = False
         self._closed = False
 
         self._neck_radius_m = 0.0
@@ -187,7 +189,11 @@ class ModernGLRenderer:
         self._mesh_prog = self._compile_program("debug_mesh.vert", "debug_mesh.frag")
         self._garment_pass = GarmentRenderPass(self._ctx)
 
+        self._overlay_prog = self._compile_program("video.vert", "overlay.frag")
         quad_vbo = self._ctx.buffer(build_fullscreen_quad().tobytes())
+        self._overlay_vao = self._ctx.vertex_array(
+            self._overlay_prog, [(quad_vbo, "2f 2f", "in_pos", "in_uv")]
+        )
         self._video_vao = self._ctx.vertex_array(self._video_prog, [(quad_vbo, "2f 2f", "in_pos", "in_uv")])
         self._capsule_occ_vao, self._capsule_mesh_vao = self._upload_mesh(build_capsule_mesh())
         self._sphere_occ_vao, self._sphere_mesh_vao = self._upload_mesh(build_sphere_mesh())
@@ -636,8 +642,34 @@ class ModernGLRenderer:
             else:
                 self._render_debug_meshes(proj_bytes, joints_cam, state.visibility, state.tracking_confidence)
 
+        if self._overlay_on and self._overlay_tex is not None:
+            self._ctx.disable(moderngl.DEPTH_TEST)
+            self._ctx.enable(moderngl.BLEND)
+            self._ctx.blend_func = moderngl.ONE, moderngl.ONE_MINUS_SRC_ALPHA  # premultiplied
+            self._set_write_masks(color=True, depth=False)
+            self._overlay_tex.use(location=0)
+            self._overlay_prog["u_overlay"].value = 0
+            self._overlay_vao.render()
+
         if swap_buffers:
             glfw.swap_buffers(self._window)
+
+    def set_overlay(self, bgra: np.ndarray | None, new_frame: bool = True) -> None:
+        """Text and buttons drawn over everything, clothes included. Premultiplied BGRA, or None.
+
+        new_frame=False: the picture has not changed since the last call, so nothing is uploaded."""
+        if bgra is None:
+            self._overlay_on = False
+            return
+        size = (bgra.shape[1], bgra.shape[0])
+        if self._overlay_tex is None or self._overlay_tex.size != size:
+            if self._overlay_tex is not None:
+                self._overlay_tex.release()
+            self._overlay_tex = self._ctx.texture(size, 4)
+            new_frame = True
+        if new_frame or not self._overlay_on:
+            self._overlay_tex.write(bgra)
+        self._overlay_on = True
 
     @property
     def garment_stats(self) -> dict[str, tuple[int, int]]:
@@ -676,6 +708,9 @@ class ModernGLRenderer:
         if self._env_tex is not None:
             self._env_tex.release()
             self._env_tex = None
+        if self._overlay_tex is not None:
+            self._overlay_tex.release()
+            self._overlay_tex = None
         self._ctx.release()
         glfw.destroy_window(self._window)
         glfw.terminate()

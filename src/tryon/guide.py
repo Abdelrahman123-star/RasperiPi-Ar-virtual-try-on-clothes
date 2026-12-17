@@ -244,6 +244,14 @@ class AutoMeasure:
         return self._message if now_s < self._message_until else None
 
 
+def darken(pixels: np.ndarray, keep: float, where: np.ndarray | slice = slice(None)) -> None:
+    """Darken a camera picture in place; on a transparent BGRA layer, lay translucent black instead."""
+    if pixels.shape[2] == 4:
+        pixels[where] = (0, 0, 0, round(255 * (1.0 - keep)))
+    else:
+        pixels[where] = (pixels[where] * keep).astype(np.uint8)
+
+
 class GuideBanner:
     """Large centred text near the bottom of a copy of the (already mirrored) picture."""
 
@@ -259,7 +267,7 @@ class GuideBanner:
         h, w = frame.shape[:2]
         top = int(h * (0.80 if detail else 0.85))
         band = self._canvas[top : int(h * 0.98)]
-        band //= 3  # darken behind the text so it reads on any background
+        darken(band, 1 / 3)  # behind the text, so it reads on any background
         self._line(headline, h * (0.885 if detail else 0.935), w / 450.0, 2)
         if detail:
             self._line(detail, h * 0.955, w / 900.0, 1)
@@ -272,5 +280,12 @@ class GuideBanner:
             scale, tw = scale * 0.94 * w / tw, int(0.94 * w)
         org = ((w - tw) // 2, int(baseline))
         cv2.putText(
-            self._canvas, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), thickness, cv2.LINE_AA
+            self._canvas,
+            text,
+            org,
+            cv2.FONT_HERSHEY_SIMPLEX,
+            scale,
+            (255, 255, 255, 255),
+            thickness,
+            cv2.LINE_AA,
         )

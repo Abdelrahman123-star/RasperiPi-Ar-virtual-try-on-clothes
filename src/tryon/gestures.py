@@ -22,6 +22,7 @@ from tryon.body import (
     RIGHT_WRIST,
     BodyState,
 )
+from tryon.guide import darken
 
 HOLD_S = 1.0
 SIDE = 1.35  # button distance from the shoulder centre, in torso lengths
@@ -140,11 +141,19 @@ class HandButtons:
             x0, y0 = max(x - r, 0), max(y - r, 0)
             patch = self._canvas[y0 : y + r, x0 : x + r]
             yy, xx = np.ogrid[y0 - y : y0 - y + patch.shape[0], x0 - x : x0 - x + patch.shape[1]]
-            patch[xx * xx + yy * yy <= r * r] //= 2  # darken inside the circle only
-            cv2.circle(self._canvas, b.center, r, (255, 255, 255), 2, cv2.LINE_AA)
+            darken(patch, 0.5, xx * xx + yy * yy <= r * r)  # inside the circle only
+            cv2.circle(self._canvas, b.center, r, (255, 255, 255, 255), 2, cv2.LINE_AA)
             if b.progress > 0:
                 cv2.ellipse(
-                    self._canvas, b.center, (r, r), -90, 0, 360 * b.progress, (80, 220, 80), 6, cv2.LINE_AA
+                    self._canvas,
+                    b.center,
+                    (r, r),
+                    -90,
+                    0,
+                    360 * b.progress,
+                    (80, 220, 80, 255),
+                    6,
+                    cv2.LINE_AA,
                 )
             scale = r / 55.0
             (tw, th), _ = cv2.getTextSize(b.label, cv2.FONT_HERSHEY_SIMPLEX, scale, 2)
@@ -157,7 +166,7 @@ class HandButtons:
                 (x - tw // 2, y + th // 2),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 scale,
-                (255, 255, 255),
+                (255, 255, 255, 255),
                 2,
                 cv2.LINE_AA,
             )
