@@ -44,6 +44,7 @@ from tryon.reconstruct.images import (
     align_back_to_front,
     clean_texture_mask,
     load_photo_rgb,
+    reattach_striped_parts,
     refine_back_rowwise,
     segment_by_garment_colour,
     segment_garment,
@@ -801,6 +802,8 @@ def reconstruct_garment(
         settings["sweatshirt_rev"] = (
             2  # 2: shape from the back photo, chest from the front; rebuilds older sweatshirts only
         )
+    if category == "tshirt":
+        settings["tshirt_rev"] = 2  # 2: striped sleeves are kept whole; rebuilds older T-shirts only
     digest = _sha256([front_p, back_p], settings)
 
     def cached(out_dir: Path) -> Result | None:
@@ -863,6 +866,9 @@ def reconstruct_garment(
             raise ReconstructionError(f"back photo: {exc}") from exc
     else:
         upright = trousers_upright_rotation if category == "jeans" else upright_rotation
+        if category == "tshirt":
+            seg_f.mask = reattach_striped_parts(front, seg_f.mask)
+            seg_b.mask = reattach_striped_parts(back, seg_b.mask)
         front, mask_f = _orient(front, seg_f.mask, upright(seg_f.mask))
         back, mask_b = _orient(back, seg_b.mask, upright(seg_b.mask))
     t0 = tick("segmentation", t0)

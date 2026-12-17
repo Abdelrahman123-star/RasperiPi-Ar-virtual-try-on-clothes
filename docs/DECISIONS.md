@@ -349,3 +349,10 @@ Why: the builder already works from two photos, so this replaces the single-phot
 - Only folders listed in `data/cache/phone_photos.json` are ever changed or deleted; hand-made folders are safe.
 - A failed item query raises before anything is compared, so being offline never looks like "everything was deleted".
 - Polling every 30 s, not Supabase Realtime: simpler, and a new garment takes ~15 s to build anyway.
+
+## D-080 Room light on garments from a blurred copy of the video (2026-12-17)
+An evenly lit garment looks pasted on. Instead of estimating real light sources, the frame is shrunk to
+80x60, blurred, divided by the median on the person, and the garment shader multiplies by it (clamped
+0.68-1.12). Cheap enough for the frame budget (0.34 ms on the laptop). Known limit: very dark or very
+bright clothes on the wearer leak a little into the shading.
+

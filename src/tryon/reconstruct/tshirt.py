@@ -52,12 +52,15 @@ SLEEVE_RAMP_M = 0.08  # distance from the shoulder joint over which the sleeve p
 # circumference + this ease, i.e. ~7 cm of room around the chest (a regular-fit T-shirt).
 FIT_EASE_FLAT_M = 0.035
 # Fitted sizing from the camera's body landmarks (see fit_tee_to_body).
-FIT_SHOULDER_MARGIN_M = 0.03  # shoulder seam this far outside each shoulder joint (deltoid)
+# Shoulder seam this far outside each shoulder joint: the pose joint lies well inside the deltoid
+# (measured on the Kinect: joints 32-36 cm apart, shoulders about 47 cm wide), and 3 cm drew a tube.
+FIT_SHOULDER_MARGIN_M = 0.055
 HEM_BELOW_HIP_M = 0.04  # regular T-shirt hem a little below the hip joints
 # Fitted look on the wearer: the most air between body and garment at any height (radial, metres).
-# 1.2 cm is 7.5 cm round the chest, the top of the usual fitted-garment range (5-8 cm); a jacket is
-# worn over a shirt. Where the photographed garment is tighter, it stays as photographed.
-FITTED_MAX_EASE_M = {"tshirt": 0.012, "sweatshirt": 0.02, "jacket": 0.02}
+# A T-shirt hangs free of the body: at 1.2 cm it looked painted on, narrower than the wearer's own
+# top, so it gets 2.8 cm. A jacket is worn over a shirt. Where the photographed garment is tighter,
+# it stays as photographed.
+FITTED_MAX_EASE_M = {"tshirt": 0.028, "sweatshirt": 0.02, "jacket": 0.02}
 # A long sleeve's measured width is capped at this many times its width near the cuff.
 LONG_SLEEVE_MAX_WIDENING = 1.35
 

@@ -323,6 +323,60 @@ def segment_by_garment_colour(rgb: np.ndarray) -> np.ndarray | None:
     return mask if 0.08 <= area <= 0.80 else None
 
 
+def reattach_striped_parts(rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Add back garment fabric that a stripe in the sheet's colour cut off from the garment.
+
+    A white stripe around a sleeve on a white sheet reads as background, so the outline stops at the
+    stripe and the rest of the sleeve is lost. Fabric of the garment's own colour that lies just
+    beyond such a gap is joined back on, together with the stripe between the two."""
+    h, w = mask.shape
+    s = min(1.0, 500.0 / max(h, w))
+    small = cv2.resize(rgb, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    sh, sw = small.shape[:2]
+    m = cv2.resize(mask, (sw, sh), interpolation=cv2.INTER_NEAREST) > 0
+    lab = cv2.cvtColor(cv2.GaussianBlur(small, (5, 5), 1), cv2.COLOR_RGB2LAB).astype(np.float32)
+    interior = cv2.erode(m.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
+    if np.count_nonzero(interior) < 500:
+        return mask
+    weights = np.array([0.35, 1.6, 1.6], np.float32)
+    ref = np.median(lab[interior], axis=0)
+    dist = np.linalg.norm((lab - ref) * weights, axis=2)
+    ring = (cv2.dilate(m.astype(np.uint8), np.ones((61, 61), np.uint8)) > 0) & ~m
+    if np.count_nonzero(ring) < 500:
+        return mask
+    sheet = np.median(lab[ring], axis=0)
+    apart = float(np.linalg.norm((sheet - ref) * weights))
+    if apart < 6.0:  # garment and sheet look alike: colour says nothing here
+        return mask
+    like = (dist < min(14.0, 0.6 * apart)) & (dist < np.linalg.norm((lab - sheet) * weights, axis=2))
+    cand = cv2.morphologyEx((like & ~m).astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(cand, connectivity=8)
+    gap = round(0.075 * max(sh, sw))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (gap | 1, gap | 1))
+    area = np.count_nonzero(m)
+    out = m.copy()
+    for i in range(1, n):
+        x, y, bw, bh, a = stats[i]
+        if not 0.002 * area <= a <= 0.08 * area:
+            continue
+        if x <= 2 or y <= 2 or x + bw >= sw - 2 or y + bh >= sh - 2:
+            continue  # runs off the photo: furniture or floor, not a sleeve
+        part = labels == i
+        near_part = cv2.dilate(part.astype(np.uint8), kernel) > 0
+        touching = np.count_nonzero(near_part & m)
+        if touching < 0.05 * a:
+            continue
+        pad = gap
+        union = np.pad((m | part).astype(np.uint8), pad)
+        closed = cv2.morphologyEx(union, cv2.MORPH_CLOSE, kernel)[pad:-pad, pad:-pad] > 0
+        out |= part | (closed & near_part)
+    if np.array_equal(out, m):
+        return mask
+    up = cv2.resize(out.astype(np.uint8) * 255, (w, h), interpolation=cv2.INTER_LINEAR)
+    grown = np.where(up >= 128, 255, 0).astype(np.uint8)
+    return _fill_holes(_largest_component(grown | mask))
+
+
 def upright_rotation(mask: np.ndarray) -> int:
     """Number of 90-degree CCW rotations that makes a T-shirt mask upright (sleeve band on top)."""
     best_k, best_score = 0, -1e9

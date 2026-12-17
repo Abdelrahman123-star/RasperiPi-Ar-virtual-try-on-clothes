@@ -42,6 +42,7 @@ from tryon.render.camera_math import (
     compute_frame_black_white_levels,
     compute_frame_light_dir,
     compute_frame_luminance,
+    compute_light_map,
     perspective_matrix,
     place_body_joints_in_camera_space,
     segment_transform_matrix,
@@ -168,6 +169,8 @@ class ModernGLRenderer:
         self._actions: list[str] = []
         self._last_frame_id = -1
         self._last_luminance = 0.65
+        self._light_tex: moderngl.Texture | None = None
+        self._light_map: np.ndarray | None = None
         self._last_ambient_tint = (1.0, 1.0, 1.0)
         self._last_light_dir = (0.25, 0.65, 0.72)
         self._last_levels = (0.05, 0.96)
@@ -338,6 +341,18 @@ class ModernGLRenderer:
                 self._env_tex.repeat_y = False
             self._env_tex.write(np.ascontiguousarray(env_blur, dtype=np.uint8).tobytes())
             self._last_luminance = compute_frame_luminance(frame_bgr)
+            light = compute_light_map(frame_bgr, person_mask).astype(np.float32)
+            if self._light_map is None or self._light_map.shape != light.shape:
+                self._light_map = light
+            else:  # eased over a few frames, so camera noise does not make the clothes flicker
+                self._light_map += 0.35 * (light - self._light_map)
+            lh, lw = light.shape
+            if self._light_tex is None:
+                self._light_tex = self._ctx.texture((lw, lh), 1)
+                self._light_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+                self._light_tex.repeat_x = False
+                self._light_tex.repeat_y = False
+            self._light_tex.write(self._light_map.astype(np.uint8).tobytes())
             self._last_ambient_tint = compute_frame_ambient_rgb(frame_bgr, person_mask)
             ld = compute_frame_light_dir(frame_bgr)
             a = 0.12
@@ -637,6 +652,7 @@ class ModernGLRenderer:
                     white_ceil=self._last_levels[1],
                     frame_seed=float(frame_id % 1000),
                     env_tex=self._env_tex,
+                    light_tex=self._light_tex,
                     body_shape=state.shape,
                 )
             else:

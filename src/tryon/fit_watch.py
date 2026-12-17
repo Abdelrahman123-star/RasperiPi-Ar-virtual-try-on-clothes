@@ -23,7 +23,15 @@ from typing import Any
 
 import numpy as np
 
-from tryon.body import LEFT_SHOULDER, RIGHT_SHOULDER, BodyProfile, BodyState
+from tryon.body import (
+    ASSUMED_HALF_DEPTH_M,
+    LEFT_SHOULDER,
+    RIGHT_SHOULDER,
+    BodyProfile,
+    BodyState,
+    depth_joints,
+    measure_visible_sample,
+)
 from tryon.depth_body import DEPTH_TO_WIDTH, LIMITS_M, OUTLINE_UNRELIABLE, measure_body, outline_depth_mm
 
 log = logging.getLogger(__name__)
@@ -36,6 +44,14 @@ LIVE_KEYS = (
     "shoulder_rise_m",
     "upper_arm_radius_m",  # depth sensor only (OUTLINE_UNRELIABLE)
 )
+# Lengths between joints, readable with the depth sensor only, and the range an adult can have.
+# Without them a person the 3 s measurement missed kept the average body's shoulders, torso and arms.
+LENGTH_LIMITS_M = {
+    "shoulder_width_m": (0.27, 0.50),
+    "torso_length_m": (0.38, 0.68),
+    "upper_arm_m": (0.20, 0.38),
+    "forearm_m": (0.18, 0.34),
+}
 CHANGE_M = 0.015  # refit when a settled size differs this much from the one the clothes were built for
 # An arm close to the body merges with it in the outline and makes a width read too wide, never too
 # narrow, so widths take a low percentile instead of the median (live: chest median 30-37 cm).
@@ -58,7 +74,7 @@ class LiveBodyMeasure:
         self.change_m = change_m
         self.max_yaw_rad = math.radians(max_yaw_deg)
         self.min_visibility = min_visibility
-        self._values = {k: collections.deque(maxlen=window) for k in LIVE_KEYS}
+        self._values = {k: collections.deque(maxlen=window) for k in (*LIVE_KEYS, *LENGTH_LIMITS_M)}
         self._last_t = -math.inf
         self._last_refit_t = -math.inf
 
@@ -95,6 +111,19 @@ class LiveBodyMeasure:
                 continue
             if math.isfinite(found[key]):
                 self._values[key].append(found[key])
+        if depth_mm is not None:
+            points, ok = depth_joints(
+                state.image_joints_px,
+                depth_mm,
+                state.frame_size_px,
+                focal_px,
+                state.mask,
+                behind_m=ASSUMED_HALF_DEPTH_M,
+            )
+            lengths = measure_visible_sample(points, np.where(ok, state.visibility, 0.0), self.min_visibility)
+            for key, (low, high) in LENGTH_LIMITS_M.items():
+                if ok[LEFT_SHOULDER] and ok[RIGHT_SHOULDER] and low <= lengths[key] <= high:
+                    self._values[key].append(lengths[key])
 
     def _settled(self, key: str) -> float | None:
         values = self._values[key]
@@ -121,7 +150,7 @@ class LiveBodyMeasure:
             return None
         changes: dict[str, float] = {}
         notes = []
-        for key in LIVE_KEYS:
+        for key in (*LIVE_KEYS, *LENGTH_LIMITS_M):
             value = self._settled(key)
             if value is None:
                 continue

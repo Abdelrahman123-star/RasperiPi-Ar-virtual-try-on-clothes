@@ -61,6 +61,29 @@ def _top_profile(mask: np.ndarray) -> np.ndarray:
     return top
 
 
+def _cuff_is_top_edge(s: SleeveLandmarks, half_w: float) -> bool:
+    """A cuff corner sitting on the shoulder means the sleeve's top edge was taken for the cuff."""
+    return float(np.hypot(s.hem_top[0] - s.shoulder[0], s.hem_top[1] - s.shoulder[1])) < 0.2 * half_w
+
+
+def _repair_cuff(s: SleeveLandmarks, other: SleeveLandmarks, cx: float, half_w: float) -> SleeveLandmarks:
+    """Take the cuff from the other sleeve, mirrored, when this one's detection clearly failed."""
+    if not _cuff_is_top_edge(s, half_w) or _cuff_is_top_edge(other, half_w):
+        return s
+
+    def mirrored(
+        p: tuple[float, float], of: tuple[float, float], to: tuple[float, float]
+    ) -> tuple[float, float]:
+        return (to[0] - (p[0] - of[0]), to[1] + (p[1] - of[1]))
+
+    top = mirrored(other.hem_top, other.shoulder, s.shoulder)
+    bottom = mirrored(other.hem_bottom, other.shoulder, s.shoulder)
+    mid = 0.5 * (np.array(s.shoulder) + np.array(s.armpit))
+    axis = 0.5 * (np.array(top) + np.array(bottom)) - mid
+    axis /= max(float(np.linalg.norm(axis)), 1e-6)
+    return SleeveLandmarks(s.shoulder, s.armpit, top, bottom, (float(axis[0]), float(axis[1])), s.confidence)
+
+
 def detect_tee_landmarks(mask: np.ndarray, front_gray: np.ndarray) -> TeeLandmarks:
     """Find T-shirt landmarks on an upright flat-lay mask. Raises ValueError if it is not tee-like."""
     m = mask > 0
@@ -234,6 +257,7 @@ def detect_tee_landmarks(mask: np.ndarray, front_gray: np.ndarray) -> TeeLandmar
 
     sl = _sleeve(-1, ap_l, hps_l, c_apl)
     sr = _sleeve(+1, ap_r, hps_r, c_apr)
+    sl, sr = _repair_cuff(sl, sr, cx, half_w), _repair_cuff(sr, sl, cx, half_w)
     sym = 1.0 - min(1.0, abs((cx - sl.armpit[0]) - (sr.armpit[0] - cx)) / max(half_w, 1.0))
     conf["symmetry"] = float(sym)
     conf["hps"] = float(np.clip(1.0 - abs(hps_l[1] - hps_r[1]) / (0.05 * height + 1e-6), 0.3, 1.0))

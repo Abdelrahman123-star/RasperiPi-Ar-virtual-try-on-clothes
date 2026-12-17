@@ -119,7 +119,7 @@ def test_fitted_shirt_stays_close_to_a_slim_body(shirt_dir):
     n = int(g.extras["n_outer"])
     params = TeeParams.from_dict(g.extras["tee_params"])
     slim = replace(
-        default_body_profile(), chest_half_width_m=0.13, waist_half_width_m=0.12, hip_half_width_m=0.14
+        default_body_profile(), chest_half_width_m=0.11, waist_half_width_m=0.10, hip_half_width_m=0.12
     )
     xy, side = g.panel[:n, :2].astype(np.float64), g.panel[:n, 2].astype(np.float64)
     loose = wrap_tee(xy, side, params, slim)

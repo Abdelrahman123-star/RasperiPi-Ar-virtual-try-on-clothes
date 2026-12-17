@@ -9,6 +9,7 @@ Conventions (see .agents/rules/30-geometry-conventions.md):
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import cv2
 import numpy as np
@@ -182,6 +183,31 @@ def image_matched_depth(
     return float(np.clip(focal_px * (num_m / den_px), 0.45, 6.0))
 
 
+# Turns smaller than this are pose noise when someone faces the mirror (measured: 13 deg on a person
+# standing square to the Kinect), and they slide the front of the garment off to one side.
+YAW_IGNORED_DEG = 15.0
+YAW_TRUSTED_DEG = 35.0  # from here the measured turn is used as it is
+
+
+def straighten_small_yaw(joints: np.ndarray) -> np.ndarray:
+    """Joints turned back to square-on when the shoulders are nearly square to the camera.
+
+    Facing away counts as square too. Between the two limits the correction fades out smoothly.
+    """
+    d = joints[LEFT_SHOULDER] - joints[RIGHT_SHOULDER]
+    yaw = math.atan2(-float(d[2]), float(d[0]))
+    off = yaw - math.pi * round(yaw / math.pi)
+    u = (abs(math.degrees(off)) - YAW_IGNORED_DEG) / (YAW_TRUSTED_DEG - YAW_IGNORED_DEG)
+    u = min(max(u, 0.0), 1.0)
+    a = -off * (1.0 - u * u * (3.0 - 2.0 * u))
+    if abs(a) < 1e-6:
+        return joints
+    c, s = math.cos(a), math.sin(a)
+    rot = np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]], dtype=np.float32)
+    mid = 0.5 * (joints[LEFT_HIP] + joints[RIGHT_HIP])
+    return ((joints - mid) @ rot.T + mid).astype(np.float32)
+
+
 def place_body_joints_in_camera_space(
     state: BodyState,
     frame_w: int,
@@ -195,6 +221,7 @@ def place_body_joints_in_camera_space(
     """
     focal_px = compute_focal_px(frame_w, fov_horizontal_deg)
     depth_m = image_matched_depth(state, frame_w, frame_h, focal_px)
+    state = replace(state, joints=straighten_small_yaw(state.joints))
     off_z = -depth_m - float(state.hip_center[2])
 
     img_px = state.image_joints_px
@@ -299,6 +326,25 @@ def sphere_transform_matrix(center: np.ndarray, radius_m: float) -> np.ndarray:
     m[2, 2] = radius_m
     m[:3, 3] = c
     return m
+
+
+LIGHT_MAP_SIZE = (80, 60)
+
+
+def compute_light_map(frame_bgr: np.ndarray, person_mask: np.ndarray | None) -> np.ndarray:
+    """How much light falls where, as a small uint8 picture: 128 = as much as on the person on average.
+
+    Heavily blurred, so only light and shadow are left and not what the person is wearing. The garment
+    shader multiplies by it, which puts the room's shading on the clothes (about 0.3 ms per frame).
+    """
+    small = cv2.resize(frame_bgr[::4, ::4], LIGHT_MAP_SIZE, interpolation=cv2.INTER_AREA)
+    gray = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32), (0, 0), 3.0)
+    ref = float(np.median(gray))
+    if person_mask is not None:
+        person = cv2.resize(person_mask, LIGHT_MAP_SIZE, interpolation=cv2.INTER_NEAREST) > 127
+        if int(person.sum()) >= 40:
+            ref = float(np.median(gray[person]))
+    return np.clip(gray * (128.0 / max(ref, 8.0)), 0.0, 255.0).astype(np.uint8)
 
 
 def compute_frame_luminance(frame_bgr: np.ndarray) -> float:

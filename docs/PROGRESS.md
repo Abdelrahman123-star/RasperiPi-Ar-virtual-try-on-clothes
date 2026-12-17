@@ -2,6 +2,24 @@
 
 
 
+## 2026-12-17 - Phone t-shirt on the Kinect: sleeves, width, body size, room light (branch phase-7g-garment-fit)
+
+The first t-shirt photographed in the phone app looked bad on the Kinect. Four fixes, each checked on the
+same two saved snapshots:
+
+- Sleeves: a white stripe on a white sheet read as background and cut both sleeves off. Fabric of the
+  garment's colour just beyond such a gap is joined back on; a cuff detected on the shoulder is taken
+  from the other sleeve. Sleeve length on this shirt: 7.5 / 2.7 cm before, 8.5 / 6.5 cm after.
+- Width: looser fit (shoulder seam 5.5 cm outside the joint instead of 3, ease up to 2.8 cm instead of 1.2),
+  and turns under 15 deg are ignored when placing the garment (13 deg was read on a person standing square).
+- Body size: live measuring with the depth sensor now also updates shoulder width, torso, upper arm and
+  forearm. Before, a person the 3 s measurement missed kept the average body's lengths.
+- Light: the garment is shaded by a heavily blurred 80x60 light map of the video and sampled slightly
+  softer. Measured 0.34 ms per frame on the laptop. Not measured on the Pi.
+- Checks: ruff clean, 386 tests passed, 1 skipped. The three older t-shirt photo sets still build valid.
+- Open: not yet tried live by the user. The live length measuring is covered by unit tests only
+  (snapshots hold one frame). Armpit confidence on this photo pair is still low (0.32).
+
 ## Fix: Kinect picture was not mirrored (2026-12-17)
 - The Kinect v1 driver delivers a mirrored picture, and `FrameSource` flipped it again. `kinect_win.py` now
   un-mirrors colour and aligned depth, so the app's single flip gives a mirror view. Needs a look on the device.

@@ -17,6 +17,8 @@ uniform sampler2D u_orm_tex;
 uniform float u_has_orm;
 uniform sampler2D u_env_tex;
 uniform float u_has_env;
+uniform sampler2D u_light_map;  // blurred room light from the video, 0.5 = the person's average
+uniform float u_has_light_map;
 uniform float u_black_floor;
 uniform float u_white_ceil;
 uniform float u_frame_seed;
@@ -98,7 +100,7 @@ void main() {
     vec3 fill_dir = normalize(vec3(-key_dir.x * 0.85, 0.20, 0.72));
 
     // Sample PBR albedo, AO, roughness, and metallic maps when present.
-    vec3 albedo = (u_has_tex > 0.5) ? texture(u_albedo_tex, v_uv).rgb : u_color;
+    vec3 albedo = (u_has_tex > 0.5) ? texture(u_albedo_tex, v_uv, 0.6).rgb : u_color;  // bias: as soft as the camera picture
     float tex_ao = 1.0;
     float roughness = 0.86;
     float metallic = 0.0;
@@ -153,6 +155,12 @@ void main() {
     vec3 spec_col = spec_tint * (spec + sheen);
 
     vec3 lit = (diffuse_col + spec_col) * env_bounce * exposure * 1.38;  // light on flat cloth ~ the photo
+    if (u_has_light_map > 0.5) {
+        vec2 ndc = v_clip_pos.xy / max(v_clip_pos.w, 1e-5);
+        vec2 screen_uv = clamp(vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5), vec2(0.0), vec2(1.0));
+        float room = 2.0 * texture(u_light_map, screen_uv).r;
+        lit *= clamp(mix(1.0, room, 0.55), 0.68, 1.12);
+    }
     // Soft highlight rolloff only: colours below 0.8 stay as photographed.
     vec3 over = max(lit - 0.8, vec3(0.0));
     lit = min(lit, vec3(0.8)) + 0.2 * (1.0 - exp(-over / 0.2));
