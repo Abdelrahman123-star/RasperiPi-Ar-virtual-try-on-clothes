@@ -34,7 +34,7 @@
   - **Yes!** `crop_base64` is already polygon-cropped, hanger-cleaned, deskewed, and centered on a clean white (`#FFFFFF`) background JPEG (`postprocess_garment_crop` in `services/api/app/ai/garment/postprocess.py`). Our Phase 5 `extract_foreground_mask()` segments directly from the white background to extract clean swatches and front decals!
 
 ## Added 2026-12-15 (from the local cache and the builder, no new schema read)
-- Mapping from the recognition categories to the garment builder (`SUPPORTED_CATEGORIES`: tshirt, jeans, jacket, dress):
+- Mapping from the recognition categories to the garment builder (`SUPPORTED_CATEGORIES`: tshirt, sweatshirt, jeans, jacket, dress; updated 2026-12-17):
 
 | Phone-app category | Builder type | Today |
 |---|---|---|
@@ -42,7 +42,8 @@
 | `trousers` | jeans | yes |
 | `long_sleeved_dress`, `short_sleeved_dress`, `vest_dress`, `sling_dress`, `dress` | dress | yes (check each) |
 | `long_sleeved_outwear`, `short_sleeved_outwear`, `outwear` | jacket | yes (check each) |
-| `long_sleeved_shirt`, `shirt`, `shorts`, `skirt`, `vest`, `sling` | none | no template yet |
+| `long_sleeved_shirt` | sweatshirt when it is a closed pull-over (check the Fashion-CLIP subtype) | yes for sweatshirts, no for button-up shirts |
+| `shirt`, `shorts`, `skirt`, `vest`, `sling` | none | no template yet |
 
-- Crop sizes in the cached items range from 184x248 to 823x841; the builder needs at least 400 px on the short side (5 of 13 fail).
+- The cached items are single crops from the old flow (184x248 to 823x841). The team decided on front + back photos for the mirror (docs/14); the columns for that do not exist yet.
 - Re-read the phone-app repo before building the bridge: this file was written from the repo as of 2026-12-05.

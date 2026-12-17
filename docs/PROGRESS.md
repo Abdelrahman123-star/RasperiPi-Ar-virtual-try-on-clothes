@@ -330,3 +330,6 @@ Outline measuring within 1.5 cm of the true size at 1.8, 2.2 and 2.6 m (new test
 **Cause:** the original front photo was copied into `sweatshirt_001`; the mirror rebuilt it, the build failed and the item was hidden.
 **Fixed:** colour-based outline for sweatshirts; shape from the back photo, logo area from the front photo; an unreadable front photo no longer blocks the build.
 **Checks:** ruff clean; pytest 357 passed, 1 skipped. `sweatshirt_001` READY from the user's original two photos, logo visible; real app run with a scripted pose draws it (57.4 FPS). The other four items rebuild byte-identical. Not tried on a real person.
+
+## 2026-12-17 Check: do two photos give a try-on? + docs for the team decision (D-078)
+Built 14 front/back test folders from scratch in a scratch directory (no code changes). Worked: 3 T-shirts, sweatshirt, trousers (also under a `sweatpants` folder name), PNG, smaller photos, sideways photos. Failed: 55 % brightness, files without front/back in the name, front photo only, shorts and hoodie (no template). Docs 00, 01, 02, 05, 09, 12, 14, SCHEMA_NOTES and README updated. Not tested: real sweatpants, jacket, dress, Raspberry Pi.

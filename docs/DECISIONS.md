@@ -338,3 +338,7 @@ Why: the T-shirt orientation rule turns spread long sleeves on their side, and t
 ## D-077 Sweatshirts: shape from the back photo, chest from the front (2026-12-17)
 Decision: for `sweatshirt` items the outline is found by the garment's own colour, the shape and sleeves come from the back photo, and only the body between armpits and hem is taken from the front photo. An unreadable front photo gives a plain front with a warning.
 Why: on the user's sweatshirt the general segmentation dropped a sleeve and took in bedding, and the sleeves lay differently in the two photos (outline IoU 0.75), so building from the front outline gave crumpled sleeves. One bad front photo had made the whole garment disappear from the mirror.
+
+## D-078 Database will deliver front + back photos (2026-12-17, team decision)
+Decision: the phone app will store a front and a back photo per garment in Supabase, with type and attributes from DeepFashion2 and Fashion-CLIP. The Pi builds the 3D garment from the two photos. Phone-app work comes later; this repo focuses on two photos -> AR try-on.
+Why: the builder already works from two photos, so this replaces the single-photo mode proposed in D-070.

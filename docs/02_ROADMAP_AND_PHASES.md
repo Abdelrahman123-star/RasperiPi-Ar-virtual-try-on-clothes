@@ -39,8 +39,8 @@ DoD: at least solid, striped, checked and one printed-pattern garment look plaus
 DoD: pick items from the real wardrobe and see a full outfit; app starts offline from the cache.
 Status 2026-12-15: sync and cache are built; photo garments are built from a local folder. **Phase 6b** (below) connects the two.
 
-## Phase 6b — Phone app wardrobe -> photo garments (not started, needs the decisions in docs/14 section 5)
-- `wardrobe/bridge.py`, single-photo mode in the builder, hide removed items, status messages, 60 s sync on the Pi.
+## Phase 6b — Phone app wardrobe -> photo garments (not started; waits for front + back photos in the database)
+- Download front + back for new items into `data/wardrobe_inputs/`, hide removed items, 60 s sync on the Pi. Details: docs/14 section 5.
 DoD: a garment photographed in the phone app appears on the mirror within 2 minutes without touching the Pi; the mirror still starts offline from the cache.
 
 ## Phase 7 — Raspberry Pi port, optimization and kiosk (2 weeks)

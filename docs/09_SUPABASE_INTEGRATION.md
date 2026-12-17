@@ -8,7 +8,8 @@
 6. Failure handling: network errors are logged once per interval and never reach the render loop. Show a small "offline" indicator, nothing more.
 7. Optional improvement to agree with the user first: ask the phone app pipeline to also store a background-removed cutout PNG. That is a change in the OTHER repo, so the agent must only propose it, never do it.
 
-## Update 2026-12-15: what is built and what is missing
-- Built and read-only: sign-in with `.env`, `select` on `wardrobe_items`, cache in `data/cache/`, background sync (`wardrobe/sync.py`).
-- The phone app stores ONE cleaned crop per item (white background, front). The garment builder wants a front and a back photo. The link from synced items to photo garments, the single-photo mode, small-crop handling (5 of 13 cached crops are under 400 px), category mapping, removed items, pairing a Pi with an account, and the sync interval on the Pi are described in `docs/14_PHONE_TO_MIRROR.md`.
-- Anything that writes to Supabase or changes the phone-app repo (pairing, a back photo, larger crops, status back to the phone) is only proposed there and needs the user's approval first.
+## Update 2026-12-17: what is built and what is planned
+- Built and read-only: sign-in with `.env`, `select` on `wardrobe_items`, cache in `data/cache/`, background sync (`wardrobe/sync.py`). This reads the current schema (one cropped photo per item).
+- Team decision: the phone app will store a **front and a back photo** per garment, plus the recognised type and attributes. Implemented later.
+- After that, the Pi downloads the two photos into `data/wardrobe_inputs/<type>_<id>/` and the existing builder does the rest. Flow and requirements: `docs/14_PHONE_TO_MIRROR.md`.
+- Anything that writes to Supabase or changes the phone-app repo needs the user's approval first.

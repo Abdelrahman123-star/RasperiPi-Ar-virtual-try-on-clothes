@@ -5,7 +5,7 @@ A smart mirror: stand in front of a camera, pick clothes from your digital wardr
 
 ## Context
 - Developer: ONE junior full-stack engineer (Python chosen for this project). Graduation project: it must be a REAL working AR try-on, not a mock.
-- Existing system: a phone app (React Native, separate repo) where you photograph a garment; a cloud API recognizes it (DeepFashion2 category, Fashion-CLIP subtype, colours, pattern) and saves one cleaned crop per item to the user's wardrobe in Supabase. The mirror signs in to the same account and shows those clothes. Full flow, gaps and open decisions: `docs/14_PHONE_TO_MIRROR.md`.
+- Existing system: a phone app (React Native, separate repo) where you photograph a garment; a cloud API recognizes it (DeepFashion2 category, Fashion-CLIP subtype, colours, pattern) and saves it to the user's wardrobe in Supabase. Today it stores one cropped photo per item; the team decided (2026-12-17) that it will store a front and a back photo, implemented later. The current focus of this repo is two photos -> AR try-on. The mirror signs in to the same account and shows those clothes. Full flow, gaps and open decisions: `docs/14_PHONE_TO_MIRROR.md`.
 - Dev machine: HP ZBook G6, Windows 11, NVIDIA Quadro T1000 (4 GB VRAM class, so heavy neural models are NOT run locally).
 - Target machine: Raspberry Pi 5, 16 GB RAM, Raspberry Pi OS 64-bit, connected to a TV, keyboard and mouse. NO AI accelerator (too expensive). Development camera: Xbox 360 Kinect v1 on Windows (colour + depth; depth is Windows-only for now). The Pi camera is not decided (see docs/05 and the Pi risk in docs/12).
 
@@ -22,7 +22,7 @@ OUT (unless the user explicitly adds them later):
 - Cloth physics simulation, photo-realistic wrinkles, multi-person tracking
 - Exact reproduction of logos/prints on all sides
 - Perfect back-view tracking (best effort; see docs/06)
-- Writing to the database, editing the phone app (pairing, a back photo or larger crops would need this: only with the user's explicit approval, see `docs/14` section 5)
+- Writing to the database, editing the phone app (storing front + back photos is phone-app work planned for later; see `docs/14` section 4)
 
 ## Success criteria (measurable)
 1. On the laptop: >= 60 render FPS, >= 30 pose FPS at 1280x720.

@@ -3,7 +3,7 @@
 ## Data flow
 ```
  Phone app ─► Supabase ──(background sync, read-only)──► Local cache (JSON + images)
-                                                   │ bridge + garment builder (docs/14, bridge not built yet)
+                                                   │ front + back download (docs/14, not built yet), then the garment builder
                                                    │ one garment.glb per item
                                                    │ garment selection
                                                    ▼

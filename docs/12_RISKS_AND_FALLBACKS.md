@@ -13,9 +13,9 @@
 | Garment textures from photos are messy | High | Swatch-based patterns, color tint, front-only decals; request cutouts from the phone pipeline |
 | Time overrun | Medium | Phases are ordered by value: Phase 0-4 already gives a working AR mirror; skip Phase 8 first |
 | Pi overheating | Medium | Active cooler, good PSU, monitor `vcgencmd` |
-| Phone app gives one photo per item, builder wants two | Certain | Single-photo mode (plain back); optional back photo from the phone app. `docs/14` G1 |
-| Phone-app crops too small for the builder (5 of 13 cached) | High | Mark "not available: photo too small"; ask the phone app for larger crops. `docs/14` G2 |
-| Only 9 of 13 cached items have a garment template (5 of 13 once small crops are excluded) | High | Map what exists, show the rest honestly as unavailable; new templates are separate work. `docs/14` G3 |
+| Database stores one photo per item today, the builder needs front + back | Certain until the phone app is updated | Team decision 2026-12-17: the phone app will deliver both photos. Until then, photo folders are filled by hand. `docs/14` |
+| User photos the builder cannot read (dark, cut off, sleeves folded) | High | Photo rules in `docs/14` section 3; show them on the phone app's camera screen later; the mirror writes the reason to `data/wardrobe/REPORT.txt` |
+| Clothes types without a template (shorts, hoodies, skirts, button-up shirts) | High | Demo with supported types (T-shirt, sweatshirt, trousers); new templates are separate work |
 | Garment building on the Pi slows the live loop | Medium (unmeasured) | Low-priority separate process, build when nobody is in front; measure on the Pi. `docs/14` G4 |
 | Depth-based fit exists only on Windows + Kinect | Certain | The Pi uses the colour-only fallback, which is rougher: decide between Kinect on Linux (new dependency, needs approval), improving the colour-only fit, or a laptop demo. Measure on the Pi first |
 | Connecting a Pi to an account (pairing) needs backend changes | Certain | Use `.env` credentials for the thesis; pairing documented as future work. `docs/14` G7 |

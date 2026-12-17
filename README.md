@@ -35,3 +35,8 @@ See `docs/PROGRESS.md`. Phases 0-6 are approved; what still needs testing is in 
 python -m tryon.app --profile kinect
 ```
 Stand 2-2.5 m away: it tells you where to stand and measures you by itself. Hold a hand on an on-screen button to change clothes.
+
+## Add your own clothes (two photos)
+1. Make a folder in `data/wardrobe_inputs/` with the clothes type in its name: `tshirt_005`, `sweatshirt_002`, `pants_002`.
+2. Put two photos in it, named `front.jpg` and `back.jpg` (garment flat, whole, sleeves spread, good light).
+3. Start the mirror. It builds the 3D garment by itself (about 10 s) and adds it as a new outfit. If it does not appear, `data/wardrobe/REPORT.txt` says why.

@@ -47,3 +47,5 @@ sudo apt install -y build-essential python3-dev libgl-dev libegl-dev
 
 ## Wardrobe from the phone app (see docs/14_PHONE_TO_MIRROR.md)
 The Pi signs in to the same Supabase account as the phone app with `SUPABASE_EMAIL` / `SUPABASE_PASSWORD` in `.env` (on the Pi only). For the Pi profile use `wardrobe.sync_interval_s: 60`. Building a garment from a photo takes 10-20 s on the laptop; the Pi time is not measured: run `python -m tryon.reconstruct` on one item and record it in `docs/PROGRESS.md` before relying on it.
+
+Update 2026-12-17: the Pi will download a front and a back photo per garment from the database and build the garment from those (`docs/14`).
