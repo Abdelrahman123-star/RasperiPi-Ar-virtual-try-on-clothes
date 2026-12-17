@@ -19,6 +19,8 @@ uniform sampler2D u_env_tex;
 uniform float u_has_env;
 uniform sampler2D u_light_map;  // blurred room light from the video, 0.5 = the person's average
 uniform float u_has_light_map;
+uniform sampler2D u_fold_map;  // wrinkles of the real clothes from the video, 0.5 = flat
+uniform float u_has_fold_map;
 uniform float u_black_floor;
 uniform float u_white_ceil;
 uniform float u_frame_seed;
@@ -120,10 +122,14 @@ void main() {
     float ao = v_ao * tex_ao * dynamic_wrinkle_ao;
 
     // Room-direction key light + opposite soft fill + live 16x9 webcam environment IBL bounce.
-    float ndotl = max(dot(n, key_dir), 0.0);
-    float wrap = clamp((dot(n, key_dir) + 0.30) / 1.30, 0.0, 1.0);
-    float fill = max(dot(n, fill_dir), 0.0) * 0.24;
-    float hemi = mix(0.78, 1.10, n.y * 0.5 + 0.5);
+    // The body under the cloth is modelled as smooth ovals. Lit as they are they read as a pipe, with
+    // dark sides and a line wherever two ovals meet, so the big shading uses a much flatter normal and
+    // the shape comes from the video instead (light map and fold map below).
+    vec3 shade_n = normalize(mix(n, vec3(0.0, 0.0, 1.0), 0.72));
+    float ndotl = max(dot(shade_n, key_dir), 0.0);
+    float wrap = clamp((dot(shade_n, key_dir) + 0.30) / 1.30, 0.0, 1.0);
+    float fill = max(dot(shade_n, fill_dir), 0.0) * 0.24;
+    float hemi = mix(0.78, 1.10, shade_n.y * 0.5 + 0.5);
 
     vec3 env_bounce = u_ambient_tint;
     if (u_has_env > 0.5) {
@@ -155,11 +161,15 @@ void main() {
     vec3 spec_col = spec_tint * (spec + sheen);
 
     vec3 lit = (diffuse_col + spec_col) * env_bounce * exposure * 1.38;  // light on flat cloth ~ the photo
+    vec2 video_ndc = v_clip_pos.xy / max(v_clip_pos.w, 1e-5);
+    vec2 video_uv = clamp(vec2(video_ndc.x * 0.5 + 0.5, 0.5 - video_ndc.y * 0.5), vec2(0.0), vec2(1.0));
     if (u_has_light_map > 0.5) {
-        vec2 ndc = v_clip_pos.xy / max(v_clip_pos.w, 1e-5);
-        vec2 screen_uv = clamp(vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5), vec2(0.0), vec2(1.0));
-        float room = 2.0 * texture(u_light_map, screen_uv).r;
+        float room = 2.0 * texture(u_light_map, video_uv).r;
         lit *= clamp(mix(1.0, room, 0.55), 0.68, 1.12);
+    }
+    if (u_has_fold_map > 0.5) {
+        float fold = 2.0 * texture(u_fold_map, video_uv).r;
+        lit *= clamp(1.0 + (fold - 1.0) * 1.7, 0.80, 1.16);
     }
     // Soft highlight rolloff only: colours below 0.8 stay as photographed.
     vec3 over = max(lit - 0.8, vec3(0.0));

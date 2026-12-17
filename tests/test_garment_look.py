@@ -11,7 +11,7 @@ from tryon import fit_watch
 from tryon.body import LEFT_HIP, LEFT_SHOULDER, RIGHT_HIP, RIGHT_SHOULDER
 from tryon.reconstruct.images import reattach_striped_parts
 from tryon.reconstruct.landmarks import SleeveLandmarks, _repair_cuff
-from tryon.render.camera_math import compute_light_map, straighten_small_yaw
+from tryon.render.camera_math import compute_fold_map, compute_light_map, straighten_small_yaw
 
 PINK, WHITE = (205, 160, 155), (238, 238, 240)
 
@@ -133,3 +133,16 @@ def test_light_map_follows_the_shadow_in_the_room():
     flat = compute_light_map(np.full((480, 640, 3), 120, np.uint8), None)
     assert np.all(np.abs(flat.astype(int) - 128) <= 2)
     assert cv2.resize(light, (8, 6)).shape == (6, 8)
+
+
+def test_fold_map_keeps_creases_and_ignores_trousers_and_the_background():
+    frame = np.full((240, 320, 3), 170, np.uint8)
+    frame[60:140, 156:162] = 145  # a crease in the shirt
+    frame[190:] = 25  # dark trousers
+    person = np.zeros((240, 320), np.uint8)
+    person[20:, 60:260] = 255
+    folds = compute_fold_map(frame, person).astype(int)
+    assert folds[100, 159] < 120  # the crease is darker than flat cloth
+    assert abs(folds[100, 110] - 128) <= 3  # flat cloth stays flat
+    assert abs(folds[232, 160] - 128) <= 6  # trousers are not one big fold
+    assert abs(folds[100, 20] - 128) <= 1  # nothing outside the person

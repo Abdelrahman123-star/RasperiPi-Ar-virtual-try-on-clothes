@@ -347,6 +347,37 @@ def compute_light_map(frame_bgr: np.ndarray, person_mask: np.ndarray | None) -> 
     return np.clip(gray * (128.0 / max(ref, 8.0)), 0.0, 255.0).astype(np.uint8)
 
 
+FOLD_MAP_SIZE = (320, 240)
+
+
+def compute_fold_map(frame_bgr: np.ndarray, person_mask: np.ndarray | None) -> np.ndarray:
+    """The wrinkles of what the person is really wearing, as a uint8 picture: 128 = flat cloth.
+
+    Brightness divided by its own blur, so colour and overall light drop out and only folds and creases
+    are left. Outside the person, and near their outline (where the wall would read as a fold), it is flat.
+    The garment shader multiplies by it, so the virtual cloth creases where the real one does.
+    """
+    gray = cv2.cvtColor(
+        cv2.resize(frame_bgr, FOLD_MAP_SIZE, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY
+    )
+    g = gray.astype(np.float32) + 12.0  # offset: camera noise in dark areas is not a fold
+    if person_mask is None:
+        inside = np.ones(g.shape, np.float32)
+    else:
+        person = cv2.resize(person_mask, FOLD_MAP_SIZE, interpolation=cv2.INTER_NEAREST) > 127
+        inside = cv2.erode(person.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(np.float32)
+    # blurred over the person only, so the background does not bleed in at the edges
+    base = cv2.GaussianBlur(g * inside, (0, 0), 6.0) / np.maximum(cv2.GaussianBlur(inside, (0, 0), 6.0), 1e-3)
+    ratio = cv2.GaussianBlur(g, (0, 0), 1.0) / np.maximum(base, 1.0)
+    weight = cv2.GaussianBlur(inside, (0, 0), 4.0) * inside
+    bend = ratio - 1.0
+    # a fold changes the brightness a little; a big jump is another garment starting (trousers, skin)
+    bend *= np.exp(-np.square(bend / 0.17))
+    bend = cv2.GaussianBlur(bend * weight, (0, 0), 1.2)
+    ratio = 1.0 + bend
+    return (ratio * 128.0).astype(np.uint8)
+
+
 def compute_frame_luminance(frame_bgr: np.ndarray) -> float:
     """Estimate average scene luminance in [0..1] via cheap 16x subsampling (<0.05 ms)."""
     if frame_bgr.size == 0:

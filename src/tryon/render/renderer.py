@@ -38,6 +38,7 @@ from tryon.body import (
     BodyState,
 )
 from tryon.render.camera_math import (
+    compute_fold_map,
     compute_frame_ambient_rgb,
     compute_frame_black_white_levels,
     compute_frame_light_dir,
@@ -171,6 +172,7 @@ class ModernGLRenderer:
         self._last_luminance = 0.65
         self._light_tex: moderngl.Texture | None = None
         self._light_map: np.ndarray | None = None
+        self._fold_tex: moderngl.Texture | None = None
         self._last_ambient_tint = (1.0, 1.0, 1.0)
         self._last_light_dir = (0.25, 0.65, 0.72)
         self._last_levels = (0.05, 0.96)
@@ -353,6 +355,13 @@ class ModernGLRenderer:
                 self._light_tex.repeat_x = False
                 self._light_tex.repeat_y = False
             self._light_tex.write(self._light_map.astype(np.uint8).tobytes())
+            folds = compute_fold_map(frame_bgr, person_mask)
+            if self._fold_tex is None:
+                self._fold_tex = self._ctx.texture((folds.shape[1], folds.shape[0]), 1)
+                self._fold_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+                self._fold_tex.repeat_x = False
+                self._fold_tex.repeat_y = False
+            self._fold_tex.write(folds.tobytes())
             self._last_ambient_tint = compute_frame_ambient_rgb(frame_bgr, person_mask)
             ld = compute_frame_light_dir(frame_bgr)
             a = 0.12
@@ -653,6 +662,7 @@ class ModernGLRenderer:
                     frame_seed=float(frame_id % 1000),
                     env_tex=self._env_tex,
                     light_tex=self._light_tex,
+                    fold_tex=self._fold_tex,
                     body_shape=state.shape,
                 )
             else:

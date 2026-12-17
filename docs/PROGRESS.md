@@ -2,6 +2,17 @@
 
 
 
+## 2026-12-17 - T-shirt looked cartoonish at the chest and belly (branch phase-7g-garment-fit)
+
+- Cause: the photo texture was fine. The torso was lit as smooth ovals (dark sides like a pipe, a visible
+  line where the waist oval meets the chest oval) and had no folds.
+- Fix: the big shading uses a much flatter normal, and the creases of the clothes the person is really
+  wearing are read from the video (brightness divided by its blur, inside the person only) and
+  multiplied onto the garment. See D-081.
+- Checked on three saved Kinect snapshots (long-sleeve top and tank top). 387 tests passed, 1 skipped.
+- Measured: 2.97 ms per camera frame on the laptop for the fold map. Not measured on the Pi.
+- Open: not yet tried live in motion by the user. A strong print on the wearer's own top may show faintly.
+
 ## 2026-12-17 - Phone t-shirt on the Kinect: sleeves, width, body size, room light (branch phase-7g-garment-fit)
 
 The first t-shirt photographed in the phone app looked bad on the Kinect. Four fixes, each checked on the

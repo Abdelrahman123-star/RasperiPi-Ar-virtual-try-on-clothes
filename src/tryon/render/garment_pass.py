@@ -323,6 +323,7 @@ class GarmentRenderPass:
         frame_seed: float = 0.0,
         env_tex: moderngl.Texture | None = None,
         light_tex: moderngl.Texture | None = None,
+        fold_tex: moderngl.Texture | None = None,
         body_shape: BodyShape | None = None,
     ) -> None:
         """Step cloth proxy cage, compute DQS bone matrices, and draw contact shadows + garments."""
@@ -362,6 +363,13 @@ class GarmentRenderPass:
             self._prog["u_has_light_map"].value = 1.0
         else:
             self._prog["u_has_light_map"].value = 0.0
+
+        if fold_tex is not None:
+            fold_tex.use(location=9)
+            self._prog["u_fold_map"].value = 9
+            self._prog["u_has_fold_map"].value = 1.0
+        else:
+            self._prog["u_has_fold_map"].value = 0.0
 
         self._prog["u_proj"].write(proj_bytes)
         self._prog["u_brightness"].value = float(brightness)

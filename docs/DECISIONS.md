@@ -356,3 +356,8 @@ An evenly lit garment looks pasted on. Instead of estimating real light sources,
 0.68-1.12). Cheap enough for the frame budget (0.34 ms on the laptop). Known limit: very dark or very
 bright clothes on the wearer leak a little into the shading.
 
+## D-081 Garment folds are taken from the wearer's real clothes (2026-12-17)
+A cloth simulation is too expensive for the Pi and procedural wrinkles do not move with the person. The
+video already contains real creases in the right place, so a 320x240 high-pass of the person's brightness
+is multiplied onto the garment. Big jumps are suppressed (trousers, skin) and the outline is excluded.
+Known limit: a high-contrast print on the wearer's own top can leak through faintly.
