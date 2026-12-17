@@ -384,3 +384,9 @@ Outline measuring within 1.5 cm of the true size at 1.8, 2.2 and 2.6 m (new test
 
 ## 2026-12-17 Check: do two photos give a try-on? + docs for the team decision (D-078)
 Built 14 front/back test folders from scratch in a scratch directory (no code changes). Worked: 3 T-shirts, sweatshirt, trousers (also under a `sweatpants` folder name), PNG, smaller photos, sideways photos. Failed: 55 % brightness, files without front/back in the name, front photo only, shorts and hoodie (no template). Docs 00, 01, 02, 05, 09, 12, 14, SCHEMA_NOTES and README updated. Not tested: real sweatpants, jacket, dress, Raspberry Pi.
+
+## 2026-12-17: Mirror interface (branch `phase-7h-mirror-ui`)
+- Added the hand-controlled Studio interface: welcome, position, measuring, mirror, wardrobe, my outfit, saved outfits, new clothes from the phone, settings, camera problem. Wide and tall layouts (D-082).
+- Settings shows camera type, input size, camera/tracking/screen FPS, depth sensor, FOV; options for camera view (normal/skeleton/depth), screen shape and hold time.
+- Verified: ruff clean, pytest green; all ten screens rendered in both shapes; the real app run on a blank video with scripted clicks (open settings, switch to tall, close), 56.4 render FPS on the laptop.
+- Not verified yet: pointing with a real hand in front of the Kinect (needs a person), depth view on the Kinect, anything on the Pi.

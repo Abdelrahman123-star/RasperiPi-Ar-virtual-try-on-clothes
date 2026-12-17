@@ -361,3 +361,10 @@ A cloth simulation is too expensive for the Pi and procedural wrinkles do not mo
 video already contains real creases in the right place, so a 320x240 high-pass of the person's brightness
 is multiplied onto the garment. Big jumps are suppressed (trousers, skin) and the outline is excluded.
 Known limit: a high-contrast print on the wearer's own top can leak through faintly.
+
+## D-082 Mirror interface ("Studio"), 2026-12-17
+- Ten screens drawn as an overlay inside the existing app (`src/tryon/ui/`), not a web page: no new dependency, no second program on the Pi.
+- The hand is a pointer mapped from a box around the person to the whole window, so far buttons are reachable at any distance. A hanging hand gives no pointer; pressing is holding for 1 s. The mouse does the same for testing.
+- Clothes are picked from pages of 4, not a scroll list: scrolling in the air is hard to control.
+- A tall window shows the camera picture cropped at the sides (GL viewport larger than the window), so pose and garment math are unchanged.
+- Replaces the Next/Photo hand buttons (no photo feature). `ui.enabled: false` brings the old ones back.

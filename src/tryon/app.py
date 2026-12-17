@@ -62,6 +62,7 @@ from tryon.reconstruct.report import notice_line
 from tryon.render import ModernGLRenderer, create_renderer
 from tryon.render.occlusion import arm_front_mask
 from tryon.segmentation import create_segmentation_pipeline
+from tryon.ui.studio import StudioUI, Tick, depth_picture
 from tryon.wardrobe import (
     WardrobeItem,
     WardrobeSyncWorker,
@@ -438,6 +439,52 @@ def _format_gl_title(
     )
 
 
+def _catalog_folders(wardrobe: HaloWardrobe | None) -> list[Path]:
+    if wardrobe is None:
+        return []
+    folders = [*wardrobe.tops, *wardrobe.bottoms, *wardrobe.dresses]
+    for outfit in wardrobe.file_outfits or ():
+        folders.extend(outfit.items)
+    return folders
+
+
+def _camera_label(source: int | str) -> str:
+    text = str(source)
+    if text.lower().startswith("kinect"):
+        return "Kinect v1"
+    if text.isdigit():
+        return f"Webcam {text}"
+    return "Network camera" if "://" in text else f"Video file {Path(text).name}"
+
+
+def _settings_info(
+    cfg: dict[str, Any],
+    frame_source: FrameSource,
+    frame_bgr: np.ndarray | None,
+    depth_mm: np.ndarray | None,
+    fps: tuple[float, float, float],
+    p50_ms: float,
+    state: BodyState | None,
+) -> tuple[tuple[str, str], ...]:
+    camera_fps, render_fps, pose_fps = fps
+    size = f"{frame_bgr.shape[1]} x {frame_bgr.shape[0]}" if frame_bgr is not None else "no picture"
+    if depth_mm is None:
+        depth = "Off"
+    else:
+        depth = f"On ({100 * np.count_nonzero(depth_mm[::4, ::4]) / depth_mm[::4, ::4].size:.0f}% of pixels)"
+    return (
+        ("Camera", _camera_label(frame_source.source)),
+        ("Input", size),
+        ("Camera FPS", f"{camera_fps:.0f}"),
+        ("Tracking FPS", f"{pose_fps:.0f}  ({p50_ms:.0f} ms)"),
+        ("Screen FPS", f"{render_fps:.0f}"),
+        ("Depth sensor", depth),
+        ("Field of view", f"{float(cfg['camera']['fov_horizontal_deg']):.0f} deg"),
+        ("Mirrored", "Yes" if frame_source.mirror else "No"),
+        ("Person", f"{state.depth_m:.1f} m away" if state is not None else "nobody"),
+    )
+
+
 def _button_choices(halo_mode: bool, wardrobe: HaloWardrobe | None) -> list[tuple[str, str, int]]:
     """Hand buttons to offer: a button that could not change anything is left out."""
     photo = ("photo", "Photo", 1)
@@ -522,7 +569,8 @@ def _run_gl_loop(
         """Put the current selection on. Photo garments are built on a worker thread (no freeze)."""
         nonlocal outfit_label
         if halo_mode:
-            loader.request(halo_garment or [], halo_groomed, active_profile)
+            wanted = list(preview) if preview is not None else halo_garment or []
+            loader.request(wanted, halo_groomed, active_profile)
             return
         outfit_label = _load_outfit(
             renderer,
@@ -562,7 +610,20 @@ def _run_gl_loop(
     )
     ui_layer: np.ndarray | None = None
     shown: BodyState | None = None  # the state the clothes were last drawn with
-    hand_buttons = HandButtons() if cfg.get("guide", {}).get("hand_buttons", True) else None
+    ui = StudioUI(PROJECT_ROOT / "data" / "saved_outfits.json") if cfg.get("ui", {}).get("enabled") else None
+    hand_buttons = None
+    if ui is None and cfg.get("guide", {}).get("hand_buttons", True):
+        hand_buttons = HandButtons()
+    if ui is not None:
+        ui.set_catalog(_catalog_folders(halo_wardrobe))
+        renderer.overlay_full_window = True
+    preview: tuple[Path, ...] | None = None  # clothes being tried by pointing at them in the wardrobe
+    ui_shape = "Auto"
+    ui_info: tuple[tuple[str, str], ...] = ()
+    ui_info_t = -1e9
+    camera_frames = 0
+    camera_fps = 0.0
+    last_frame_t = t0
     countdown = Countdown()  # started by the "Photo" hand button
     if input_watcher is not None:
         notice.show(notice_line(WARDROBE_DIR), now_s=0.0)
@@ -578,6 +639,8 @@ def _run_gl_loop(
             item = frame_source.read()
             if item is not None:
                 last_item = item
+                last_frame_t = loop_start
+                camera_frames += 1
                 worker.submit(item[0], item[1], now_s)
             raw_state, pose_fps, p50_ms, p95_ms = worker.latest(now_s)
             glide_alpha = 1.0 - math.exp(-dt_loop / smooth_tau) if smooth_tau > 1e-4 else 1.0
@@ -677,7 +740,14 @@ def _run_gl_loop(
                     halo_outfits = new_wardrobe.outfits(halo_bottom_idx)
                     names = [o.name for o in halo_outfits]
                     halo_outfit_idx = names.index(cur_name) if cur_name in names else 0
-                    halo_garment, _ = _pick_halo_outfit(halo_outfits, halo_outfit_idx)
+                    kept = [p for p in halo_garment or [] if p.name in new_wardrobe.item_names]
+                    if ui is None or not kept:
+                        halo_garment, _ = _pick_halo_outfit(halo_outfits, halo_outfit_idx)
+                    else:  # the person chose these; new clothes are offered, not put on
+                        halo_garment = kept
+                    if ui is not None:
+                        ui.set_catalog(_catalog_folders(new_wardrobe))
+                        ui.announce(sorted(new_wardrobe.item_names - old_names))
                     show_outfit()
             cur_items, cur_ver, w_status = sync_worker.snapshot()
             if cur_ver != last_w_ver:
@@ -694,12 +764,70 @@ def _run_gl_loop(
                     ui_blank = np.zeros((*last_item[1].shape[:2], 4), np.uint8)
                     ui_layer = np.zeros_like(ui_blank)
                 base = ui_blank
-                if show_guide and not countdown.running:
+                video = last_item[1]
+                if ui is not None:
+                    if ui.camera_view == "Depth":
+                        video = depth_picture(depth_mm, size)
+                    elif ui.camera_view == "Skeleton" and state is not None:
+                        video = video.copy()
+                        draw_skeleton(video, state)
+                    elif (
+                        show_guide
+                        and raw_state is not None
+                        and not setup.dressed
+                        and setup.step.name in ("POSITION", "ARMS")
+                    ):
+                        video = video.copy()
+                        draw_hints(video, setup.step, guide.advice, raw_state, 0.0)
+                elif show_guide and not countdown.running:
                     ui_layer.fill(0)
                     progress = calibrator.progress(now_s)
                     if draw_hints(ui_layer, setup.step, guide.advice, raw_state, progress):
                         base = ui_layer
-                screen = notice.apply(base, now_s, "Preparing new clothes..." if building else "")
+                if ui is None:
+                    screen = notice.apply(base, now_s, "Preparing new clothes..." if building else "")
+                else:
+                    if loop_start - ui_info_t >= 0.5:
+                        if ui_info_t > 0:
+                            camera_fps = camera_frames / (loop_start - ui_info_t)
+                        camera_frames, ui_info_t = 0, loop_start
+                        rates = (camera_fps, _compute_fps(render_times), pose_fps)
+                        ui_info = _settings_info(
+                            cfg, frame_source, last_item[1], depth_mm, rates, p50_ms, state
+                        )
+                    text = setup.text(guide, calibrator, now_s) if show_guide else ("", "")
+                    command, screen, ui_changed = ui.update(
+                        Tick(
+                            now_s=now_s,
+                            size=renderer.framebuffer_size(),
+                            state=raw_state,
+                            nobody=show_guide and guide.advice is Advice.NOBODY and not guide.ready,
+                            dressed=not show_guide or setup.dressed,
+                            positioning=setup.step.name == "POSITION",
+                            measuring=calibrator.active,
+                            message=text,
+                            progress=calibrator.progress(now_s) if calibrator.active else 0.0,
+                            frame_age_s=loop_start - last_frame_t,
+                            mouse=renderer.pop_mouse(),
+                            worn=tuple(halo_garment or ()),
+                            info=ui_info,
+                            toast="Preparing new clothes..." if building else "",
+                        )
+                    )
+                    if command is not None and command[0] == "wear":
+                        halo_garment, preview, halo_mode = list(command[1]), None, True
+                        show_outfit()
+                    elif command is not None and command[0] == "measure":
+                        calibrator.start(now_s)
+                        setup.running = False
+                    elif ui.preview != preview:
+                        preview = ui.preview
+                        show_outfit()
+                    if ui.shape != ui_shape:
+                        ui_shape = ui.shape
+                        renderer.set_window_shape(ui_shape)
+                    fb_w, fb_h = renderer.framebuffer_size()
+                    renderer.cover = fb_h > fb_w
                 if hand_buttons is not None:
                     # only for someone who is standing well and has been measured
                     # hidden while counting down, so that posing cannot press anything
@@ -711,7 +839,7 @@ def _run_gl_loop(
                         hand_buttons.reset()
                 if countdown.running:
                     screen = banner.apply(screen, countdown.text(now_s), "Take your pose")
-                elif show_guide:
+                elif show_guide and ui is None:
                     screen = banner.apply(screen, *setup.text(guide, calibrator, now_s))
                 if depth_mm is not None and state is not None and item is not None:
                     renderer.set_front_mask(
@@ -742,11 +870,14 @@ def _run_gl_loop(
                 # hidden until the setup is done and the clothes for this person are built
                 dressed = not show_guide or (setup.dressed and (dress_gate.alpha > 0 or not loader.busy))
                 visible = dress_gate.update(guide.advice, dt_loop, dressed)
-                drawn = shown
+                drawn = shown if ui is None or ui.camera_view != "Depth" else None
                 if drawn is not None and visible < 1.0:
                     drawn = replace(drawn, tracking_confidence=drawn.tracking_confidence * visible)
-                renderer.set_overlay(None if screen is ui_blank else screen, new_frame=item is not None)
-                renderer.render_frame(last_item[0], last_item[1], drawn)
+                if ui is None:
+                    renderer.set_overlay(None if screen is ui_blank else screen, new_frame=item is not None)
+                else:
+                    renderer.set_overlay(screen, new_frame=ui_changed)
+                renderer.render_frame(last_item[0], video, drawn)
                 render_times.append(loop_start)
                 if loop_start - last_title_t >= 0.5:
                     r_fps = _compute_fps(render_times)
@@ -778,8 +909,12 @@ def _run_gl_loop(
                         )
                         log.info("Snapshot saved to %s (stays on this PC)", path)
                         notice.show("Snapshot saved", now_s=now_s)
+                        if ui is not None:
+                            ui.show_toast("Snapshot saved", now_s)
                     else:
                         notice.show("Nobody to photograph", now_s=now_s)
+                        if ui is not None:
+                            ui.show_toast("Nobody in the picture", now_s)
                 elif action == "calibrate":
                     calibrator.start(now_s)
                     setup.running = False  # manual C: saved to disk as before

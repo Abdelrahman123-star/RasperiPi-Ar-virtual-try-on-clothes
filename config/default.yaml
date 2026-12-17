@@ -89,5 +89,7 @@ guide:
   enabled: true           # large "step back" / "hold still" messages on the mirror
   hand_buttons: true      # change clothes by holding a hand on an on-screen button
   dress_only_with_hips: false  # fade the clothes while hips are hidden or the person is too close
+ui:
+  enabled: true           # the hand-controlled interface (wardrobe, outfits, settings). false = old text buttons
 logging:
   level: INFO

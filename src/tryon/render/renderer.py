@@ -76,6 +76,15 @@ _LIGHT_DIR = (0.25, 0.65, 0.72)
 _MIN_JOINT_VIS = 0.30
 
 
+def compute_cover_viewport(fb_w: int, fb_h: int, frame_w: int, frame_h: int) -> tuple[int, int, int, int]:
+    """Centered (x, y, w, h) viewport that fills (fb_w, fb_h); what sticks out is cropped by the GPU."""
+    if min(fb_w, fb_h, frame_w, frame_h) <= 0:
+        return (0, 0, max(fb_w, 0), max(fb_h, 0))
+    scale = max(fb_w / frame_w, fb_h / frame_h)
+    vp_w, vp_h = round(frame_w * scale), round(frame_h * scale)
+    return ((fb_w - vp_w) // 2, (fb_h - vp_h) // 2, vp_w, vp_h)
+
+
 def compute_aspect_viewport(fb_w: int, fb_h: int, frame_w: int, frame_h: int) -> tuple[int, int, int, int]:
     """Return a centered (x, y, w, h) viewport preserving frame_w/frame_h inside (fb_w, fb_h)."""
     if fb_w <= 0 or fb_h <= 0:
@@ -182,6 +191,11 @@ class ModernGLRenderer:
         self._overlay_tex: moderngl.Texture | None = None
         self._overlay_on = False
         self._closed = False
+        # Set by the interface: fill the window (tall screens), and draw the overlay over all of it.
+        self.cover = False
+        self.overlay_full_window = False
+        self._clicked = False
+        self._mouse_moved_s = -1e9
 
         self._neck_radius_m = 0.0
         self._window = self._create_window(config)
@@ -267,7 +281,38 @@ class ModernGLRenderer:
         glfw.make_context_current(window)
         glfw.swap_interval(1 if cfg.vsync else 0)
         glfw.set_key_callback(window, self._on_key)
+        glfw.set_mouse_button_callback(window, self._on_mouse_button)
+        glfw.set_cursor_pos_callback(window, self._on_mouse_move)
         return window
+
+    def _on_mouse_button(self, _window: Any, button: int, action: int, _mods: int) -> None:
+        if button == glfw.MOUSE_BUTTON_LEFT and action == glfw.PRESS:
+            self._clicked = True
+            self._mouse_moved_s = glfw.get_time()
+
+    def _on_mouse_move(self, _window: Any, _x: float, _y: float) -> None:
+        self._mouse_moved_s = glfw.get_time()
+
+    def pop_mouse(self) -> tuple[float, float, bool] | None:
+        """(x, y as fractions of the window, clicked) while the mouse is in use, else None."""
+        clicked, self._clicked = self._clicked, False
+        if glfw.get_time() - self._mouse_moved_s > 2.5:
+            return None
+        w, h = glfw.get_window_size(self._window)
+        x, y = glfw.get_cursor_pos(self._window)
+        if w <= 0 or h <= 0 or not (0 <= x < w and 0 <= y < h):
+            return None
+        return (x / w, y / h, clicked)
+
+    def framebuffer_size(self) -> tuple[int, int]:
+        return glfw.get_framebuffer_size(self._window)
+
+    def set_window_shape(self, shape: str) -> None:
+        """ "Tall" or "Wide" window for trying both screen orientations; "Auto" is the configured size."""
+        if self.config.fullscreen:
+            return
+        size = {"Tall": (540, 900), "Wide": (1200, 750)}.get(shape, (self.config.width, self.config.height))
+        glfw.set_window_size(self._window, *size)
 
     def _compile_program(self, vert_name: str, frag_name: str) -> moderngl.Program:
         return self._ctx.program(
@@ -613,7 +658,8 @@ class ModernGLRenderer:
 
         h, w = frame_bgr.shape[:2]
         if fb_w > 0 and fb_h > 0:
-            self._ctx.viewport = compute_aspect_viewport(fb_w, fb_h, w, h)
+            fit = compute_cover_viewport if self.cover else compute_aspect_viewport
+            self._ctx.viewport = fit(fb_w, fb_h, w, h)
 
         # Pass 1: Video background (depth write OFF).
         self._upload_video_if_new(frame_id, frame_bgr, state.mask if state is not None else None)
@@ -669,6 +715,8 @@ class ModernGLRenderer:
                 self._render_debug_meshes(proj_bytes, joints_cam, state.visibility, state.tracking_confidence)
 
         if self._overlay_on and self._overlay_tex is not None:
+            if self.overlay_full_window and fb_w > 0 and fb_h > 0:
+                self._ctx.viewport = (0, 0, fb_w, fb_h)
             self._ctx.disable(moderngl.DEPTH_TEST)
             self._ctx.enable(moderngl.BLEND)
             self._ctx.blend_func = moderngl.ONE, moderngl.ONE_MINUS_SRC_ALPHA  # premultiplied
