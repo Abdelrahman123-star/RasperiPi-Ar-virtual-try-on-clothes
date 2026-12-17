@@ -42,6 +42,9 @@ SHOULDER_SEAM_ABOVE_JOINT_M = 0.025
 # Highest any upper garment may reach above the shoulder joints (the base of the neck). Taller
 # collars / high necklines are squeezed down so they never cover the chin or face.
 NECK_CEILING_ABOVE_JOINT_M = 0.065
+# With the shoulders measured (depth camera) the ceiling moves with them: the base of the neck is
+# this far above the top of the shoulder. The fixed ceiling alone flattened the fitted collar.
+NECK_ABOVE_SHOULDER_M = 0.05
 MIN_EASE_M = 0.006  # never closer than this to the body ellipse (knit stretches)
 ARM_RADIUS_M = 0.055  # upper arm with a sleeve under it, used until measured by the depth sensor
 SHOULDER_EASE_M = 0.008  # the shoulder line sits this far above the measured top of the shoulder
@@ -532,13 +535,19 @@ def _sleeve_half_width(sp: SleeveParams, frac: np.ndarray) -> np.ndarray:
 def _raise_shoulders(
     pos: np.ndarray, beta: np.ndarray, s_arm: np.ndarray, profile: BodyProfile, joints: np.ndarray
 ) -> None:
-    """Lift the yoke and collar (in place) until the shoulder line rests on the measured shoulders."""
+    """Lift the yoke and collar (in place) until the shoulder line rests on the measured shoulders.
+
+    Each shoulder gets its own lift: a shirt photographed slightly tilted has one side lower."""
     joint = joints[LEFT_SHOULDER]
-    at_joint = (np.abs(np.abs(pos[:, 0]) - abs(float(joint[0]))) < 0.02) & (beta < 0.5)
-    if not np.any(at_joint):
-        return
-    top = float(pos[at_joint, 1].max()) - float(joint[1])
-    lift = min(max(profile.shoulder_rise_m + SHOULDER_EASE_M - top, 0.0), 0.05)
+    jx = abs(float(joint[0]))
+    lifts = []
+    for side in (-1.0, 1.0):
+        at_joint = (np.abs(pos[:, 0] - side * jx) < 0.02) & (beta < 0.5)
+        if not np.any(at_joint):
+            return
+        top = float(pos[at_joint, 1].max()) - float(joint[1])
+        lifts.append(min(max(profile.shoulder_rise_m + SHOULDER_EASE_M - top, 0.0), 0.07))
+    lift = np.interp(pos[:, 0], [-jx, jx], lifts)
     yoke = _smoothstep(float(joint[1]) - 0.15, float(joint[1]), pos[:, 1])
     on_arm = beta * _smoothstep(0.0, SLEEVE_RAMP_M, s_arm)  # the tube stays around the arm
     pos[:, 1] += lift * yoke * (1.0 - on_arm)

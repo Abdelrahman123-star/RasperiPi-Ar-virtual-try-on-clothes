@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
 from tryon.body import LEFT_HIP, LEFT_SHOULDER, RIGHT_HIP, RIGHT_SHOULDER
-from tryon.garments.skeleton import BONE_SPINE, GarmentRig, default_body_profile
+from tryon.garments.skeleton import BONE_SPINE, GarmentRig, build_bind_joints, default_body_profile
 from tryon.reconstruct.geometry import cap_neck_rise
-from tryon.reconstruct.tshirt import NECK_CEILING_ABOVE_JOINT_M, SHOULDER_SEAM_ABOVE_JOINT_M
+from tryon.reconstruct.tshirt import (
+    NECK_CEILING_ABOVE_JOINT_M,
+    SHOULDER_EASE_M,
+    SHOULDER_SEAM_ABOVE_JOINT_M,
+    _raise_shoulders,
+)
 
 NUM_LANDMARKS = 33  # MediaPipe pose landmarks
 
@@ -66,3 +73,20 @@ def test_guessed_hips_do_not_stretch_the_collar_above_the_shoulders() -> None:
     vis[[LEFT_HIP, RIGHT_HIP]] = 0.1  # hips below the bottom edge of a laptop webcam
     got = _skin(rig, live, vis, collar_bind)
     np.testing.assert_allclose(got[1] - sh_c[1], NECK_CEILING_ABOVE_JOINT_M, atol=1e-4)
+
+
+def test_neck_ceiling_moves_up_with_measured_shoulders() -> None:
+    prof = replace(default_body_profile(), shoulder_rise_m=0.066)
+    top = prof.torso_length_m + 0.11
+    pos = np.array([[0.0, top, 0.0], [0.0, 0.2, 0.0]])
+    cap_neck_rise(pos, prof)
+    np.testing.assert_allclose(pos[0, 1], top)  # base of the neck: not flattened to the fixed ceiling
+
+
+def test_each_shoulder_of_a_tilted_shirt_is_lifted_to_the_measured_height() -> None:
+    prof = replace(default_body_profile(), shoulder_rise_m=0.066)
+    joints = build_bind_joints(prof, arm_angle_deg=17.5)
+    jx, jy = abs(float(joints[LEFT_SHOULDER, 0])), float(joints[LEFT_SHOULDER, 1])
+    pos = np.array([[-jx, jy + 0.045, 0.0], [jx, jy + 0.015, 0.0]])
+    _raise_shoulders(pos, np.zeros(2), np.zeros(2), prof, joints)
+    np.testing.assert_allclose(pos[:, 1], jy + 0.066 + SHOULDER_EASE_M, atol=1e-6)

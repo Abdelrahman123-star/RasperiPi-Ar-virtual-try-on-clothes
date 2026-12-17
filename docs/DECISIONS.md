@@ -368,3 +368,8 @@ Known limit: a high-contrast print on the wearer's own top can leak through fain
 - Clothes are picked from pages of 4, not a scroll list: scrolling in the air is hard to control.
 - A tall window shows the camera picture cropped at the sides (GL viewport larger than the window), so pose and garment math are unchanged.
 - Replaces the Next/Photo hand buttons (no photo feature). `ui.enabled: false` brings the old ones back.
+
+## D-083 Collar height follows the measured shoulders, 2026-12-17
+- The fixed 6.5 cm neck ceiling (added for the webcam) squashed the collar back down after `_raise_shoulders` had lifted it to the depth-measured shoulders (5-6.6 cm + ease), leaving a flat top away from the neck.
+- With `shoulder_rise_m` measured, the ceiling is shoulder top + 5 cm. Without it (webcam) nothing changes.
+- Each shoulder is lifted separately, because a shirt photographed tilted has one shoulder ~3 cm lower.

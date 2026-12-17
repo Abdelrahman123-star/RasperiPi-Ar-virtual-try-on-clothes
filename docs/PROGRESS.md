@@ -390,3 +390,8 @@ Built 14 front/back test folders from scratch in a scratch directory (no code ch
 - Settings shows camera type, input size, camera/tracking/screen FPS, depth sensor, FOV; options for camera view (normal/skeleton/depth), screen shape and hold time.
 - Verified: ruff clean, pytest green; all ten screens rendered in both shapes; the real app run on a blank video with scripted clicks (open settings, switch to tall, close), 56.4 render FPS on the laptop.
 - Not verified yet: pointing with a real hand in front of the Kinect (needs a person), depth view on the Kinect, anything on the Pi.
+
+## 2026-12-17: T-shirt neck fit
+- Fixed the collar sitting low and flat on the Kinect (D-083).
+- Replayed the 6 saved snapshots: bare shoulder score 19-39% before, 7-24% after (mean 30.5% -> 13.5%); coverage unchanged.
+- Open: a small wedge of the worn shirt can still show on one side of the neck. Not yet tested live.

@@ -21,6 +21,7 @@ from tryon.reconstruct.dress import DressParams, wrap_dress
 from tryon.reconstruct.panels import LABEL_SEAM, OPEN_LABELS, PanelMesh
 from tryon.reconstruct.trousers import TrouserParams, wrap_trousers
 from tryon.reconstruct.tshirt import (
+    NECK_ABOVE_SHOULDER_M,
     NECK_CEILING_ABOVE_JOINT_M,
     SHOULDER_SEAM_ABOVE_JOINT_M,
     TeeParams,
@@ -134,7 +135,10 @@ def cap_neck_rise(pos: np.ndarray, profile: BodyProfile) -> None:
     vertex) keeps the collar's look and the mesh's connectivity.
     """
     seam_y = profile.torso_length_m + SHOULDER_SEAM_ABOVE_JOINT_M
-    ceiling_y = profile.torso_length_m + NECK_CEILING_ABOVE_JOINT_M
+    above_joint = NECK_CEILING_ABOVE_JOINT_M
+    if profile.shoulder_rise_m > 0:
+        above_joint = max(above_joint, profile.shoulder_rise_m + NECK_ABOVE_SHOULDER_M)
+    ceiling_y = profile.torso_length_m + above_joint
     top_y = float(pos[:, 1].max())
     if top_y <= ceiling_y:
         return
