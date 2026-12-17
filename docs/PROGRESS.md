@@ -320,3 +320,8 @@ Outline measuring within 1.5 cm of the true size at 1.8, 2.2 and 2.6 m (new test
 **Checks:** ruff clean, ruff format clean, pytest green (new: guided steps, overlay, outfit loader). Real app run on the laptop with a scripted pose (turned 35 deg, then arms down, then correct): each step and message appeared as planned, clothes opacity 0 until measured, then 1.
 **Measured:** app run render 58.3 FPS (cap 60); after an outfit change median frame 17 ms, longest 50 ms. `benchmark_render.py` before the work: 144.7 FPS, p95 8.04 ms.
 **Not verified:** a real person in front of the Kinect or webcam (turn direction and the turn / arm limits need that), Raspberry Pi.
+
+## 2026-12-17 Sweatshirts (branch `phase-7d-sweatshirt`, D-076)
+**Built:** new garment type `sweatshirt`; the user's light blue sweatshirt builds as `sweatshirt_001` (10 s on the laptop) and is outfit 1 with the jeans.
+**Checks:** ruff clean; pytest 355 passed, 1 skipped. Real app run with a scripted pose: drawn with the jeans, render 58.9 FPS. Rebuilt `jeans_001`, `tshirt_001`, `tshirt_003`, `tshirt_004`: GLB and both textures byte-identical to before the change.
+**Open:** `sweatshirt_001` uses the back photo for the front (the original front photo does not segment: a sleeve is missed and bedding is included), so there is no logo until a new front photo is taken. Tested on one sweatshirt only. Not tried on a real person or the Pi.

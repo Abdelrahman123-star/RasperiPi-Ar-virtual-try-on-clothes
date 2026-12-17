@@ -1,6 +1,6 @@
 """Outfits of photo-reconstructed (HALO) garments for the mirror (G = next outfit, 2 = next bottom).
 
-Automatic rules (default): every top (T-shirt, jacket) is worn on the current bottom (jeans), a
+Automatic rules (default): every top (T-shirt, sweatshirt, jacket) is worn on the current bottom (jeans), a
 dress is worn alone, and with no tops or dresses the bottom is shown alone. Key 2 changes the
 bottom under the tops.
 
@@ -34,6 +34,7 @@ OUTFITS_FILENAME = "outfits.json"
 # body slots each category covers; one garment per slot is worn (a dress covers top and bottom)
 _SLOTS = {
     "tshirt": ("top",),
+    "sweatshirt": ("top",),
     "jacket": ("outer",),  # over a T-shirt in outfits.json; on its own a top in the auto rules
     "jeans": ("bottom",),
     "dress": ("top", "bottom"),

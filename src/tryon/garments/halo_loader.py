@@ -35,9 +35,15 @@ from tryon.reconstruct.tshirt import FITTED_MAX_EASE_M, TeeParams, fit_tee_to_bo
 
 log = logging.getLogger(__name__)
 
-SUPPORTED_CATEGORIES = ("tshirt", "jeans", "jacket", "dress")
+SUPPORTED_CATEGORIES = ("tshirt", "sweatshirt", "jeans", "jacket", "dress")
 # renderer garment type per category: "pants" gets the hips/knees visibility rule and no torso morph
-_RUNTIME_TYPE = {"tshirt": "tshirt", "jeans": "pants", "jacket": "jacket", "dress": "dress"}
+_RUNTIME_TYPE = {
+    "tshirt": "tshirt",
+    "sweatshirt": "longsleeve",
+    "jeans": "pants",
+    "jacket": "jacket",
+    "dress": "dress",
+}
 
 
 class HaloGarmentError(ValueError):

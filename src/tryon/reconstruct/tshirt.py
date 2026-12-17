@@ -57,7 +57,9 @@ HEM_BELOW_HIP_M = 0.04  # regular T-shirt hem a little below the hip joints
 # Fitted look on the wearer: the most air between body and garment at any height (radial, metres).
 # 1.2 cm is 7.5 cm round the chest, the top of the usual fitted-garment range (5-8 cm); a jacket is
 # worn over a shirt. Where the photographed garment is tighter, it stays as photographed.
-FITTED_MAX_EASE_M = {"tshirt": 0.012, "jacket": 0.02}
+FITTED_MAX_EASE_M = {"tshirt": 0.012, "sweatshirt": 0.02, "jacket": 0.02}
+# A long sleeve's measured width is capped at this many times its width near the cuff.
+LONG_SLEEVE_MAX_WIDENING = 1.35
 
 
 def _smoothstep(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
@@ -122,8 +124,17 @@ ARMPIT_BLEND_M = 0.04  # rows under the armpit taken from a clean row below
 WIDTH_SMOOTH_M = 0.045  # smoothing of the torso width used for 3D depth
 
 
-def build_tee_params(mask: np.ndarray, lm: TeeLandmarks, scale: float, front_neck_y_fn) -> TeeParams:  # noqa: ANN001
-    """Measure the profiles the wrap needs from the outline mask and landmarks."""
+def build_tee_params(
+    mask: np.ndarray,
+    lm: TeeLandmarks,
+    scale: float,
+    front_neck_y_fn,  # noqa: ANN001
+    long_sleeves: bool = False,
+) -> TeeParams:
+    """Measure the profiles the wrap needs from the outline mask and landmarks.
+
+    long_sleeves: cap the measured sleeve width. The armhole line is slanted, so extended down to a
+    long sleeve's cuff it cuts off a corner of the body, which was measured as sleeve and squashed it."""
     m = mask > 0
     cx = lm.center_x
     ref_y = 0.5 * (lm.sleeve_left.shoulder[1] + lm.sleeve_right.shoulder[1])
@@ -223,6 +234,12 @@ def build_tee_params(mask: np.ndarray, lm: TeeLandmarks, scale: float, front_nec
                 hi.append(float(r[k].max()))
         if len(ps) < 3:
             raise ValueError("sleeve width profile could not be measured")
+        if long_sleeves:
+            # nearer the armhole a bin also catches body pixels; a sleeve is about as wide as its lower half
+            widths = [h_ - l_ for s_, l_, h_ in zip(ps, lo, hi, strict=True) if s_ > 0.6 * length]
+            if widths:
+                widest = LONG_SLEEVE_MAX_WIDENING * float(np.median(widths))
+                lo = [max(l_, h_ - widest) for l_, h_ in zip(lo, hi, strict=True)]
         return SleeveParams(
             mid=(float(mid[0]), float(mid[1])),
             shoulder=(float(sh[0]), float(sh[1])),

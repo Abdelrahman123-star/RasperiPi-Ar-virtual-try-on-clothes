@@ -18,14 +18,14 @@ _ADVICE = (
     (
         "armpit not found",
         "Spread both sleeves away from the body and retake on a plain sheet. Long sleeves only work "
-        "in a folder named jacket_001, jacket_002, ...",
+        "in a folder named sweatshirt_001 (or jacket_001 for a jacket).",
     ),
     (
         "failed its checks",
         "Retake with the sleeves spread and the garment smooth. Long sleeves only work in a folder "
-        "named jacket_001, jacket_002, ...",
+        "named sweatshirt_001 (or jacket_001 for a jacket).",
     ),
-    ("not supported", "Only tshirt, jeans, jacket and dress folders can be built."),
+    ("not supported", "Only tshirt, sweatshirt, jeans, jacket and dress folders can be built."),
     ("border", "Leave some sheet visible on every side of the garment."),
     ("not found", "Use one plain sheet in a colour that is not on the garment, with nothing else on it."),
     ("segmentation", "Use one plain sheet in a colour that is not on the garment, with nothing else on it."),

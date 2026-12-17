@@ -65,6 +65,14 @@ FABRICS = {
         crease_sigma_mm=6.0,
         relief_sigma_mm=(0.6, 2.5),
     ),
+    # sweatshirts: thick matte fleece; flat-lay wrinkles are soft and wide, seams and ribbing get relief
+    "sweatshirt": FabricLook(
+        roughness=0.95,
+        relief_strength=1.3,
+        crease_removal=0.7,
+        crease_sigma_mm=5.0,
+        relief_sigma_mm=(0.6, 2.0),
+    ),
     # dresses: often light, draped fabric (lace, chiffon, jersey); shop photos are evenly lit, so
     # mostly mild crease evening and fine relief (lace, seams)
     "dress": FabricLook(

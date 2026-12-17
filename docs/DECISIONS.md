@@ -330,3 +330,7 @@ Why: the 3 s window often cannot see the chest (arms against the body). Arms onl
 Decision: each new person goes through position -> face -> arms out -> measure -> try on (`guide.GuidedSetup`). Measuring counts time only while the pose is right (a wrong pose pauses it), clothes stay hidden until it is done, and after 15 s stuck (25 s without a usable position) the mirror continues with an estimated size.
 Why: a person standing 35 deg turned was measured, failed and retried for ever without being told to turn, and arms resting on the body hide the chest width. Messages are drawn on a layer over the clothes, and outfits are built on a worker thread (a load is ~70 ms per item).
 The turn and arm limits (15 deg, 16 deg) are first values and have not been tuned on a real person.
+
+## D-076 Sweatshirt garment type (2026-12-17)
+Decision: `sweatshirt` = the T-shirt template with long sleeves, a closed top worn instead of a T-shirt (folders `sweatshirt_*`, `sweater_*`, `longsleeve_*`). Photos keep their orientation unless the armpits are only found in a turned view. The measured sleeve width is capped at 1.35x its width near the cuff.
+Why: the T-shirt orientation rule turns spread long sleeves on their side, and the slanted armhole line extended to a long cuff counted body pixels as sleeve, which squashed one upper sleeve flat. Both changes apply to sweatshirts only.

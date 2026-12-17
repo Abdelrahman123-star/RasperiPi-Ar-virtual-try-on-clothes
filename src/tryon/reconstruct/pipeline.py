@@ -15,6 +15,7 @@ import math
 import shutil
 import time
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from pathlib import Path
 
 import cv2
@@ -84,16 +85,25 @@ TROUSER_SPACING_M = 0.016  # longer garment: coarser grid keeps it ~10k vertices
 # no measurement. Marked as an estimate in metadata.json.
 SIZE_CHEST_FLAT_CM = {"XS": 46.0, "S": 49.0, "M": 52.0, "L": 55.0, "XL": 58.0, "XXL": 61.0}
 _PHOTO_EXT = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
-CATEGORIES = ("tshirt", "jeans", "jacket", "dress")
-_ID_PREFIX = {"tshirt": "tee", "jeans": "jeans", "jacket": "jacket", "dress": "dress"}
-# jacket = T-shirt template with long sleeves (sleeve weights bend at the elbow), outer layer
+CATEGORIES = ("tshirt", "sweatshirt", "jeans", "jacket", "dress")
+_ID_PREFIX = {"tshirt": "tee", "sweatshirt": "sweat", "jeans": "jeans", "jacket": "jacket", "dress": "dress"}
+# jacket = T-shirt template with long sleeves (sleeve weights bend at the elbow), outer layer;
+# sweatshirt = the same long sleeves on a closed top that is worn instead of a T-shirt
 OUTER_LAYER = 2
 DRESS_TARGET_VERTICES = 14_000  # renderer budget is 20k per garment
-_MESH_NAME = {"jeans": "HALO_Jeans", "jacket": "HALO_Jacket", "dress": "HALO_Dress"}
+_MESH_NAME = {
+    "sweatshirt": "HALO_Sweatshirt",
+    "jeans": "HALO_Jeans",
+    "jacket": "HALO_Jacket",
+    "dress": "HALO_Dress",
+}
 WARDROBE_INPUTS_DIR = PROJECT_ROOT / "data" / "wardrobe_inputs"  # the user's photo folders
 # --all: garment type from words in the folder name, checked in this order ("tshirt" before the
 # unsupported "shirt"). Folders with none of these words are detected from the outline.
 _NAME_CATEGORY = (
+    ("sweatshirt", "sweatshirt"),
+    ("sweater", "sweatshirt"),
+    ("longsleeve", "sweatshirt"),
     ("tshirt", "tshirt"),
     ("t-shirt", "tshirt"),
     ("tee", "tshirt"),
@@ -108,8 +118,6 @@ UNSUPPORTED_NAMES = (
     "coat",
     "blazer",
     "hoodie",
-    "sweater",
-    "longsleeve",
     "shirt",
     "skirt",
     "shorts",
@@ -284,6 +292,21 @@ def jacket_upright_rotation(mask: np.ndarray) -> int:
     return max(scores, key=scores.get) if scores else k0
 
 
+def sweatshirt_upright_rotation(mask: np.ndarray) -> int:
+    """Upright rotation for a long-sleeved top: as photographed, unless only a turned view can be read.
+
+    Spread sleeves make the outline wider or taller depending on their angle, so the T-shirt rule
+    (widest band on top) turns these photos on their side. Phone photos are already upright."""
+    for k in (0, 1, 3, 2):
+        turned = np.ascontiguousarray(np.rot90(mask, k))
+        try:
+            detect_tee_landmarks(turned, np.zeros(turned.shape[:2], np.uint8))
+        except ValueError:
+            continue
+        return k
+    return 0
+
+
 def _low_conf_warning(conf: dict[str, float]) -> list[str]:
     low = {k: v for k, v in conf.items() if v < 0.5}
     if not low:
@@ -291,7 +314,16 @@ def _low_conf_warning(conf: dict[str, float]) -> list[str]:
     return ["low-confidence landmarks: " + ", ".join(f"{k}={v:.2f}" for k, v in sorted(low.items()))]
 
 
-def _build_tshirt(front, mask_f, back, mask_b, scale, tick, t0) -> tuple[_Built, float, dict]:  # noqa: ANN001
+def _build_tshirt(
+    front,
+    mask_f,
+    back,
+    mask_b,
+    scale,
+    tick,
+    t0,
+    long_sleeves: bool = False,  # noqa: ANN001
+) -> tuple[_Built, float, dict]:
     al = align_back_to_front(mask_f, back, mask_b)
     warnings: list[str] = []
     if al.iou < 0.80:
@@ -310,7 +342,7 @@ def _build_tshirt(front, mask_f, back, mask_b, scale, tick, t0) -> tuple[_Built,
     t0 = tick("landmarks", t0)
 
     pm = build_panel_mesh(mask_f, lm, PANEL_SPACING_M / s)
-    params = build_tee_params(mask_f, lm, s, lambda x: front_neckline_y(lm, x))
+    params = build_tee_params(mask_f, lm, s, lambda x: front_neckline_y(lm, x), long_sleeves)
     geo = build_topology(pm, params)
     t0 = tick("panels", t0)
 
@@ -759,6 +791,9 @@ def reconstruct_garment(
     elif category == "jacket":  # long sleeves hang beside the body: "widest band on top" is ambiguous
         front, mask_f = _orient(front, seg_f.mask, jacket_upright_rotation(seg_f.mask))
         back, mask_b = _orient(back, seg_b.mask, jacket_upright_rotation(seg_b.mask))
+    elif category == "sweatshirt":
+        front, mask_f = _orient(front, seg_f.mask, sweatshirt_upright_rotation(seg_f.mask))
+        back, mask_b = _orient(back, seg_b.mask, sweatshirt_upright_rotation(seg_b.mask))
     else:
         upright = trousers_upright_rotation if category == "jeans" else upright_rotation
         front, mask_f = _orient(front, seg_f.mask, upright(seg_f.mask))
@@ -772,7 +807,11 @@ def reconstruct_garment(
             return hit
     out_dir = (out_root or WARDROBE_DIR) / item_id
 
-    builder = {"jeans": _build_trousers, "dress": _build_dress}.get(category, _build_tshirt)
+    builder = {
+        "jeans": _build_trousers,
+        "dress": _build_dress,
+        "sweatshirt": partial(_build_tshirt, long_sleeves=True),
+    }.get(category, _build_tshirt)
     try:
         b, s, t0 = builder(front, mask_f, back, mask_b, scale, tick, t0)
     except ValueError as exc:  # outline the templates cannot read (e.g. sleeves along the body)
