@@ -56,7 +56,8 @@ from tryon.garments.halo_loader import HaloGarmentError, layer_outfit, load_halo
 from tryon.garments.halo_outfits import HaloOutfit, HaloWardrobe, scan_halo_wardrobe
 from tryon.garments.input_watcher import WardrobeInputWatcher
 from tryon.gestures import Countdown, HandButtons
-from tryon.guide import Advice, AutoMeasure, DressGate, GuideBanner, PositionGuide
+from tryon.guide import Advice, DressGate, GuideBanner, GuidedSetup, PositionGuide
+from tryon.guide_overlay import draw_hints
 from tryon.pose import PoseTracker, compute_inference_size, create_pose_tracker
 from tryon.reconstruct.pipeline import WARDROBE_DIR, WARDROBE_INPUTS_DIR
 from tryon.reconstruct.report import notice_line
@@ -635,8 +636,10 @@ def _run_gl_loop(
     frames_no_body = 0  # tracking lost: garment not shown
     frames_fading = 0  # tracking lost: garment held / fading
     halo_groomed = True  # B key: groomed photo garments vs raw photo texture
-    # Each new person is measured once they stand well (see guide.py). Kept in memory only.
-    measure = AutoMeasure()
+    # Each new person is walked through position, facing, arms and measuring (see guide.GuidedSetup).
+    # The measurement is kept in memory only.
+    setup = GuidedSetup(frame_source.mirror)
+    was_estimated = False
     fov = float(cfg["camera"]["fov_horizontal_deg"])
     loaded_profile = BodyProfile.load(profile_path)
     active_profile = loaded_profile or default_body_profile()
@@ -714,7 +717,10 @@ def _run_gl_loop(
     # After the first measurement the body keeps being measured from the camera; settled new sizes
     # refit the photo clothes on a worker thread (fit_watch.py).
     live_measure = LiveBodyMeasure()
-    dress_gate = DressGate(bool(cfg.get("guide", {}).get("dress_only_with_hips", False)))
+    dress_gate = DressGate(
+        bool(cfg.get("guide", {}).get("dress_only_with_hips", False)), alpha=0.0 if show_guide else 1.0
+    )
+    ui_layer: np.ndarray | None = None
     shown: BodyState | None = None  # the state the clothes were last drawn with
     hand_buttons = HandButtons() if cfg.get("guide", {}).get("hand_buttons", True) else None
     countdown = Countdown()  # started by the "Photo" hand button
@@ -743,20 +749,27 @@ def _run_gl_loop(
                 size = (last_item[1].shape[1], last_item[1].shape[0])
                 focal_px = compute_focal_px(size[0], fov)
                 guide.update(raw_state, now_s, size, depth_mm)
-            measure.update(guide, calibrator, raw_state is not None and raw_state.facing_front, now_s)
-            new_prof = _handle_calibration(
-                calibrator,
-                raw_state,
-                profile_path,
-                worker,
-                persist=not measure.running,
-                depth_mm=depth_mm,
-                focal_px=focal_px,
-            )
-            if measure.running and not calibrator.active:
-                measure.finished(new_prof, now_s)
+            new_prof = None
+            if setup.update(guide, raw_state, calibrator, now_s):
+                new_prof = _handle_calibration(
+                    calibrator,
+                    raw_state,
+                    profile_path,
+                    worker,
+                    persist=not setup.running,
+                    depth_mm=depth_mm,
+                    focal_px=focal_px,
+                )
+            if new_prof is not None or (setup.running and not calibrator.active):
+                setup.finished(new_prof, now_s)
                 if new_prof is None:
                     log.info("Auto-calibration: %s", calibrator.status_message)
+            if setup.estimated and not was_estimated:
+                # could not be measured: a default body, plus whatever was already seen live
+                log.info("Could not measure this person: using an estimated size")
+                new_prof = default_body_profile()
+                worker.set_profile(new_prof)
+            was_estimated = setup.estimated
             if new_prof is not None:
                 side_depth.reset()
                 # same person: what the 3 s measurement could not read comes from the live readings
@@ -837,13 +850,20 @@ def _run_gl_loop(
                 elif state.tracking_confidence < 0.999:
                     frames_fading += 1
                 building = input_watcher is not None and input_watcher.building
-                if ui_blank is None or ui_blank.shape[:2] != last_item[1].shape[:2]:
+                if ui_blank is None or ui_layer is None or ui_blank.shape[:2] != last_item[1].shape[:2]:
                     ui_blank = np.zeros((*last_item[1].shape[:2], 4), np.uint8)
-                screen = notice.apply(ui_blank, now_s, "Preparing new clothes..." if building else "")
+                    ui_layer = np.zeros_like(ui_blank)
+                base = ui_blank
+                if show_guide and not countdown.running:
+                    ui_layer.fill(0)
+                    progress = calibrator.progress(now_s)
+                    if draw_hints(ui_layer, setup.step, guide.advice, raw_state, progress):
+                        base = ui_layer
+                screen = notice.apply(base, now_s, "Preparing new clothes..." if building else "")
                 if hand_buttons is not None:
                     # only for someone who is standing well and has been measured
                     # hidden while counting down, so that posing cannot press anything
-                    if guide.ready and not calibrator.active and not countdown.running:
+                    if guide.ready and setup.dressed and not calibrator.active and not countdown.running:
                         hand_buttons.set_choices(_button_choices(halo_mode, halo_wardrobe))
                         pressed = hand_buttons.update(raw_state, now_s, size)
                         screen = hand_buttons.draw(screen)
@@ -852,8 +872,7 @@ def _run_gl_loop(
                 if countdown.running:
                     screen = banner.apply(screen, countdown.text(now_s), "Take your pose")
                 elif show_guide:
-                    text = measure.text(calibrator, now_s) or guide.text(now_s)
-                    screen = banner.apply(screen, *text)
+                    screen = banner.apply(screen, *setup.text(guide, calibrator, now_s))
                 if depth_mm is not None and state is not None and item is not None:
                     renderer.set_front_mask(
                         arm_front_mask(
@@ -880,7 +899,9 @@ def _run_gl_loop(
                     )
                     distance = sensor_distance.update(front, active_profile.chest_half_depth_m, now_s)
                     shown = replace(state, sensor_depth_m=distance, shape=BodyShape())
-                visible = dress_gate.update(guide.advice, dt_loop)
+                # hidden until the setup is done and the clothes for this person are built
+                dressed = not show_guide or (setup.dressed and (dress_gate.alpha > 0 or not loader.busy))
+                visible = dress_gate.update(guide.advice, dt_loop, dressed)
                 drawn = shown
                 if drawn is not None and visible < 1.0:
                     drawn = replace(drawn, tracking_confidence=drawn.tracking_confidence * visible)
@@ -921,7 +942,7 @@ def _run_gl_loop(
                         notice.show("Nobody to photograph", now_s=now_s)
                 elif action == "calibrate":
                     calibrator.start(now_s)
-                    measure.running = False  # manual C: saved to disk as before
+                    setup.running = False  # manual C: saved to disk as before
                 elif action == "reset":
                     worker.request_reset()
                     displayed_state = None

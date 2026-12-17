@@ -832,6 +832,11 @@ class BodyCalibrator:
         self.result = None
         self.status_message = "Stand facing camera, arms slightly away..."
 
+    def pause(self, seconds: float) -> None:
+        """Do not count `seconds` towards the measuring time (the person is not in a usable pose)."""
+        if self._start_t is not None:
+            self._start_t += seconds
+
     def cancel(self) -> None:
         """Drop a running calibration (the person moved away)."""
         self._start_t = None

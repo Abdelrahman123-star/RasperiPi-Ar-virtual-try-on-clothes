@@ -1,6 +1,6 @@
 """Keep measuring the wearer from the camera and refit the clothes when a size settles on a new value.
 
-The first measurement (guide.AutoMeasure, 3 s) often cannot see every size: arms resting against the
+The first measurement (guide.GuidedSetup, 3 s) often cannot see every size: arms resting against the
 body hide the chest edge, a turned head hides the neck. LiveBodyMeasure keeps reading the same sizes
 (depth picture, or the person outline on a webcam) about ten times a second from frames where the
 person faces the mirror, and keeps the median of the last few seconds. When a median differs from the

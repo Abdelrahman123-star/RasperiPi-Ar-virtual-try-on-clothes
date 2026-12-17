@@ -13,8 +13,10 @@ import cv2
 import numpy as np
 
 from tryon.body import (
+    LEFT_ELBOW,
     LEFT_HIP,
     LEFT_SHOULDER,
+    RIGHT_ELBOW,
     RIGHT_HIP,
     RIGHT_SHOULDER,
     BodyCalibrator,
@@ -51,7 +53,6 @@ STILL_S = 1.5
 STILL_MOVE = 0.025  # allowed movement while "still", as a share of the picture width
 GONE_S = 2.0  # nobody this long: the next person starts over
 READY_TEXT_S = 2.0
-RETRY_S = 2.0
 RESULT_TEXT_S = 3.0
 
 
@@ -192,56 +193,177 @@ class DressGate:
 
     BLOCKING = (Advice.TOO_CLOSE, Advice.HIPS_HIDDEN)
 
-    def __init__(self, enabled: bool = True, fade_s: float = 0.4) -> None:
+    def __init__(self, enabled: bool = True, fade_s: float = 0.4, alpha: float = 1.0) -> None:
         self.enabled = enabled
         self.fade_s = fade_s
-        self.alpha = 1.0
+        self.alpha = alpha
 
-    def update(self, advice: Advice, dt_s: float) -> float:
-        target = 0.0 if self.enabled and advice in self.BLOCKING else 1.0
+    def update(self, advice: Advice, dt_s: float, dressed: bool = True) -> float:
+        target = 0.0 if not dressed or (self.enabled and advice in self.BLOCKING) else 1.0
         step = max(dt_s, 0.0) / self.fade_s
         self.alpha += float(np.clip(target - self.alpha, -step, step))
         return self.alpha
 
 
-class AutoMeasure:
-    """Measures each new person once, as soon as they stand well. No key needed."""
+class Step(Enum):
+    POSITION = "position"  # walk into the frame, right distance, stand still
+    FACE = "face"  # turn towards the mirror
+    ARMS = "arms"  # move the arms a little away from the body
+    MEASURE = "measure"  # hold that for a few seconds
+    TRY_ON = "try on"  # measured (or given an estimated size): clothes are shown
 
-    def __init__(self) -> None:
-        self.done = False
+
+# Each limit has a second, easier value that applies once the check has passed, so it does not flicker.
+FACE_LIMIT_DEG = (15.0, 19.0)  # the calibrator accepts frames up to 20 deg
+ARM_LIMIT_DEG = (16.0, 12.0)  # angle between shoulder->elbow and straight down; hanging arms read 3-10
+ARM_MAX_DEG = 100.0  # higher than this the arms are raised, not "a little out"
+CHECK_HOLD_S = 0.4  # a new problem must last this long before the step changes back
+GIVE_UP_S = 15.0  # stuck this long on facing / arms / measuring: go on with an estimated size
+POSITION_GIVE_UP_S = 25.0  # someone is there but never stands in a usable spot (e.g. sitting at a laptop)
+
+
+def turn_deg(state: BodyState) -> float:
+    """How far the body is turned from facing the camera, -180..180, + = toward screen right."""
+    return math.degrees(math.atan2(math.sin(state.yaw), math.cos(state.yaw)))
+
+
+def arm_angles_deg(state: BodyState) -> tuple[float, float] | None:
+    """Angle of each upper arm away from straight down in the picture, or None if one is not visible."""
+    j, vis = state.image_joints_px, state.visibility
+    out = []
+    for shoulder, elbow in ((LEFT_SHOULDER, LEFT_ELBOW), (RIGHT_SHOULDER, RIGHT_ELBOW)):
+        if min(vis[shoulder], vis[elbow]) < MIN_VIS:
+            return None
+        dx, dy = j[elbow] - j[shoulder]
+        out.append(math.degrees(math.atan2(abs(float(dx)), float(dy))))
+    return out[0], out[1]
+
+
+class GuidedSetup:
+    """Walks each new person through position -> face -> arms -> measure, then lets them try clothes on.
+
+    Measuring only counts time while every check passes: a wrong pose pauses it. A person who cannot
+    get through within GIVE_UP_S continues with an estimated size, so nobody is stuck.
+    """
+
+    def __init__(self, mirrored: bool = True) -> None:
+        self.mirrored = mirrored
+        self.step = Step.POSITION
         self.running = False  # this class started the calibration that is in progress
-        self._retry_t = 0.0
+        self.estimated = False  # gave up measuring: the caller should use a default body
+        self._blocked_s = 0.0
+        self._position_s = 0.0
+        self._last_t: float | None = None
+        self._problem: Step | None = None
+        self._problem_s = 0.0
+        self._turn = 0.0
         self._message = ("", "")
         self._message_until = 0.0
 
-    def update(self, guide: PositionGuide, calibrator: BodyCalibrator, facing: bool, now_s: float) -> None:
-        if guide.advice is Advice.NOBODY and not guide.ready:
-            self.done = False  # they left: the next person is measured again
-        if self.running and not guide.ready:
+    @property
+    def dressed(self) -> bool:
+        return self.step is Step.TRY_ON
+
+    def _restart(self, calibrator: BodyCalibrator) -> None:
+        if self.running:
             calibrator.cancel()
-            self.running = False
-        if guide.ready and facing and not self.done and not calibrator.active and now_s >= self._retry_t:
-            calibrator.start(now_s)
-            self.running = True
-            self._message_until = 0.0
+        self.running = False
+        self.step, self.estimated = Step.POSITION, False
+        self._blocked_s, self._problem, self._problem_s = 0.0, None, 0.0
+        self._message_until = 0.0
+
+    def _give_up(self, calibrator: BodyCalibrator, now_s: float) -> None:
+        if self.running:
+            calibrator.cancel()
+        self.running = False
+        self.step, self.estimated = Step.TRY_ON, True
+        self._say("Let's try clothes on", "Using an estimated size", now_s)
+
+    def _check(self, state: BodyState) -> Step | None:
+        """The step whose condition fails first, or None when the pose is good for measuring."""
+        self._turn = turn_deg(state)
+        face_limit = FACE_LIMIT_DEG[0 if self.step in (Step.POSITION, Step.FACE) else 1]
+        if not state.facing_front or abs(self._turn) > face_limit:
+            return Step.FACE
+        angles = arm_angles_deg(state)
+        arm_limit = ARM_LIMIT_DEG[1 if self.step is Step.MEASURE else 0]
+        if angles is None or min(angles) < arm_limit or max(angles) > ARM_MAX_DEG:
+            return Step.ARMS
+        return None
+
+    def update(
+        self, guide: PositionGuide, state: BodyState | None, calibrator: BodyCalibrator, now_s: float
+    ) -> bool:
+        """Call once per loop, before the calibrator is fed. True: feed it this frame."""
+        dt = 0.0 if self._last_t is None else min(max(now_s - self._last_t, 0.0), 0.25)
+        self._last_t = now_s
+        if guide.advice is Advice.NOBODY and not guide.ready:
+            self._restart(calibrator)  # they left: the next person starts from the beginning
+            self._position_s = 0.0
+            return calibrator.active
+        if calibrator.active and not self.running:
+            return True  # measuring started by hand (key C): not ours to pause
+        if self.step is Step.TRY_ON:
+            return calibrator.active
+        if state is None or not (guide.ready or guide.advice is Advice.HOLD_STILL):
+            if not guide.ready:
+                self._restart(calibrator)
+                if state is not None:
+                    self._position_s += dt
+                    if self._position_s >= POSITION_GIVE_UP_S:
+                        self._give_up(calibrator, now_s)
+            return False
+        if self.step is Step.POSITION:
+            if not guide.ready:
+                return False
+            self.step = self._check(state) or Step.MEASURE
+        problem = self._check(state)
+        if problem is None:
+            self._problem, self._problem_s = None, 0.0
+            self.step = Step.MEASURE
+            if not calibrator.active:
+                calibrator.start(now_s)
+                self.running = True
+            return True
+        self._problem_s = self._problem_s + dt if problem is self._problem else 0.0
+        self._problem = problem
+        if self.step is not Step.MEASURE or self._problem_s >= CHECK_HOLD_S:
+            self.step = problem
+        calibrator.pause(dt)
+        self._blocked_s += dt
+        if self._blocked_s >= GIVE_UP_S:
+            self._give_up(calibrator, now_s)
+        return False
 
     def finished(self, profile: BodyProfile | None, now_s: float) -> None:
+        """The calibration ended: with a profile, or None when too few frames were usable."""
         self.running = False
-        self._message_until = now_s + RESULT_TEXT_S
         if profile is None:
-            self._retry_t = now_s + RETRY_S
-            self._message = ("Face the mirror", "Arms a little away from your body")
-        else:
-            self.done = True
-            self._message = ("Perfect", f"Shoulders {profile.shoulder_width_m * 100:.0f} cm")
+            self._blocked_s += 3.0  # a failed attempt counts towards giving up
+            return
+        self.step, self.estimated = Step.TRY_ON, False
+        self._say("Perfect", f"Shoulders {profile.shoulder_width_m * 100:.0f} cm", now_s)
 
-    def text(self, calibrator: BodyCalibrator, now_s: float) -> tuple[str, str] | None:
-        """Text that replaces the position advice, or None."""
-        if self.running:
+    def _say(self, headline: str, detail: str, now_s: float) -> None:
+        self._message = (headline, detail)
+        self._message_until = now_s + RESULT_TEXT_S
+
+    def text(self, guide: PositionGuide, calibrator: BodyCalibrator, now_s: float) -> tuple[str, str]:
+        """(headline, detail) to show now; empty when nothing needs saying."""
+        if now_s < self._message_until:
+            return self._message
+        if self.step is Step.FACE:
+            if abs(self._turn) > 100:
+                return "Turn around", "Face the mirror"
+            # in a mirror picture screen right is your right, so turning to screen right is undone leftwards
+            to_left = (self._turn > 0) == self.mirrored
+            return f"Turn a little to your {'left' if to_left else 'right'}", "Face the mirror"
+        if self.step is Step.ARMS:
+            return "Move your arms out a bit", "So I can see the shape of your body"
+        if self.step is Step.MEASURE:
             left = calibrator.duration_s * (1.0 - calibrator.progress(now_s))
-            # arms away from the sides: the chest width can only be read where the arm does not touch it
-            return "Hold still, arms a little out", f"Measuring you... {max(math.ceil(left), 1)}"
-        return self._message if now_s < self._message_until else None
+            return "Hold still", f"Measuring you... {max(math.ceil(left), 1)}"
+        return guide.text(now_s)
 
 
 def darken(pixels: np.ndarray, keep: float, where: np.ndarray | slice = slice(None)) -> None:
