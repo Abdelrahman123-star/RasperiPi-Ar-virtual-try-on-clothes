@@ -304,7 +304,11 @@ class KinectV1Capture:
             return False, None
         if self._want_depth:
             self._update_depth()
-        return True, bgr
+        import cv2
+
+        # The Kinect v1 driver delivers a mirrored picture. Sources hand out unmirrored frames
+        # like a webcam does, because FrameSource does the one mirror flip itself.
+        return True, cv2.flip(bgr, 1)
 
     def _update_depth(self) -> None:
         """Take a depth frame if one is ready (never waits) and line it up with the colour picture."""
@@ -339,7 +343,10 @@ class KinectV1Capture:
             return
         self._depth_next = (self._depth_next + 1) % len(self._depth_ring)
         out = self._depth_ring[self._depth_next]
-        self._depth = align_depth_to_color(self._raw_depth, self._color_xy, out)
+        import cv2
+
+        aligned = align_depth_to_color(self._raw_depth, self._color_xy, out)
+        self._depth = cv2.flip(aligned, 1, aligned)  # same un-mirroring as the colour picture
         self._depth_t = time.perf_counter()
 
     def read_depth(self) -> np.ndarray | None:

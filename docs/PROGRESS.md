@@ -1,6 +1,11 @@
 # PROGRESS (agent updates this at the end of every task)
 
 
+
+## Fix: Kinect picture was not mirrored (2026-12-17)
+- The Kinect v1 driver delivers a mirrored picture, and `FrameSource` flipped it again. `kinect_win.py` now
+  un-mirrors colour and aligned depth, so the app's single flip gives a mirror view. Needs a look on the device.
+
 ## Phase 7e: phone photos -> mirror, over Supabase (2026-12-17)
 - New `src/tryon/wardrobe/photos.py`: a background thread downloads the signed-in user's front/back photos
   from the private `garment-photos` bucket into `data/wardrobe_inputs/<type>_phone_<id>/` every 30 s. The

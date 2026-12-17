@@ -76,3 +76,19 @@ def test_frame_source_routes_kinect_to_platform_helper(monkeypatch: pytest.Monke
     cap = src._open()
     assert cap is dummy
     assert captured_indices == [1]
+
+
+def test_kinect_frames_are_unmirrored_like_a_webcam(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The driver's picture is mirrored; FrameSource adds the only mirror flip, so read() undoes it."""
+    from tryon.platform.kinect_win import KinectV1Capture
+
+    driver = np.zeros((4, 6, 3), np.uint8)
+    driver[:, 0] = 255  # bright column on the driver's left
+    cap = KinectV1Capture.__new__(KinectV1Capture)
+    cap._opened, cap._want_depth, cap._stream, cap._timeout_ms = True, False, None, 0
+    monkeypatch.setattr(cap, "_next_frame", lambda *_: driver.copy())
+    monkeypatch.setattr(cap, "release", lambda: None)
+    ok, frame = cap.read()
+    assert ok and frame is not None
+    assert frame[:, -1].min() == 255
+    assert frame[:, :-1].max() == 0
