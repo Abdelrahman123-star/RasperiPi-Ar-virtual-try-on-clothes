@@ -325,3 +325,8 @@ Outline measuring within 1.5 cm of the true size at 1.8, 2.2 and 2.6 m (new test
 **Built:** new garment type `sweatshirt`; the user's light blue sweatshirt builds as `sweatshirt_001` (10 s on the laptop) and is outfit 1 with the jeans.
 **Checks:** ruff clean; pytest 355 passed, 1 skipped. Real app run with a scripted pose: drawn with the jeans, render 58.9 FPS. Rebuilt `jeans_001`, `tshirt_001`, `tshirt_003`, `tshirt_004`: GLB and both textures byte-identical to before the change.
 **Open:** `sweatshirt_001` uses the back photo for the front (the original front photo does not segment: a sleeve is missed and bedding is included), so there is no logo until a new front photo is taken. Tested on one sweatshirt only. Not tried on a real person or the Pi.
+
+## 2026-12-17 Sweatshirt did not appear: fixed (D-077)
+**Cause:** the original front photo was copied into `sweatshirt_001`; the mirror rebuilt it, the build failed and the item was hidden.
+**Fixed:** colour-based outline for sweatshirts; shape from the back photo, logo area from the front photo; an unreadable front photo no longer blocks the build.
+**Checks:** ruff clean; pytest 357 passed, 1 skipped. `sweatshirt_001` READY from the user's original two photos, logo visible; real app run with a scripted pose draws it (57.4 FPS). The other four items rebuild byte-identical. Not tried on a real person.

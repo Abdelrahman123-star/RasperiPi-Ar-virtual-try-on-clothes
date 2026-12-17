@@ -334,3 +334,7 @@ The turn and arm limits (15 deg, 16 deg) are first values and have not been tune
 ## D-076 Sweatshirt garment type (2026-12-17)
 Decision: `sweatshirt` = the T-shirt template with long sleeves, a closed top worn instead of a T-shirt (folders `sweatshirt_*`, `sweater_*`, `longsleeve_*`). Photos keep their orientation unless the armpits are only found in a turned view. The measured sleeve width is capped at 1.35x its width near the cuff.
 Why: the T-shirt orientation rule turns spread long sleeves on their side, and the slanted armhole line extended to a long cuff counted body pixels as sleeve, which squashed one upper sleeve flat. Both changes apply to sweatshirts only.
+
+## D-077 Sweatshirts: shape from the back photo, chest from the front (2026-12-17)
+Decision: for `sweatshirt` items the outline is found by the garment's own colour, the shape and sleeves come from the back photo, and only the body between armpits and hem is taken from the front photo. An unreadable front photo gives a plain front with a warning.
+Why: on the user's sweatshirt the general segmentation dropped a sleeve and took in bedding, and the sleeves lay differently in the two photos (outline IoU 0.75), so building from the front outline gave crumpled sleeves. One bad front photo had made the whole garment disappear from the mirror.

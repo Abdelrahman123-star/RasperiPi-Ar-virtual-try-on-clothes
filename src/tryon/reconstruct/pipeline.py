@@ -39,10 +39,13 @@ from tryon.reconstruct.geometry import DEFAULT_THICKNESS_M, build_topology, pose
 from tryon.reconstruct.gltf_io import HALO_FORMAT, HaloGlb, write_halo_glb
 from tryon.reconstruct.groom import groom_atlas
 from tryon.reconstruct.images import (
+    PhotoCheck,
+    Segmentation,
     align_back_to_front,
     clean_texture_mask,
     load_photo_rgb,
     refine_back_rowwise,
+    segment_by_garment_colour,
     segment_garment,
     to_working_size,
     upright_rotation,
@@ -312,6 +315,53 @@ def _low_conf_warning(conf: dict[str, float]) -> list[str]:
     if not low:
         return []
     return ["low-confidence landmarks: " + ", ".join(f"{k}={v:.2f}" for k, v in sorted(low.items()))]
+
+
+def sweatshirt_front(
+    front: np.ndarray, mask_f: np.ndarray | None, back: np.ndarray, mask_b: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    """(front picture, its outline, warnings): the back photo's shape, with the front photo's chest on it.
+
+    Long sleeves never lie the same way twice, so two photos of a sweatshirt do not line up as a whole,
+    and the shape comes from the back photo. Only the body between armpits and hem (where a logo is)
+    is taken from the front photo. If that photo cannot be read, the front stays plain."""
+    shape_rgb = np.ascontiguousarray(back[:, ::-1])
+    shape_mask = np.ascontiguousarray(mask_b[:, ::-1])
+    plain = ["the front photo could not be read: the front is plain (retake it with both sleeves spread)"]
+    if mask_f is None:
+        return shape_rgb, shape_mask, plain
+
+    def corners(rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
+        lm = detect_tee_landmarks(mask, cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY))
+        pts = [lm.sleeve_left.armpit, lm.sleeve_right.armpit, lm.hem_right, lm.hem_left]
+        return np.array(pts, np.float32)
+
+    dst = corners(shape_rgb, shape_mask)  # a ValueError here means the back photo is unusable
+    try:
+        src = corners(front, mask_f)
+    except ValueError:
+        return shape_rgb, shape_mask, plain
+    h, w = shape_mask.shape
+    warp = cv2.getPerspectiveTransform(src, dst)
+    chest = cv2.warpPerspective(front, warp, (w, h), borderMode=cv2.BORDER_REPLICATE)
+    covered = cv2.warpPerspective(mask_f, warp, (w, h), flags=cv2.INTER_NEAREST) > 0
+    # from just under the collar down to the hem, between the two sides
+    left, right = sorted((dst[0, 0], dst[1, 0]))
+    top = float(np.flatnonzero(shape_mask.any(axis=1))[0])
+    region = np.zeros((h, w), np.uint8)
+    inset = 0.04 * (right - left)
+    top_y = int(top + 0.12 * (dst[2:, 1].mean() - top))
+    cv2.rectangle(region, (int(left + inset), top_y), (int(right - inset), int(dst[2:, 1].mean())), 255, -1)
+    region[~(covered & (shape_mask > 0))] = 0
+    inside = region > 0
+    if not inside.any():
+        return shape_rgb, shape_mask, plain
+    gain = np.median(shape_rgb[inside], axis=0) / np.maximum(np.median(chest[inside], axis=0), 1.0)
+    chest = np.clip(chest.astype(np.float32) * gain, 0, 255)
+    feather = max(3, round(0.03 * (right - left)) | 1)
+    alpha = cv2.GaussianBlur(region.astype(np.float32) / 255.0, (0, 0), feather)[..., None]
+    out = (1.0 - alpha) * shape_rgb + alpha * chest
+    return out.round().astype(np.uint8), shape_mask, []
 
 
 def _build_tshirt(
@@ -747,6 +797,10 @@ def reconstruct_garment(
             k: v for k, v in settings["scale"].items() if k in ("chest_width_cm", "length_cm", "size")
         }
         settings["category"] = "tshirt"
+    if category == "sweatshirt":
+        settings["sweatshirt_rev"] = (
+            2  # 2: shape from the back photo, chest from the front; rebuilds older sweatshirts only
+        )
     digest = _sha256([front_p, back_p], settings)
 
     def cached(out_dir: Path) -> Result | None:
@@ -778,10 +832,17 @@ def reconstruct_garment(
     back, back_chk = _prepare(back_p)
     t0 = tick("load_validate", t0)
 
-    seg_f = segment_garment(front)
-    seg_b = segment_garment(back)
+    def segment(rgb: np.ndarray) -> Segmentation:
+        if category == "sweatshirt" and (mask := segment_by_garment_colour(rgb)) is not None:
+            return Segmentation(mask, PhotoCheck(), (1.0, 1.0, 1.0))
+        return segment_garment(rgb)
+
+    front_notes: list[str] = []
+
+    seg_f = segment(front)
+    seg_b = segment(back)
     for name, seg in (("front", seg_f), ("back", seg_b)):
-        if not seg.check.ok:
+        if not seg.check.ok and not (name == "front" and category == "sweatshirt"):
             raise ReconstructionError(f"{name} photo segmentation failed: " + "; ".join(seg.check.errors))
     category = category or detect_category(seg_f.mask)
     # a photo taken sideways is rotated upright (T-shirt: sleeve band on top; trousers: waist on top)
@@ -794,6 +855,12 @@ def reconstruct_garment(
     elif category == "sweatshirt":
         front, mask_f = _orient(front, seg_f.mask, sweatshirt_upright_rotation(seg_f.mask))
         back, mask_b = _orient(back, seg_b.mask, sweatshirt_upright_rotation(seg_b.mask))
+        try:
+            front, mask_f, front_notes = sweatshirt_front(
+                front, mask_f if seg_f.check.ok else None, back, mask_b
+            )
+        except ValueError as exc:
+            raise ReconstructionError(f"back photo: {exc}") from exc
     else:
         upright = trousers_upright_rotation if category == "jeans" else upright_rotation
         front, mask_f = _orient(front, seg_f.mask, upright(seg_f.mask))
@@ -819,7 +886,7 @@ def reconstruct_garment(
     warnings = list(front_chk["warnings"]) + list(back_chk["warnings"])
     if front_p.read_bytes() == back_p.read_bytes():
         warnings.append("front and back photos are the same image: the back shows the front design")
-    warnings += seg_f.check.warnings + seg_b.check.warnings + b.meta["warnings"]
+    warnings += front_notes + seg_f.check.warnings + seg_b.check.warnings + b.meta["warnings"]
 
     gr = groom_atlas(b.atlas, category, s) if groom else None
     if gr is not None:

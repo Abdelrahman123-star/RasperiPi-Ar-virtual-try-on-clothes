@@ -293,6 +293,36 @@ def segment_garment(rgb: np.ndarray) -> Segmentation:
     return Segmentation(mask, chk, tuple(float(x) / 255.0 for x in rgb_bg))
 
 
+def segment_by_garment_colour(rgb: np.ndarray) -> np.ndarray | None:
+    """Mask of a mostly one-coloured garment lying over the middle of the photo, or None.
+
+    For long sleeves on a bed or sheet: the general segmentation dropped a sleeve and took in bedding,
+    while the fabric itself is one colour. Seeds come from the colour in the middle of the photo
+    (lightness counts little, so folds and shadows stay in), GrabCut draws the edge."""
+    h, w = rgb.shape[:2]
+    s = min(1.0, 500.0 / max(h, w))
+    small = cv2.resize(rgb, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    lab = cv2.cvtColor(cv2.GaussianBlur(small, (5, 5), 1), cv2.COLOR_RGB2LAB).astype(np.float32)
+    sh, sw = small.shape[:2]
+    middle = (slice(int(0.45 * sh), int(0.70 * sh)), slice(int(0.38 * sw), int(0.58 * sw)))
+    ref = np.median(lab[middle].reshape(-1, 3), axis=0)
+    dist = np.sqrt((((lab - ref) * (0.35, 1.6, 1.6)) ** 2).sum(axis=-1))
+    labels = np.full((sh, sw), cv2.GC_PR_BGD, np.uint8)
+    labels[dist < 14] = cv2.GC_PR_FGD
+    labels[dist > 30] = cv2.GC_BGD
+    labels[middle] = cv2.GC_FGD
+    if not np.any(labels == cv2.GC_BGD):
+        return None
+    cv2.setRNGSeed(0)  # the same photo must always give the same garment
+    bgr = cv2.cvtColor(small, cv2.COLOR_RGB2BGR)
+    cv2.grabCut(bgr, labels, None, np.zeros((1, 65)), np.zeros((1, 65)), 6, cv2.GC_INIT_WITH_MASK)
+    found = np.isin(labels, (cv2.GC_FGD, cv2.GC_PR_FGD)).astype(np.uint8)
+    found = cv2.resize(found * 255, (w, h), interpolation=cv2.INTER_LINEAR)
+    mask = _fill_holes(_largest_component((found > 127).astype(np.uint8) * 255))
+    area = float((mask > 0).mean())
+    return mask if 0.08 <= area <= 0.80 else None
+
+
 def upright_rotation(mask: np.ndarray) -> int:
     """Number of 90-degree CCW rotations that makes a T-shirt mask upright (sleeve band on top)."""
     best_k, best_score = 0, -1e9
