@@ -1,5 +1,15 @@
 # PROGRESS (agent updates this at the end of every task)
 
+
+## Phase 7e: phone photos -> mirror, over Supabase (2026-12-17)
+- New `src/tryon/wardrobe/photos.py`: a background thread downloads the signed-in user's front/back photos
+  from the private `garment-photos` bucket into `data/wardrobe_inputs/<type>_phone_<id>/` every 30 s. The
+  existing input watcher builds them. `--standalone` turns it off. One-off: `python -m tryon.wardrobe.photos`.
+- `SupabaseWardrobe` now filters by `user_id` (admin accounts can select every user's rows).
+- Measured on the laptop with a real t-shirt uploaded from the phone app: download 5.3 s (including sign-in),
+  build 14 s, status valid. Gate: ruff clean, pytest 371 passed, 1 skipped.
+- Not verified yet: wearing it in front of the camera, delete/retake against the real database, the Pi.
+
 ## Current status
 - 2026-12-10 (latest): branch `hands-free-depth` holds Kinect depth, hands-free use, quality + gravity and Pi preparation. Not merged, not pushed. Waiting for the user's live checks (`docs/CHECK_WHEN_BACK.md`). Phases 7-9 need a Pi, a server decision and test users.
 - 2026-12-10: `main` includes phase 7b + Kinect capture (D-049). PC quality step with Kinect in progress; waiting for the user's garment photos and live test.

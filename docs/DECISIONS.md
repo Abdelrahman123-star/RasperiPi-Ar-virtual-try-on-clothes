@@ -342,3 +342,10 @@ Why: on the user's sweatshirt the general segmentation dropped a sleeve and took
 ## D-078 Database will deliver front + back photos (2026-12-17, team decision)
 Decision: the phone app will store a front and a back photo per garment in Supabase, with type and attributes from DeepFashion2 and Fashion-CLIP. The Pi builds the 3D garment from the two photos. Phone-app work comes later; this repo focuses on two photos -> AR try-on.
 Why: the builder already works from two photos, so this replaces the single-photo mode proposed in D-070.
+
+## D-079 Phone garments arrive as ordinary photo folders (2026-12-17)
+- The mirror downloads `front.jpg` + `back.jpg` into `data/wardrobe_inputs/` instead of building from the database
+  directly, so phone photos and hand-copied photos go through the same watcher and builder.
+- Only folders listed in `data/cache/phone_photos.json` are ever changed or deleted; hand-made folders are safe.
+- A failed item query raises before anything is compared, so being offline never looks like "everything was deleted".
+- Polling every 30 s, not Supabase Realtime: simpler, and a new garment takes ~15 s to build anyway.

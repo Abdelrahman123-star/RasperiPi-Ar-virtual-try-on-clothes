@@ -67,6 +67,7 @@ from tryon.wardrobe import (
     WardrobeSyncWorker,
     create_supabase_repository_from_env,
 )
+from tryon.wardrobe.photos import PhotoSyncWorker, create_photo_sync
 
 log = logging.getLogger(__name__)
 
@@ -991,6 +992,9 @@ def apply_segmentation_override(cfg: dict[str, Any], choice: str) -> dict[str, A
     return cfg
 
 
+PHONE_PHOTOS_STATE = PROJECT_ROOT / "data" / "cache" / "phone_photos.json"
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="AR Virtual Try-On Mirror")
     ap.add_argument("--profile", default="laptop", help="Config profile name under config/<profile>.yaml")
@@ -1051,6 +1055,7 @@ def main(argv: list[str] | None = None) -> int:
     halo_wardrobe: HaloWardrobe | None = None
     halo_rescan: Callable[[], HaloWardrobe] | None = None
     input_watcher: WardrobeInputWatcher | None = None
+    photo_worker: PhotoSyncWorker | None = None
     if args.mode == "gl" and not args.demo and args.halo_garment is None:
         # Default: the user's photo garments. New/changed photo folders are built first (offline,
         # separate process, before the window opens), then watched while the mirror runs.
@@ -1082,6 +1087,14 @@ def main(argv: list[str] | None = None) -> int:
                 WARDROBE_INPUTS_DIR,
             )
             halo_wardrobe = None  # demo garments until the first photo garment is ready
+        photo_sync = (
+            None
+            if args.standalone
+            else create_photo_sync(WARDROBE_INPUTS_DIR, WARDROBE_DIR, PHONE_PHOTOS_STATE)
+        )
+        if photo_sync is not None:
+            photo_worker = PhotoSyncWorker(photo_sync)
+            photo_worker.start()
     return run_app(
         cfg,
         source_override=args.source,

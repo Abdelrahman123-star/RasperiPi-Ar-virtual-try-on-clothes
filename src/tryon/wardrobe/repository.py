@@ -92,14 +92,27 @@ class SupabaseWardrobe:
             self._signed_in = True
         return self._client
 
+    def signed_in(self) -> tuple[Any, str]:
+        """The authenticated client and the id of the signed-in user."""
+        client = self._ensure_client()
+        session = client.auth.get_session()
+        if session is None:
+            self._signed_in = False
+            raise RuntimeError("Supabase session is gone; signing in again on the next try")
+        return client, str(session.user.id)
+
     def fetch_items(
         self,
         images_dir: Path,
         known_updated: dict[str, str] | None = None,
     ) -> list[WardrobeItem]:
-        client = self._ensure_client()
+        client, user_id = self.signed_in()
         resp = (
-            client.table("wardrobe_items").select(self._SELECT_COLS).order("created_at", desc=True).execute()
+            client.table("wardrobe_items")
+            .select(self._SELECT_COLS)
+            .eq("user_id", user_id)  # admins may read everyone's rows
+            .order("created_at", desc=True)
+            .execute()
         )
         rows = resp.data or []
         known = known_updated or {}
