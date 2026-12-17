@@ -325,3 +325,8 @@ Why: the user asked for fitted tops; the shirt width followed the shoulders and 
 ## D-074 Keep measuring the wearer; refit on a worker thread (2026-12-15)
 Decision: after (and before) the 3 s measurement, `LiveBodyMeasure` reads the sizes ~10x/s from good frames; widths use the 30th percentile of 10 s, others the median; a change > 1.5 cm refits at most every 5 s on `OutfitRefitter`'s thread, and the GPU keeps the textures of the same garments.
 Why: the 3 s window often cannot see the chest (arms against the body). Arms only ever widen an outline, so a low percentile is the honest estimate; the median made the chest swing 30-37 cm and the shirt "breathe". A refit costs 56-93 ms per item, too long for the render loop.
+
+## D-075 Guided setup before the clothes appear (2026-12-17)
+Decision: each new person goes through position -> face -> arms out -> measure -> try on (`guide.GuidedSetup`). Measuring counts time only while the pose is right (a wrong pose pauses it), clothes stay hidden until it is done, and after 15 s stuck (25 s without a usable position) the mirror continues with an estimated size.
+Why: a person standing 35 deg turned was measured, failed and retried for ever without being told to turn, and arms resting on the body hide the chest width. Messages are drawn on a layer over the clothes, and outfits are built on a worker thread (a load is ~70 ms per item).
+The turn and arm limits (15 deg, 16 deg) are first values and have not been tuned on a real person.

@@ -314,3 +314,9 @@ Outline measuring within 1.5 cm of the true size at 1.8, 2.2 and 2.6 m (new test
 **Measured:** refit build 56-93 ms per item (worker thread). Live (webcam, 60 s, person in view 99.9 %): chest 28 / waist 30 / hips 36 cm, shoulder top 8 cm; one live refit, then no size change for the rest of the minute (before the percentile and rate limit: chest 30-37 cm and about 10 refits a minute). Render 57.2 FPS, pose 28.9. Pose inference 19-21 ms in the last runs is the laptop on battery: `benchmark_pose.py` alone gives p50 21.6 ms (12 ms earlier today).
 **Checks:** ruff clean; pytest 321 passed.
 **Open:** neck still not read live; side depth read 29 cm before the new refusal (not re-checked live); not on the Raspberry Pi.
+
+## 2026-12-17 Guided setup and UX fixes (branch `phase-7c-guided-ux`, D-075)
+**Built:** five-step setup with on-screen help (body outline, arm arrows, progress ring), clothes hidden until measured, messages and hand buttons drawn over the clothes, outfit changes built on a worker thread. Inference thread and screen notice moved out of `app.py` (1338 -> 1099 lines).
+**Checks:** ruff clean, ruff format clean, pytest green (new: guided steps, overlay, outfit loader). Real app run on the laptop with a scripted pose (turned 35 deg, then arms down, then correct): each step and message appeared as planned, clothes opacity 0 until measured, then 1.
+**Measured:** app run render 58.3 FPS (cap 60); after an outfit change median frame 17 ms, longest 50 ms. `benchmark_render.py` before the work: 144.7 FPS, p95 8.04 ms.
+**Not verified:** a real person in front of the Kinect or webcam (turn direction and the turn / arm limits need that), Raspberry Pi.
