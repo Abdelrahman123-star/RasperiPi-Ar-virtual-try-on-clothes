@@ -146,3 +146,17 @@ def test_fold_map_keeps_creases_and_ignores_trousers_and_the_background():
     assert abs(folds[100, 110] - 128) <= 3  # flat cloth stays flat
     assert abs(folds[232, 160] - 128) <= 6  # trousers are not one big fold
     assert abs(folds[100, 20] - 128) <= 1  # nothing outside the person
+
+
+def test_dark_trousers_do_not_darken_the_bottom_of_the_garment():
+    frame = np.full((480, 640, 3), 210, np.uint8)
+    frame[300:] = 30
+    light = compute_light_map(frame, np.full((480, 640), 255, np.uint8)).astype(int)
+    assert np.abs(light[5] - light[55]).max() == 0
+
+
+def test_the_hem_of_the_worn_top_is_not_copied_as_a_fold():
+    frame = np.full((240, 320, 3), 210, np.uint8)
+    frame[170:] = 30
+    folds = compute_fold_map(frame, np.full((240, 320), 255, np.uint8)).astype(int)
+    assert np.abs(folds[150:, 60:260] - 128).max() <= 3

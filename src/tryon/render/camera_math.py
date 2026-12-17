@@ -332,19 +332,29 @@ LIGHT_MAP_SIZE = (80, 60)
 
 
 def compute_light_map(frame_bgr: np.ndarray, person_mask: np.ndarray | None) -> np.ndarray:
-    """How much light falls where, as a small uint8 picture: 128 = as much as on the person on average.
+    """How much light falls from left to right, as a small uint8 picture: 128 = the person's average.
 
-    Heavily blurred, so only light and shadow are left and not what the person is wearing. The garment
-    shader multiplies by it, which puts the room's shading on the clothes (about 0.3 ms per frame).
+    One value per column (the median of the person's pixels in it), the same from top to bottom: light
+    from a window on one side is kept, while a light top over dark trousers is not. Copying brightness
+    in both directions printed those clothes onto the garment, which then looked transparent.
     """
+    w, h = LIGHT_MAP_SIZE
     small = cv2.resize(frame_bgr[::4, ::4], LIGHT_MAP_SIZE, interpolation=cv2.INTER_AREA)
-    gray = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32), (0, 0), 3.0)
-    ref = float(np.median(gray))
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    person = np.ones(gray.shape, bool)
     if person_mask is not None:
-        person = cv2.resize(person_mask, LIGHT_MAP_SIZE, interpolation=cv2.INTER_NEAREST) > 127
-        if int(person.sum()) >= 40:
-            ref = float(np.median(gray[person]))
-    return np.clip(gray * (128.0 / max(ref, 8.0)), 0.0, 255.0).astype(np.uint8)
+        found = cv2.resize(person_mask, LIGHT_MAP_SIZE, interpolation=cv2.INTER_NEAREST) > 127
+        if int(found.sum()) >= 40:
+            person = found
+    ref = float(np.median(gray[person]))
+    used = person.sum(axis=0) >= 4
+    if not used.any():
+        return np.full((h, w), 128, np.uint8)
+    columns = np.nanmedian(np.where(person[:, used], gray[:, used], np.nan), axis=0)
+    row = np.interp(np.arange(w), np.flatnonzero(used), columns).astype(np.float32)
+    row = cv2.GaussianBlur(row[None, :], (0, 0), 6.0, borderType=cv2.BORDER_REPLICATE)
+    light = np.clip(row * (128.0 / max(ref, 8.0)), 0.0, 255.0).astype(np.uint8)
+    return np.repeat(light, h, axis=0)
 
 
 FOLD_MAP_SIZE = (320, 240)
@@ -365,7 +375,12 @@ def compute_fold_map(frame_bgr: np.ndarray, person_mask: np.ndarray | None) -> n
         inside = np.ones(g.shape, np.float32)
     else:
         person = cv2.resize(person_mask, FOLD_MAP_SIZE, interpolation=cv2.INTER_NEAREST) > 127
-        inside = cv2.erode(person.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(np.float32)
+        # only the garment they wear on top: much darker or lighter is trousers or something else, and
+        # the margin keeps its hem and collar from being drawn through as a line
+        usual = float(np.median(g[person])) if person.any() else 0.0
+        cloth = person & (g > 0.72 * usual) & (g < 1.35 * usual)
+        cloth = cv2.morphologyEx(cloth.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+        inside = cv2.erode(cloth, np.ones((17, 17), np.uint8)).astype(np.float32)
     # blurred over the person only, so the background does not bleed in at the edges
     base = cv2.GaussianBlur(g * inside, (0, 0), 6.0) / np.maximum(cv2.GaussianBlur(inside, (0, 0), 6.0), 1e-3)
     ratio = cv2.GaussianBlur(g, (0, 0), 1.0) / np.maximum(base, 1.0)

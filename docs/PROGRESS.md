@@ -2,6 +2,13 @@
 
 
 
+## 2026-12-17 - T-shirt looked transparent (branch phase-7g-garment-fit)
+
+- Cause: the light map and fold map copied brightness from the video, including where the wearer's white
+  top ends and the dark trousers begin, so those clothes seemed to show through. Alpha was 1.
+- Fix: the light map varies left to right only, and folds are read only well inside the worn top.
+- Checked on the saved snapshot that showed it; two regression tests added. Not yet tried live.
+
 ## 2026-12-17 - T-shirt looked cartoonish at the chest and belly (branch phase-7g-garment-fit)
 
 - Cause: the photo texture was fine. The torso was lit as smooth ovals (dark sides like a pipe, a visible
