@@ -144,6 +144,45 @@ class LiveBodyMeasure:
         return replace(profile, **changes), notes
 
 
+class OutfitLoader:
+    """Latest-wins front of OutfitRefitter for the render loop: ask for an outfit, poll until it is ready.
+
+    A request made while another one is still building replaces it, and the outdated result is dropped."""
+
+    def __init__(self) -> None:
+        self._worker = OutfitRefitter()
+        self._wanted: tuple[tuple[tuple[Path, ...], bool], BodyProfile] | None = None
+        self._building: tuple[tuple[tuple[Path, ...], bool], BodyProfile] | None = None
+        self._shown: tuple[tuple[Path, ...], bool] | None = None
+
+    @property
+    def busy(self) -> bool:
+        return self._wanted is not None or self._building is not None
+
+    def request(self, dirs: list[Path], groomed: bool, profile: BodyProfile) -> None:
+        self._wanted = ((tuple(dirs), groomed), profile)
+        self._start()
+
+    def _start(self) -> None:
+        if self._building is None and self._wanted is not None:
+            (dirs, groomed), profile = self._wanted
+            if self._worker.start((dirs, groomed), list(dirs), profile, profile, groomed):
+                self._building, self._wanted = self._wanted, None
+
+    def poll(self) -> tuple[list, BodyProfile, bool] | None:
+        """([(mesh, texture)], profile, same clothes as last time) once the newest request is built."""
+        done = self._worker.poll()
+        result = None
+        if done is not None:
+            key, layered, _, profile = done
+            self._building = None
+            if self._wanted is None:
+                result = (layered, profile, key == self._shown)
+                self._shown = key
+        self._start()
+        return result
+
+
 class OutfitRefitter:
     """Rebuild photo garments for a new body on a worker thread; the GL upload stays on the main thread."""
 
