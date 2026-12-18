@@ -22,11 +22,9 @@ from tryon.garments import (
     GarmentRig,
     build_bind_joints,
     default_body_profile,
-    discover_glb_garments,
     generate_garment,
     load_garment_spec,
     load_or_generate_garment,
-    load_or_generate_glb_garment,
 )
 from tryon.pose import NUM_LANDMARKS
 from tryon.render.camera_math import to_gl_matrix_array
@@ -96,16 +94,6 @@ def test_front_back_uv_seam_split():
     assert np.any(front) and np.any(back)
     assert np.all((uv_u[front] >= 0.0) & (uv_u[front] <= 0.5))
     assert np.all((uv_u[back] >= 0.5) & (uv_u[back] <= 1.0))
-
-
-def test_all_discovered_glbs_have_bounded_metadata_and_meshes():
-    profile = default_body_profile()
-    for glb_path in discover_glb_garments():
-        _, mesh, _ = load_or_generate_glb_garment(glb_path, profile, cache_dir=Path("data/cache/garments"))
-        assert mesh.vertex_count <= MAX_GARMENT_VERTICES
-        assert mesh.metadata.source_vertex_count > 0
-        assert mesh.metadata.source_triangle_count > 0
-        assert len(mesh.metadata.source_bounds_m) == 6
 
 
 def test_low_vis_elbows_fall_back_to_natural_hang():

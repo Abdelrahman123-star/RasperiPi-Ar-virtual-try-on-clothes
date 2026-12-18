@@ -28,13 +28,7 @@ from tryon.body import (
     RIGHT_WRIST,
     BodyProfile,
 )
-from tryon.config import PROJECT_ROOT
 from tryon.garments.fitting import metadata_from_regions
-from tryon.garments.glb_loader import (
-    extract_glb_embedded_texture,
-    infer_glb_spec,
-    load_glb_garment,
-)
 from tryon.garments.mesh import (
     DEFAULT_CACHE_DIR,
     MAX_GARMENT_VERTICES,
@@ -59,7 +53,6 @@ from tryon.garments.skeleton import (
     BONE_SPINE,
     build_bind_joints,
 )
-from tryon.garments.textures import GarmentTexture
 
 log = logging.getLogger(__name__)
 
@@ -467,16 +460,7 @@ def generate_pants(spec: GarmentSpec, profile: BodyProfile) -> GarmentMesh:
 
 
 def generate_garment(spec: GarmentSpec, profile: BodyProfile) -> GarmentMesh:
-    """Load an optional .glb asset or dispatch to the procedural generator."""
-    if spec.mesh_file:
-        path = Path(spec.mesh_file)
-        if not path.is_absolute():
-            path = PROJECT_ROOT / path
-        if path.exists():
-            return load_glb_garment(path, spec, profile)
-        log.warning(
-            "Configured mesh_file %s not found; falling back to procedural %s", path, spec.garment_type
-        )
+    """Build the procedural garment that fits the spec."""
     if spec.garment_type in ("tshirt", "longsleeve", "hoodie", "jacket"):
         return generate_tshirt(spec, profile)
     if spec.garment_type in ("pants", "shorts"):
@@ -511,21 +495,3 @@ def load_or_generate_garment(
         cache_path,
     )
     return spec, mesh
-
-
-def load_or_generate_glb_garment(
-    glb_path: Path,
-    profile: BodyProfile,
-    cache_dir: Path | None = None,
-    texture_cache_dir: Path | None = None,
-) -> tuple[GarmentSpec, GarmentMesh, GarmentTexture | None]:
-    """Load any `.glb` file (auto-inferring spec if no YAML exists), caching mesh & embedded texture."""
-    spec = infer_glb_spec(glb_path)
-    c_dir = cache_dir or DEFAULT_CACHE_DIR
-    cache_path = c_dir / f"{cache_key(spec, profile)}.npz"
-    mesh = load_garment_cache(cache_path)
-    if mesh is None:
-        mesh = load_glb_garment(glb_path, spec, profile)
-        save_garment_cache(mesh, cache_path)
-    embedded_tex = extract_glb_embedded_texture(glb_path, cache_dir=texture_cache_dir)
-    return spec, mesh, embedded_tex

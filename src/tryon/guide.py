@@ -9,7 +9,6 @@ import math
 from collections import deque
 from enum import Enum
 
-import cv2
 import numpy as np
 
 from tryon.body import (
@@ -364,50 +363,3 @@ class GuidedSetup:
             left = calibrator.duration_s * (1.0 - calibrator.progress(now_s))
             return "Hold still", f"Measuring you... {max(math.ceil(left), 1)}"
         return guide.text(now_s)
-
-
-def darken(pixels: np.ndarray, keep: float, where: np.ndarray | slice = slice(None)) -> None:
-    """Darken a camera picture in place; on a transparent BGRA layer, lay translucent black instead."""
-    if pixels.shape[2] == 4:
-        pixels[where] = (0, 0, 0, round(255 * (1.0 - keep)))
-    else:
-        pixels[where] = (pixels[where] * keep).astype(np.uint8)
-
-
-class GuideBanner:
-    """Large centred text near the bottom of a copy of the (already mirrored) picture."""
-
-    def __init__(self) -> None:
-        self._canvas: np.ndarray | None = None
-
-    def apply(self, frame: np.ndarray, headline: str, detail: str = "") -> np.ndarray:
-        if not headline:
-            return frame
-        if self._canvas is None or self._canvas.shape != frame.shape:
-            self._canvas = np.empty_like(frame)
-        np.copyto(self._canvas, frame)
-        h, w = frame.shape[:2]
-        top = int(h * (0.80 if detail else 0.85))
-        band = self._canvas[top : int(h * 0.98)]
-        darken(band, 1 / 3)  # behind the text, so it reads on any background
-        self._line(headline, h * (0.885 if detail else 0.935), w / 450.0, 2)
-        if detail:
-            self._line(detail, h * 0.955, w / 900.0, 1)
-        return self._canvas
-
-    def _line(self, text: str, baseline: float, scale: float, thickness: int) -> None:
-        w = self._canvas.shape[1]
-        (tw, _), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, thickness)
-        if tw > 0.94 * w:
-            scale, tw = scale * 0.94 * w / tw, int(0.94 * w)
-        org = ((w - tw) // 2, int(baseline))
-        cv2.putText(
-            self._canvas,
-            text,
-            org,
-            cv2.FONT_HERSHEY_SIMPLEX,
-            scale,
-            (255, 255, 255, 255),
-            thickness,
-            cv2.LINE_AA,
-        )

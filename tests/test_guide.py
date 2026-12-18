@@ -7,7 +7,7 @@ import pytest
 
 from tryon.body import LEFT_HIP, LEFT_SHOULDER, RIGHT_HIP, RIGHT_SHOULDER
 from tryon.garments import default_body_profile
-from tryon.guide import Advice, DressGate, GuideBanner, PositionGuide, judge_position, torso_distance_m
+from tryon.guide import Advice, DressGate, PositionGuide, judge_position, torso_distance_m
 from tryon.reconstruct.preview import body_state
 
 SIZE = (640, 480)
@@ -93,14 +93,6 @@ def test_once_ready_short_glitches_are_ignored_but_leaving_resets():
     assert guide.ready
     _run(guide, None, t, 2.5)
     assert not guide.ready and guide.advice is Advice.NOBODY
-
-
-def test_banner_draws_only_when_there_is_text():
-    frame = np.full((480, 640, 3), 120, np.uint8)
-    banner = GuideBanner()
-    assert banner.apply(frame, "") is frame
-    shown = banner.apply(frame, "Step back", "Your head is out of the picture")
-    assert shown is not frame and (frame == 120).all() and (shown != 120).any()
 
 
 def test_clothes_fade_while_the_body_cannot_be_read():
