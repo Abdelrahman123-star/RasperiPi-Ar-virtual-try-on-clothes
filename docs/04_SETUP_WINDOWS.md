@@ -10,7 +10,7 @@ pip install -r requirements.txt -r requirements-dev.txt
 pip install -e .
 copy .env.example .env             # then fill in Supabase values (ANON key only)
 python scripts/download_models.py
-python scripts/check_env.py
+python scripts/check_pi.py
 python scripts/check_gl.py
 ```
 3. Webcam: the code tries Media Foundation (`cv2.CAP_MSMF`) first and falls back to DirectShow (`cv2.CAP_DSHOW`). On the HP ZBook webcam at 1280x720, MSMF measured 30.5 FPS / 1.1 s to open vs DirectShow 20.2 FPS / 2.6 s (D-025). Keep this inside `src/tryon/platform/`.

@@ -385,3 +385,9 @@ Known limit: a high-contrast print on the wearer's own top can leak through fain
 - Removing code does not make the Pi faster; the reason is a smaller, honest project. Recoverable from git history.
 - `requirements-pi.txt` is pinned to the Windows-tested versions; each has an aarch64 wheel except `moderngl`, which is built on the Pi.
 
+## D-086 Kinect on Linux through libfreenect (ctypes), 2026-12-18
+- The Kinect is the main camera on the Pi. The kernel driver `gspca_kinect` gives colour OR depth, so it cannot feed the depth features (arms in front, measured chest depth, distance).
+- `libfreenect_sync` gives both. It is called through ctypes (like the Windows reader), so no new Python dependency; only a system library (apt `libfreenect-dev` or built from source). AGENTS rule 6 is met because no Python package is added.
+- Depth format `REGISTERED` (millimetres, lined up with colour), halved to 240x320 to match the Windows reader. libfreenect pictures are not mirrored, so unlike the Windows reader nothing is flipped.
+- Risk: written from the header, never run on a real Kinect. Fallback: a USB webcam (`camera.source: 0`, `depth: false`).
+

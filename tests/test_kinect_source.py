@@ -40,9 +40,14 @@ def test_bgra_buffer_to_bgr_rejects_short_buffer() -> None:
         bgra_buffer_to_bgr(b"\x00" * 10, width=3, height=2)
 
 
+def _no_library():
+    raise RuntimeError("The Kinect needs the libfreenect library on Linux")
+
+
 def test_open_kinect_capture_non_windows_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("tryon.platform.is_windows", lambda: False)
-    with pytest.raises(RuntimeError, match="gspca_kinect"):
+    monkeypatch.setattr("tryon.platform.kinect_linux.load_library", _no_library)
+    with pytest.raises(RuntimeError, match="libfreenect"):
         open_kinect_capture(0)
 
 
@@ -92,3 +97,54 @@ def test_kinect_frames_are_unmirrored_like_a_webcam(monkeypatch: pytest.MonkeyPa
     assert ok and frame is not None
     assert frame[:, -1].min() == 255
     assert frame[:, :-1].max() == 0
+
+
+class _FakeFreenect:
+    """Stands in for libfreenect_sync.so: hands out a known picture through the same C-style calls."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.fail = fail
+        self.stopped = False
+        self.rgb = np.zeros((480, 640, 3), np.uint8)
+        self.rgb[:, :, 0] = 200  # red channel (the sensor delivers RGB)
+        self.depth = (np.arange(480 * 640, dtype=np.uint32) % 3000).astype(np.uint16).reshape(480, 640)
+        self.freenect_sync_get_video = self._call(self.rgb)
+        self.freenect_sync_get_depth = self._call(self.depth)
+
+    def _call(self, array: np.ndarray):
+        def get(data, stamp, index, fmt):
+            if self.fail:
+                return -1
+
+            data._obj.value = array.ctypes.data
+            return 0
+
+        return get
+
+    def freenect_sync_stop(self) -> None:
+        self.stopped = True
+
+
+def test_linux_kinect_gives_bgr_colour_and_half_size_depth() -> None:
+    from tryon.platform.kinect_linux import KinectV1LinuxCapture
+
+    lib = _FakeFreenect()
+    cap = KinectV1LinuxCapture(0, depth=True, lib=lib)
+    ok, frame = cap.read()
+    assert ok and frame.shape == (480, 640, 3)
+    assert frame[0, 0, 2] == 200 and frame[0, 0, 0] == 0  # RGB became BGR
+    depth = cap.read_depth()
+    assert depth.shape == (240, 320) and depth.dtype == np.uint16
+    assert depth[3, 5] == lib.depth[6, 10]  # every second pixel, same view
+    cap.release()
+    assert lib.stopped and not cap.isOpened()
+
+
+def test_linux_kinect_without_depth_gives_no_depth_and_a_dead_sensor_is_explained() -> None:
+    from tryon.platform.kinect_linux import KinectV1LinuxCapture
+
+    cap = KinectV1LinuxCapture(0, depth=False, lib=_FakeFreenect())
+    cap.read()
+    assert cap.read_depth() is None
+    with pytest.raises(RuntimeError, match="12 V"):
+        KinectV1LinuxCapture(0, lib=_FakeFreenect(fail=True))

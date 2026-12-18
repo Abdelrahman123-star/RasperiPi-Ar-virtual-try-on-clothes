@@ -1,11 +1,12 @@
 # Overrides for Raspberry Pi 5. Run: python -m tryon.app --profile pi
-# These numbers are starting values, NOT measured on a Pi yet: run scripts/check_pi.py first, then tune.
+# Kinect needs its own 12 V power adapter. These numbers are starting values, NOT measured on a Pi yet: run scripts/check_pi.py first, then tune.
 camera:
-  source: 0                # USB webcam or the Kinect as a plain camera. For a phone camera use "http://PHONE_IP:8080/video"
+  source: kinect           # Xbox 360 Kinect v1 through libfreenect (platform/kinect_linux.py). For a webcam use 0
   width: 640
   height: 480
   fps: 30
-  depth: false             # no Kinect depth reader on Linux (platform/kinect_win.py is Windows-only)
+  fov_horizontal_deg: 62   # Kinect v1 colour camera (nominal)
+  depth: true              # the Kinect depth sensor; set false if the Kinect only works as a colour camera
 pose:
   inference_width: 256     # lower = faster tracking, less exact. Try 192 if tracking is under 20 FPS
 segmentation:

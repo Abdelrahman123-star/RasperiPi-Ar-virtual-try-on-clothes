@@ -1,0 +1,5 @@
+# Lets a normal user open the Xbox 360 Kinect v1 (camera, audio and motor) without sudo.
+# Installed by scripts/install_pi.sh into /etc/udev/rules.d/. Vendor 045e = Microsoft.
+SUBSYSTEM=="usb", ATTRS{idVendor}=="045e", ATTRS{idProduct}=="02ae", MODE="0666"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="045e", ATTRS{idProduct}=="02ad", MODE="0666"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="045e", ATTRS{idProduct}=="02b0", MODE="0666"

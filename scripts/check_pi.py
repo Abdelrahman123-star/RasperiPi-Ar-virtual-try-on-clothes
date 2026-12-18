@@ -118,12 +118,21 @@ def check_opengl(cfg: dict) -> list[Result]:
 
 
 def check_camera(cfg: dict, source: str | None, seconds: float) -> tuple[list[Result], object]:
+    import numpy as np
+
     from tryon.camera import FrameSource
 
     cam = cfg["camera"]
     raw = source if source is not None else cam["source"]
     src: int | str = int(raw) if isinstance(raw, str) and raw.isdigit() else raw
-    fs = FrameSource(src, int(cam["width"]), int(cam["height"]), int(cam["fps"]), bool(cam["mirror"]))
+    fs = FrameSource(
+        src,
+        int(cam["width"]),
+        int(cam["height"]),
+        int(cam["fps"]),
+        bool(cam["mirror"]),
+        depth=bool(cam.get("depth", False)),
+    )
     try:
         fs.start()
     except Exception as exc:  # noqa: BLE001
@@ -138,12 +147,26 @@ def check_camera(cfg: dict, source: str | None, seconds: float) -> tuple[list[Re
             last = item[1]
             first = first if first is not None else last
         time.sleep(0.005)
+    depth = fs.latest_depth()
     fs.stop()
     if last is None:
         return [(FAIL, f"camera {src!r} opened but gave no picture in {seconds:.0f} s")], None
     fps = count / seconds
     h, w = last.shape[:2]
     out = [(OK if fps >= 20 else WARN, f"camera {src!r}: {w} x {h}, {fps:.0f} FPS")]
+    if cam.get("depth", False):
+        if depth is None:
+            out.append(
+                (WARN, "depth is on in the config but no depth picture came: check the Kinect 12 V adapter")
+            )
+        else:
+            seen = 100 * np.count_nonzero(depth[::4, ::4]) / depth[::4, ::4].size
+            out.append(
+                (
+                    OK if seen > 10 else WARN,
+                    f"Kinect depth {depth.shape[1]} x {depth.shape[0]}, readings on {seen:.0f}% of pixels",
+                )
+            )
     if fps < 20:
         out.append((WARN, "the camera is slow: try a lower resolution in config/pi.yaml or a USB 3 port"))
     return out, last

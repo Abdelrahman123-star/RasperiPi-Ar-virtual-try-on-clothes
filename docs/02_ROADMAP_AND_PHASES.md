@@ -4,7 +4,7 @@ Estimated total: about 14-16 weeks for one developer using the agent. Do NOT ski
 
 ## Phase 0 — Environment and probes (3-4 days)
 - Create `.venv` on the Windows 11 laptop, install deps, and pin working laptop versions in `requirements.txt` (Pi versions will be verified and pinned in Phase 7; see `docs/DECISIONS.md` D-003).
-- Run `scripts/check_env.py`, `scripts/check_gl.py`, and `scripts/download_models.py` on the laptop.
+- Run `scripts/check_pi.py`, `scripts/check_gl.py`, and `scripts/download_models.py` on the laptop.
 - Run `scripts/benchmark_pose.py` on the laptop using the built-in webcam (`--source 0`).
 DoD: Laptop environment, OpenGL probe, and webcam pose benchmark run cleanly; measured numbers and laptop GL/Python versions are recorded in `docs/PROGRESS.md`; quality gate (`ruff`, `pytest`) passes; Pi performance budget remains a design constraint while Pi hardware testing is deferred to Phase 7.
 

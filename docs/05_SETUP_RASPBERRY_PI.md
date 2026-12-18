@@ -5,11 +5,12 @@
 - ACTIVE COOLING is strongly recommended (the official Active Cooler is cheap). Sustained CPU load will otherwise throttle and the FPS will drop. Check with `vcgencmd measure_temp` and `vcgencmd get_throttled`.
 - Fast storage (good microSD, or NVMe if available).
 
-## Camera options with ZERO budget (choose one; code supports all via `camera.source`)
-1. **Phone as IP camera** (recommended for now): install an "IP Webcam"-style Android app (or an RTSP camera app) and set `camera.source: "http://PHONE_IP:8080/video"` (or the RTSP URL) in `config/local.yaml`. Phone and Pi on the same Wi-Fi. Expect some added latency (about 100-300 ms); keep resolution at 640x480 and measure.
-2. **Any old USB webcam** (friends, university lab, old laptop). It works the same as the laptop webcam: `camera.source: 0`. Wide field of view is best so the whole body fits at 1.5-2 m.
-3. **Video file** for development: `camera.source: "assets/test_videos/walk.mp4"`. Use this for Phase 0 benchmarks so you can test the Pi before you have any camera.
-Note: the laptop's built-in camera cannot be used by the Pi.
+## Camera: the Xbox 360 Kinect v1 (main camera)
+- **Power:** the Kinect needs its own 12 V adapter (the Xbox 360 one with the USB cable). USB power from the Pi alone is not enough. Plug it into a Pi USB port (the blue USB 3 ports are fine).
+- **Driver:** `platform/kinect_linux.py` uses the `libfreenect` library (colour + depth together). Linux's built-in `gspca_kinect` driver gives colour OR depth, never both, and blocks libfreenect, so `install_pi.sh` blacklists it and installs `deploy/51-kinect.rules` (permission to open the device without sudo).
+- **If `libfreenect-dev` is not in apt** on your Pi OS: build it from source (`git clone https://github.com/OpenKinect/libfreenect`, then `cmake -S . -B build && cmake --build build && sudo cmake --install build && sudo ldconfig`; it needs `cmake libusb-1.0-0-dev`). The mirror loads `libfreenect_sync.so`.
+- **Status:** written from the library's header, tested only with a stand-in library on Windows. **Never run on a real Kinect.** `python scripts/check_pi.py` shows whether colour and depth arrive (and the % of depth pixels with a reading). If the Kinect fails, set `camera.source: 0` and `camera.depth: false` in `config/local.yaml` to use any USB webcam.
+- Other cameras still work: a USB webcam (`camera.source: 0`), a phone as IP camera (`"http://PHONE_IP:8080/video"`), or a video file for tests.
 
 ## Install (one command)
 1. Raspberry Pi OS **64-bit**, updated: `sudo apt update && sudo apt full-upgrade -y`.
@@ -35,7 +36,7 @@ Use git: `git pull` on the Pi. Never edit code on the Pi directly. Keep `.env` o
 sudo apt install -y build-essential python3-dev libgl-dev libegl-dev
 ```
 - **Python version:** use 3.12 (`uv venv --python 3.12 .venv`). The pinned `numpy` 2.5.5 has no wheel for 3.11, and the project does not allow 3.13.
-- **Camera:** the Kinect depth reader is Windows-only. On the Pi the automatic measuring and arm occlusion fall back to the colour-only methods. Using the Kinect's colour picture through Linux's `gspca_kinect` driver is untested.
+- **Camera:** the Kinect has a Linux reader now (libfreenect, see above), untested on hardware. Without depth the automatic measuring and arm occlusion fall back to the colour-only methods.
 - **Autostart:** `deploy/run_mirror.sh` (restarts after a crash) and `deploy/tryon-mirror.desktop`. Untested; whether the Pi's desktop reads `~/.config/autostart` must be checked on the device.
 - **Shaders:** all 5 compile as GLSL 1.40 on an OpenGL 3.1 context on the laptop (2026-12-18). Mesa/V3D on the Pi is still untested.
 - **Speed:** unknown. No Pi number exists for pose, rendering or the new features.

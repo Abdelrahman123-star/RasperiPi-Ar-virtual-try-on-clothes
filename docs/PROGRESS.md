@@ -409,3 +409,8 @@ Built 14 front/back test folders from scratch in a scratch directory (no code ch
 - **NOT verified (needs the Pi):** install script, `moderngl` build, Mesa/V3D shaders, camera, FPS, temperature readings, autostart. No Pi speed numbers exist.
 - **Known limit:** no Kinect depth on Linux, so on the Pi the arms-in-front and depth measuring fall back to the colour-only methods.
 
+## 2026-12-18: Kinect on the Pi + file cleanup (D-086)
+- **Kinect on Linux:** new `platform/kinect_linux.py` (libfreenect_sync through ctypes, no new Python package): BGR colour + 240x320 millimetre depth like the Windows reader. `config/pi.yaml` now uses `source: kinect`, `depth: true`, fov 62. `install_pi.sh` installs `libfreenect-dev`, `deploy/51-kinect.rules` and blacklists `gspca_kinect`. `check_pi.py` also checks the depth picture.
+- **Verified:** 2 new unit tests with a stand-in library (colour order, half-size depth, release, error text). **NOT verified: any real Kinect on Linux, the libfreenect function signatures against the real header at runtime, the 12 V power, FPS with colour + depth.**
+- **Removed:** docs/media pictures, `.agent/`, `GEMINI.md`, `PROMPTS.md`, `.antigravityignore`, the Blender guide, the empty `assets/` folders, `scripts/check_env.py`. Moved 12 old plan/report documents to `docs/archive/`.
+

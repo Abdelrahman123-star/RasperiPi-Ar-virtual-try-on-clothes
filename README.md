@@ -3,7 +3,7 @@
 Real-time AR try-on: camera -> body tracking -> 3D garments from your Supabase wardrobe, on a Windows laptop first, then on a Raspberry Pi 5 connected to a TV.
 
 ## Map
-- `AGENTS.md` / `GEMINI.md` — mission + non-negotiable rules (always active)
+- `AGENTS.md` — mission + non-negotiable rules (always active)
 - `.agents/rules/` — detailed rules (style, performance budget, geometry, security, testing, garments)
 - `.agents/workflows/` — repeatable procedures
 - `docs/` — brief, architecture, roadmap, setup guides, algorithms, risks, references, progress log; `docs/14_PHONE_TO_MIRROR.md` = how phone-app clothes reach the mirror
@@ -16,7 +16,7 @@ Real-time AR try-on: camera -> body tracking -> 3D garments from your Supabase w
 ```powershell
 py -3.12 -m venv .venv ; .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt -r requirements-dev.txt ; pip install -e .
-python scripts/download_models.py ; python scripts/check_env.py ; python scripts/check_gl.py
+python scripts/download_models.py ; python scripts/check_pi.py ; python scripts/check_gl.py
 pytest -q
 ```
 Full guides: `docs/04_SETUP_WINDOWS.md`, `docs/05_SETUP_RASPBERRY_PI.md`.
@@ -37,7 +37,7 @@ bash scripts/install_pi.sh          # packages, Python 3.12, model, then the sel
 .venv/bin/python scripts/check_pi.py
 .venv/bin/python -m tryon.app --profile pi
 ```
-Details, limits (no Kinect depth on Linux) and what is not measured yet: `docs/05_SETUP_RASPBERRY_PI.md`.
+The Kinect v1 is the main camera (needs its 12 V adapter). Details and what is not measured yet: `docs/05_SETUP_RASPBERRY_PI.md`.
 
 ## Add your own clothes (two photos)
 1. Make a folder in `data/wardrobe_inputs/` with the clothes type in its name: `tshirt_005`, `sweatshirt_002`, `pants_002`.
