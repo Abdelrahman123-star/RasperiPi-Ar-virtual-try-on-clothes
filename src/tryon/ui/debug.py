@@ -90,7 +90,6 @@ class DebugInput:
     front_mask: bool = False
     render_fps: float = 60.0
     # phone
-    wardrobe_status: str = "offline"
     photo_status: str = "not started"
     logs: tuple[str, ...] = ()
 
@@ -299,15 +298,11 @@ def _screen(i: DebugInput) -> Check:
 
 
 def _phone(i: DebugInput) -> Check:
-    lines = [("Wardrobe sync", i.wardrobe_status), ("Phone photos", i.photo_status)]
+    lines = [("Phone photos", i.photo_status)]
     level, summary = OK, f"{i.photo_status}"
-    if (
-        "offline" in i.wardrobe_status
-        or "offline" in i.photo_status.lower()
-        or "cannot" in i.photo_status.lower()
-    ):
+    if "offline" in i.photo_status.lower() or "cannot" in i.photo_status.lower():
         level, summary = WARN, f"Phone clothes cannot be fetched: {i.photo_status}"
-    return Check("phone", "Phone sync", "wardrobe/photos.py, wardrobe/sync.py", level, summary, tuple(lines))
+    return Check("phone", "Phone sync", "wardrobe/photos.py", level, summary, tuple(lines))
 
 
 def _warnings(i: DebugInput) -> Check:

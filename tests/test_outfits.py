@@ -150,11 +150,10 @@ def test_named_outfits_file_must_exist(wardrobe: Path) -> None:
         load_halo_outfits(wardrobe, wardrobe / "nope.json")
 
 
-def test_outfits_flag_needs_gl_and_excludes_halo_garment(tmp_path: Path) -> None:
-    with pytest.raises(SystemExit):
-        app_main(["--mode", "cv2", "--outfits"])
-    with pytest.raises(SystemExit):
-        app_main(["--outfits", "--halo-garment", str(tmp_path)])
+def test_removed_options_and_missing_outfits_file_are_refused(tmp_path: Path) -> None:
+    for old_option in (["--mode", "cv2"], ["--demo"], ["--halo-garment", str(tmp_path)]):
+        with pytest.raises(SystemExit):
+            app_main(old_option)
     with pytest.raises(SystemExit):
         app_main(["--outfits", str(tmp_path / "missing.json")])
 

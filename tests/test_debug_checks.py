@@ -14,7 +14,6 @@ def good(**changes) -> DebugInput:
         "worn": ("tshirt_a", "jeans_a"),
         "draw_stats": {"tshirt": (500, 3)},
         "profile_origin": "measured",
-        "wardrobe_status": "online",
         "photo_status": "ok, checked 12:00:00",
         "profile": (("Chest half width", 0.17, True),),
     }
