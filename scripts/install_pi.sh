@@ -30,9 +30,19 @@ sudo modprobe -r gspca_kinect 2>/dev/null || true
 echo "== 5/6 body tracking model"
 .venv/bin/python scripts/download_models.py
 
-echo "== 6/6 self-test"
+echo "== 6/6 .env and self-test"
+if [ ! -f .env ]; then
+    cp .env.example .env
+    chmod 600 .env
+    echo "Created .env from the example. Open it and fill in the 4 lines (see below)."
+fi
+echo "self-test:"
 .venv/bin/python scripts/check_pi.py || true
 
 echo
-echo "Next: put your phone-app login in .env (SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_EMAIL, SUPABASE_PASSWORD),"
-echo "plug in the Kinect (with its 12 V power adapter), then run:  .venv/bin/python scripts/check_pi.py   and   bash deploy/run_mirror.sh"
+echo "Next steps:"
+echo "  1. nano .env     fill in SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_EMAIL, SUPABASE_PASSWORD (same login as the phone app)"
+echo "  2. plug in the Kinect with its 12 V power adapter"
+echo "  3. .venv/bin/python scripts/check_pi.py     (all lines OK or understood WARN)"
+echo "  4. bash deploy/run_mirror.sh                (the mirror on the TV)"
+echo "  5. bash scripts/install_autostart.sh        (only when step 4 works)"

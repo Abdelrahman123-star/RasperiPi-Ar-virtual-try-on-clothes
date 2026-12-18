@@ -37,7 +37,7 @@ sudo apt install -y build-essential python3-dev libgl-dev libegl-dev
 ```
 - **Python version:** use 3.12 (`uv venv --python 3.12 .venv`). The pinned `numpy` 2.5.5 has no wheel for 3.11, and the project does not allow 3.13.
 - **Camera:** the Kinect has a Linux reader now (libfreenect, see above), untested on hardware. Without depth the automatic measuring and arm occlusion fall back to the colour-only methods.
-- **Autostart:** `deploy/run_mirror.sh` (restarts after a crash) and `deploy/tryon-mirror.desktop`. Untested; whether the Pi's desktop reads `~/.config/autostart` must be checked on the device.
+- **Autostart:** `scripts/install_autostart.sh` (on) / `--remove` (off) with `deploy/run_mirror.sh` (restarts after a crash, one copy only, log in `data/debug/mirror.log`). Untested: the first cold boot decides whether this Pi OS desktop reads `~/.config/autostart` or labwc's file (both are filled in).
 - **Shaders:** all 5 compile as GLSL 1.40 on an OpenGL 3.1 context on the laptop (2026-12-18). Mesa/V3D on the Pi is still untested.
 - **Speed:** unknown. No Pi number exists for pose, rendering or the new features.
 
