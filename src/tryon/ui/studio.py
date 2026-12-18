@@ -19,6 +19,7 @@ import numpy as np
 from tryon.body import BodyState
 from tryon.garments.halo_loader import read_item_status
 from tryon.ui.cursor import Dwell, HandCursor
+from tryon.ui.debug import Check
 from tryon.ui.draw import Painter, draw_live
 from tryon.ui.screens import Item, Model, Widget, build, hit, pages_for
 
@@ -60,6 +61,7 @@ class Tick:
     worn: tuple[Path, ...]
     info: tuple[tuple[str, str], ...]
     toast: str = ""
+    checks: tuple[Check, ...] = ()
 
 
 class StudioUI:
@@ -76,6 +78,7 @@ class StudioUI:
         self._open = ""  # menu opened by the person; "" = whatever the situation calls for
         self._demo_error = False
         self._tab = "Tops"
+        self._dbg_sel = ""
         self._page = 0
         self._editing = False
         self._new: list[str] = []
@@ -134,8 +137,8 @@ class StudioUI:
         return (folder, *kept)
 
     def _decide_screen(self, t: Tick) -> str:
-        if self._open == "settings":
-            return "settings"
+        if self._open in ("settings", "debug"):
+            return self._open
         if self._demo_error or t.frame_age_s > CAMERA_LOST_S:
             return "error"
         if t.nobody:
@@ -184,6 +187,7 @@ class StudioUI:
         if screen == "settings":
             info = t.info
             options = (
+                ("open:debug", "Debug: where is the problem?", ""),
                 ("opt:view", "Camera view", self.camera_view),
                 ("opt:shape", "Screen shape", self.shape),
                 ("opt:hold", "Hold to press", f"{self._dwell.hold_s:g} s"),
@@ -203,6 +207,8 @@ class StudioUI:
             editing=self._editing and screen == "saved",
             info=info,
             options=options,
+            checks=t.checks if screen == "debug" else (),
+            debug_sel=self._dbg_sel,
             toast=t.toast or (self._toast if t.now_s < self._toast_until else ""),
         )
 
@@ -282,6 +288,10 @@ class StudioUI:
                 self._open_tab("Tops", t.worn)
         elif kind == "close":
             self._open = ""
+        elif kind == "dbg":
+            self._dbg_sel = arg
+        elif kind == "save_report":
+            return ("report", None)
         elif kind == "tab":
             self._open_tab(arg, t.worn)
         elif kind == "change":

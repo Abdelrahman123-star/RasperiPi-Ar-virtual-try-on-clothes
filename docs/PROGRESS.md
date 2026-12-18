@@ -395,3 +395,8 @@ Built 14 front/back test folders from scratch in a scratch directory (no code ch
 - Fixed the collar sitting low and flat on the Kinect (D-083).
 - Replayed the 6 saved snapshots: bare shoulder score 19-39% before, 7-24% after (mean 30.5% -> 13.5%); coverage unchanged.
 - Open: a small wedge of the worn shirt can still show on one side of the neck. Not yet tested live.
+
+## 2026-12-18: Debug screen (Settings -> Debug)
+- 10 stage checks with plain-words "likely problem", per-stage numbers and files to open, recent warnings with the file that said them, and a saved text report (D-084).
+- Verified: ruff clean, pytest green; real app run on a blank video with scripted clicks (Settings -> Debug -> pick stage -> Save report), wide and tall, report file read back.
+- Not verified: with a real person and the Kinect (the checks for tracking, depth and hidden hips are unit-tested only).

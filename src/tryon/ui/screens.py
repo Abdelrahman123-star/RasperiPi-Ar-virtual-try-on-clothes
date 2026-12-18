@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from tryon.ui.debug import Check, headline
+
 PER_PAGE = 4
 
 
@@ -29,7 +31,8 @@ class Widget:
     action: str = ""  # non-empty: can be pressed
     style: str = ""  # button: "" or "accent"; text: "title", "body", "muted"
     images: tuple[str, ...] = ()
-    value: float = 0.0  # bar: 0..1
+    value: float = 0.0  # bar: 0..1; row: 1 = selected
+    detail: str = ""  # row: second line
 
 
 @dataclass(frozen=True)
@@ -50,6 +53,8 @@ class Model:
     options: tuple[tuple[str, str, str], ...] = ()  # (action, label, value)
     toast: str = ""
     extra: tuple[str, ...] = field(default=())
+    checks: tuple[Check, ...] = ()
+    debug_sel: str = ""
 
 
 def pages_for(count: int) -> int:
@@ -244,6 +249,8 @@ def build(m: Model, w: int, h: int) -> list[Widget]:
             text = f"{label}:  {value}" if value else label
             button((x + pad, top, pw - 2 * pad, row - s(7)), text, action)
             top += row
+    elif screen == "debug":
+        _debug(m, w, h, s, out)
     elif screen == "error":
         out.append(Widget("shade", (0, 0, w, h)))
         cw, ch = min(s(640), w - 2 * pad), s(330)
@@ -272,8 +279,81 @@ def build(m: Model, w: int, h: int) -> list[Widget]:
         button((x + (cw - bw) // 2, y + ch - pad - s(68), bw, s(68)), "Settings", "open:settings", "accent")
     if m.toast:
         tw = min(s(520), w - 2 * pad)
-        out.append(Widget("toast", ((w - tw) // 2, s(12), tw, s(50)), m.toast))
+        ty = h - s(66) if screen == "debug" else s(12)  # not over the debug buttons
+        out.append(Widget("toast", ((w - tw) // 2, ty, tw, s(50)), m.toast))
     return out
+
+
+def _debug(m: Model, w: int, h: int, s, out: list[Widget]) -> None:  # noqa: ANN001
+    """Stage list on one side, the chosen stage's numbers on the other."""
+    pad = s(22)
+    x, y, pw, ph = pad, pad, w - 2 * pad, h - 2 * pad
+    out.append(Widget("panel", (x, y, pw, ph)))
+    out.append(Widget("text", (x + pad, y + pad, s(150), s(52)), "Debug", style="title"))
+    bw, bh = s(130), s(52)
+    out.append(Widget("button", (x + pw - pad - bw, y + pad, bw, bh), "Back", "open:settings"))
+    out.append(
+        Widget(
+            "button",
+            (x + pw - pad - 2 * bw - s(30), y + pad, bw + s(18), bh),
+            "Save report",
+            "save_report",
+            "accent",
+        )
+    )
+    level, text = headline(m.checks)
+    top = y + pad + bh + s(12)
+    out.append(Widget("row", (x + pad, top, pw - 2 * pad, s(56)), "Likely problem", "", level, detail=text))
+    top += s(56) + s(12)
+    bottom = y + ph - pad
+    n = max(len(m.checks), 1)
+    gap = s(6)
+    sel = next((c for c in m.checks if c.key == m.debug_sel), None)
+    if sel is None:
+        sel = next((c for c in m.checks if c.level != "ok"), m.checks[0] if m.checks else None)
+    if w >= h:
+        lw = round((pw - 2 * pad) * 0.42)
+        list_rect = (x + pad, top, lw, bottom - top)
+        det = (x + pad + lw + s(14), top, pw - 2 * pad - lw - s(14), bottom - top)
+    else:
+        lh = round((bottom - top) * 0.47)
+        list_rect = (x + pad, top, pw - 2 * pad, lh)
+        det = (x + pad, top + lh + s(12), pw - 2 * pad, bottom - top - lh - s(12))
+    row_h = min(s(64), (list_rect[3] - gap * (n - 1)) // n)
+    for i, c in enumerate(m.checks):
+        out.append(
+            Widget(
+                "row",
+                (list_rect[0], list_rect[1] + i * (row_h + gap), list_rect[2], row_h),
+                f"{i + 1}. {c.title}",
+                f"dbg:{c.key}",
+                c.level,
+                value=1.0 if sel is not None and c.key == sel.key else 0.0,
+                detail=c.summary if w >= h else "",  # a tall window has no room for a second line
+            )
+        )
+    if sel is None:
+        return
+    dx, dy, dw, dh = det
+    out.append(Widget("inner", det))
+    out.append(Widget("text", (dx + pad, dy + s(10), dw - 2 * pad, s(40)), sel.title, style="title"))
+    out.append(Widget("text", (dx + pad, dy + s(50), dw - 2 * pad, s(24)), f"Files: {sel.code}", style="key"))
+    ly = dy + s(86)
+    if w < h:
+        out.append(Widget("text", (dx + pad, ly, dw - 2 * pad, s(30)), sel.summary, style="key"))
+        ly += s(38)
+    lines = list(sel.lines)
+    room = dy + dh - s(10) - ly
+    lh_ = max(min(s(30), room // max(len(lines), 1)), s(14))
+    for key, value in lines[: max(room // lh_, 1)]:
+        if key:
+            out.append(Widget("text", (dx + pad, ly, dw // 2 - pad, lh_), key, style="key"))
+            out.append(
+                Widget("text", (dx + dw // 2 - s(20), ly, dw // 2 + s(20) - pad, lh_), value, style="value")
+            )
+        else:
+            out.append(Widget("text", (dx + pad, ly, dw - 2 * pad, lh_), value, style="key"))
+        ly += lh_
 
 
 def hit(widgets: list[Widget], x: float, y: float) -> str | None:

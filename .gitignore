@@ -19,3 +19,5 @@ data/wardrobe_inputs/
 data/captures/
 # Blender auto-backups
 *.blend1
+data/debug/
+data/saved_outfits.json

@@ -15,6 +15,7 @@ import logging
 import os
 import shutil
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -159,6 +160,7 @@ class PhotoSyncWorker:
         self._interval_s = interval_s
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="phone-photo-sync", daemon=True)
+        self.status = "starting"  # read by the debug screen
 
     def start(self) -> None:
         self._thread.start()
@@ -171,9 +173,15 @@ class PhotoSyncWorker:
         was_offline = False
         while not self._stop.is_set():
             try:
-                self._sync.sync_once()
+                changed = self._sync.sync_once()
+                self.status = f"ok, checked {time.strftime('%H:%M:%S')}" + (
+                    f" ({changed} changed)" if changed else ""
+                )
                 was_offline = False
             except Exception as exc:  # noqa: BLE001 - offline is normal; keep the clothes we have
+                self.status = (
+                    f"cannot reach the phone data at {time.strftime('%H:%M:%S')}: {type(exc).__name__}"
+                )
                 if not was_offline:
                     log.warning("Cannot reach Supabase for phone photos, using the clothes on disk: %s", exc)
                 was_offline = True

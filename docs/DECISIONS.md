@@ -373,3 +373,8 @@ Known limit: a high-contrast print on the wearer's own top can leak through fain
 - The fixed 6.5 cm neck ceiling (added for the webcam) squashed the collar back down after `_raise_shoulders` had lifted it to the depth-measured shoulders (5-6.6 cm + ease), leaving a flat top away from the neck.
 - With `shoulder_rise_m` measured, the ceiling is shoulder top + 5 cm. Without it (webcam) nothing changes.
 - Each shoulder is lifted separately, because a shirt photographed tilted has one shoulder ~3 cm lower.
+
+## D-084 Debug screen: one check per pipeline stage, 2026-12-18
+- Settings -> Debug lists 10 stages in the order the data flows (camera, tracking, position, measuring, wardrobe, outfit, drawing, screen, phone sync, warnings). The first red stage is where the problem starts; later ones are results of it.
+- Each stage names the files to open. `Save report` writes data/debug/report_<time>.txt (git-ignored, no photos, key-like text masked).
+- Checks are pure functions of a `DebugInput` (`ui/debug.py`), filled twice a second and only while Settings/Debug is open, so the live loop pays nothing otherwise.

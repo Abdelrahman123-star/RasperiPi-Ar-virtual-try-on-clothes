@@ -24,6 +24,7 @@ ACCENT = (232, 180, 176, 255)
 ON_ACCENT = (59, 23, 20, 255)
 TEXT = (245, 242, 239, 255)
 MUTED = (172, 169, 176, 255)
+LEVEL = {"ok": (110, 200, 130, 255), "warn": (240, 190, 80, 255), "bad": (235, 90, 90, 255)}
 
 _TEXT_STYLES = {  # style: (size as a share of the box height, color, horizontal align)
     "brand": (0.95, TEXT, "center"),
@@ -79,6 +80,11 @@ class Painter:
         length = d.textlength(text, font=font)
         if length > w > 0:
             font = self._font(int(size * w / length))
+            if font.size < 0.62 * size:  # too long even when small: cut it
+                font = self._font(int(0.62 * size))
+                while text and d.textlength(text + "...", font=font) > w:
+                    text = text[:-1]
+                text += "..."
         ax, anchor = {"center": (x + w / 2, "mm"), "left": (x, "lm"), "right": (x + w, "rm")}[align]
         d.text((ax, y + h / 2), text, font=font, fill=color, anchor=anchor)
 
@@ -134,6 +140,27 @@ class Painter:
                     min(label_h * 0.7, rw / 8),
                     TEXT,
                 )
+            elif wd.kind == "inner":
+                d.rounded_rectangle(box, radius=min(radius, 20), fill=BUTTON, outline=BORDER)
+            elif wd.kind == "row":
+                color = LEVEL.get(wd.style, MUTED)
+                picked = wd.value > 0
+                d.rounded_rectangle(
+                    box,
+                    radius=min(radius, 16),
+                    fill=BUTTON,
+                    outline=color if picked or not wd.action else BORDER,
+                    width=3 if picked or not wd.action else 1,
+                )
+                r = max(rh // 7, 5)
+                d.ellipse((x + rh // 3 - r, y + rh // 2 - r, x + rh // 3 + r, y + rh // 2 + r), fill=color)
+                tx = x + rh * 2 // 3 + r
+                width = rw - (tx - x) - 10
+                if wd.detail:
+                    self._text(d, (tx, y + rh * 0.08, width, rh * 0.42), wd.text, rh * 0.32, TEXT, "left")
+                    self._text(d, (tx, y + rh * 0.50, width, rh * 0.40), wd.detail, rh * 0.26, MUTED, "left")
+                else:  # no room for a second line
+                    self._text(d, (tx, y, width, rh), wd.text, rh * 0.5, TEXT, "left")
             elif wd.kind == "image":
                 self._images(canvas, wd.rect, wd.images)
             elif wd.kind == "bar":

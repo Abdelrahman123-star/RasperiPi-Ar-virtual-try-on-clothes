@@ -23,6 +23,12 @@ import cv2
 import numpy as np
 
 from tryon.body import (
+    LEFT_HIP,
+    LEFT_KNEE,
+    LEFT_SHOULDER,
+    RIGHT_HIP,
+    RIGHT_KNEE,
+    RIGHT_SHOULDER,
     SKELETON_EDGES,
     BodyCalibrator,
     BodyProfile,
@@ -50,10 +56,10 @@ from tryon.garments import (
     texture_spec_from_item,
 )
 from tryon.garments.halo_loader import HaloGarmentError, layer_outfit, load_halo_garment
-from tryon.garments.halo_outfits import HaloOutfit, HaloWardrobe, scan_halo_wardrobe
+from tryon.garments.halo_outfits import HaloOutfit, HaloWardrobe, scan_halo_wardrobe, usable_item
 from tryon.garments.input_watcher import WardrobeInputWatcher
 from tryon.gestures import Countdown, HandButtons
-from tryon.guide import Advice, DressGate, GuideBanner, GuidedSetup, PositionGuide
+from tryon.guide import Advice, DressGate, GuideBanner, GuidedSetup, PositionGuide, turn_deg
 from tryon.guide_overlay import ScreenNotice, draw_hints
 from tryon.inference import InferenceWorker
 from tryon.pose import PoseTracker, create_pose_tracker
@@ -62,6 +68,7 @@ from tryon.reconstruct.report import notice_line
 from tryon.render import ModernGLRenderer, create_renderer
 from tryon.render.occlusion import arm_front_mask
 from tryon.segmentation import create_segmentation_pipeline
+from tryon.ui.debug import DebugInput, LogRing, diagnose, write_report
 from tryon.ui.studio import StudioUI, Tick, depth_picture
 from tryon.wardrobe import (
     WardrobeItem,
@@ -485,6 +492,144 @@ def _settings_info(
     )
 
 
+_JOINTS_SEEN = (
+    (LEFT_SHOULDER, "left shoulder"),
+    (RIGHT_SHOULDER, "right shoulder"),
+    (LEFT_HIP, "left hip"),
+    (RIGHT_HIP, "right hip"),
+)
+_LEGS_SEEN = ((LEFT_KNEE, "left knee"), (RIGHT_KNEE, "right knee"))
+_PROFILE_ROWS = (
+    ("Shoulder width", "shoulder_width_m", False),
+    ("Torso length", "torso_length_m", False),
+    ("Chest half width", "chest_half_width_m", True),
+    ("Chest half depth", "chest_half_depth_m", True),
+    ("Waist half width", "waist_half_width_m", True),
+    ("Hip half width", "hip_half_width_m", True),
+    ("Neck width", "neck_width_m", True),
+    ("Upper arm radius", "upper_arm_radius_m", True),
+    ("Shoulder top above joint", "shoulder_rise_m", True),
+)
+
+
+def _wardrobe_problems() -> tuple[tuple[str, str], ...]:
+    """Photo folders that cannot be worn, and why (reads the disk: call on changes only)."""
+    names = {
+        p.name
+        for root in (WARDROBE_DIR, WARDROBE_INPUTS_DIR)
+        if root.is_dir()
+        for p in root.iterdir()
+        if p.is_dir()
+    }
+    found = []
+    for name in sorted(names):
+        category, reason = usable_item(WARDROBE_DIR / name)
+        if category is None:
+            found.append((name, reason))
+    return tuple(found)
+
+
+def _collect_debug(
+    *,
+    cfg: dict[str, Any],
+    frame_source: FrameSource,
+    frame_size: tuple[int, int] | None,
+    depth_mm: np.ndarray | None,
+    camera_fps: float,
+    frame_age_s: float,
+    raw_state: BodyState | None,
+    pose: tuple[float, float, float],
+    guide: PositionGuide,
+    setup: GuidedSetup,
+    calibrator: BodyCalibrator,
+    profile: BodyProfile,
+    profile_origin: str,
+    wardrobe: HaloWardrobe | None,
+    skipped: tuple[tuple[str, str], ...],
+    building: bool,
+    worn: list[Path] | None,
+    loading: bool,
+    renderer: ModernGLRenderer,
+    dress_alpha: float,
+    frames: tuple[int, int, int],
+    render_fps: float,
+    wardrobe_status: str,
+    photo_status: str,
+    logs: tuple[str, ...],
+    front_mask: bool,
+) -> DebugInput:
+    pose_fps, p50, p95 = pose
+    total, no_body, fading = frames
+    worn_names = tuple(p.name for p in worn or ())
+    bottoms = {p.name for p in wardrobe.bottoms} if wardrobe is not None else set()
+    watch = _JOINTS_SEEN + (_LEGS_SEEN if bottoms & set(worn_names) else ())
+    low: tuple[str, ...] = ()
+    if raw_state is not None:
+        low = tuple(label for idx, label in watch if raw_state.visibility[idx] < 0.5)
+    valid = None
+    if depth_mm is not None:
+        sample = depth_mm[::4, ::4]
+        valid = 100.0 * np.count_nonzero(sample) / max(sample.size, 1)
+    fields = tuple(
+        (
+            label,
+            float(getattr(profile, key)),
+            float(getattr(profile, key)) > 0 if depth_only else profile_origin in ("measured", "saved"),
+        )
+        for label, key, depth_only in _PROFILE_ROWS
+    )
+    advice = guide.advice
+    return DebugInput(
+        camera_label=_camera_label(frame_source.source),
+        frame_size=frame_size,
+        camera_fps=camera_fps,
+        frame_age_s=frame_age_s,
+        mirrored=frame_source.mirror,
+        depth_expected=bool(cfg["camera"].get("depth", False)),
+        depth_valid_pct=valid,
+        person=raw_state is not None,
+        confidence=raw_state.tracking_confidence if raw_state is not None else 0.0,
+        pose_fps=pose_fps,
+        pose_p50_ms=p50,
+        pose_p95_ms=p95,
+        low_joints=low,
+        facing_front=raw_state.facing_front if raw_state is not None else False,
+        turn_deg=turn_deg(raw_state) if raw_state is not None else 0.0,
+        distance_m=raw_state.depth_m if raw_state is not None else None,
+        advice=advice.name,
+        advice_text=advice.value[0] + (f" ({advice.value[1]})" if advice.value[1] else ""),
+        guide_ready=guide.ready,
+        hide_without_hips=bool(cfg.get("guide", {}).get("dress_only_with_hips", False)),
+        setup_step=setup.step.value,
+        dressed=setup.dressed,
+        estimated=setup.estimated,
+        measuring=calibrator.active,
+        profile_origin=profile_origin,
+        profile=fields,
+        halo_mode=wardrobe is not None,
+        tops=len(wardrobe.tops) if wardrobe is not None else 0,
+        bottoms=len(wardrobe.bottoms) if wardrobe is not None else 0,
+        dresses=len(wardrobe.dresses) if wardrobe is not None else 0,
+        skipped=skipped,
+        building=building,
+        worn=worn_names,
+        loading=loading,
+        draw_stats=renderer.garment_stats,
+        visibility=dress_alpha,
+        no_body_pct=100.0 * no_body / max(total, 1),
+        fading_pct=100.0 * fading / max(total, 1),
+        long_sleeves=renderer.has_long_sleeves,
+        view_mode=renderer.view_mode,
+        occluders=renderer.occluders_enabled,
+        mask_clipping=renderer.mask_clipping,
+        front_mask=front_mask,
+        render_fps=render_fps,
+        wardrobe_status=wardrobe_status,
+        photo_status=photo_status,
+        logs=logs,
+    )
+
+
 def _button_choices(halo_mode: bool, wardrobe: HaloWardrobe | None) -> list[tuple[str, str, int]]:
     """Hand buttons to offer: a button that could not change anything is left out."""
     photo = ("photo", "Photo", 1)
@@ -508,6 +653,7 @@ def _run_gl_loop(
     halo_wardrobe: HaloWardrobe | None = None,
     halo_rescan: Callable[[], HaloWardrobe] | None = None,
     input_watcher: WardrobeInputWatcher | None = None,
+    photo_status: Callable[[], str] | None = None,
 ) -> collections.deque[float]:
     renderer = create_renderer(cfg)
     # Photo outfits (default mode): G / 1 = next outfit, 2 = next bottom under the tops. Outfits are
@@ -620,7 +766,14 @@ def _run_gl_loop(
     preview: tuple[Path, ...] | None = None  # clothes being tried by pointing at them in the wardrobe
     ui_shape = "Auto"
     ui_info: tuple[tuple[str, str], ...] = ()
+    log_ring = LogRing()
+    skipped = _wardrobe_problems()
+    ui_checks: tuple = ()
+    profile_origin = "saved" if loaded_profile is not None else "default"
+    if ui is not None:
+        logging.getLogger().addHandler(log_ring)
     ui_info_t = -1e9
+    ui_checks_t = -1e9
     camera_frames = 0
     camera_fps = 0.0
     last_frame_t = t0
@@ -665,12 +818,15 @@ def _run_gl_loop(
                 )
             if new_prof is not None or (setup.running and not calibrator.active):
                 setup.finished(new_prof, now_s)
+                if new_prof is not None:
+                    profile_origin = "measured"
                 if new_prof is None:
                     log.info("Auto-calibration: %s", calibrator.status_message)
             if setup.estimated and not was_estimated:
                 # could not be measured: a default body, plus whatever was already seen live
                 log.info("Could not measure this person: using an estimated size")
                 new_prof = default_body_profile()
+                profile_origin = "estimated"
                 worker.set_profile(new_prof)
             was_estimated = setup.estimated
             if new_prof is not None:
@@ -747,6 +903,7 @@ def _run_gl_loop(
                         halo_garment = kept
                     if ui is not None:
                         ui.set_catalog(_catalog_folders(new_wardrobe))
+                        skipped = _wardrobe_problems()
                         ui.announce(sorted(new_wardrobe.item_names - old_names))
                     show_outfit()
             cur_items, cur_ver, w_status = sync_worker.snapshot()
@@ -795,6 +952,42 @@ def _run_gl_loop(
                         ui_info = _settings_info(
                             cfg, frame_source, last_item[1], depth_mm, rates, p50_ms, state
                         )
+                    if ui.screen in ("settings", "debug") and loop_start - ui_checks_t >= 0.5:
+                        ui_checks_t = loop_start
+                        ui_checks = tuple(
+                            diagnose(
+                                _collect_debug(
+                                    cfg=cfg,
+                                    frame_source=frame_source,
+                                    frame_size=size,
+                                    depth_mm=depth_mm,
+                                    camera_fps=camera_fps,
+                                    frame_age_s=loop_start - last_frame_t,
+                                    raw_state=raw_state,
+                                    pose=(pose_fps, p50_ms, p95_ms),
+                                    guide=guide,
+                                    setup=setup,
+                                    calibrator=calibrator,
+                                    profile=active_profile,
+                                    profile_origin=profile_origin,
+                                    wardrobe=halo_wardrobe,
+                                    skipped=skipped,
+                                    building=building,
+                                    worn=halo_garment,
+                                    loading=loader.busy,
+                                    renderer=renderer,
+                                    dress_alpha=dress_gate.alpha,
+                                    frames=(frames_total, frames_no_body, frames_fading),
+                                    render_fps=_compute_fps(render_times),
+                                    wardrobe_status=w_status,
+                                    photo_status=photo_status()
+                                    if photo_status is not None
+                                    else "not running",
+                                    logs=log_ring.lines(),
+                                    front_mask=depth_mm is not None and state is not None,
+                                )
+                            )
+                        )
                     text = setup.text(guide, calibrator, now_s) if show_guide else ("", "")
                     command, screen, ui_changed = ui.update(
                         Tick(
@@ -811,12 +1004,17 @@ def _run_gl_loop(
                             mouse=renderer.pop_mouse(),
                             worn=tuple(halo_garment or ()),
                             info=ui_info,
+                            checks=ui_checks,
                             toast="Preparing new clothes..." if building else "",
                         )
                     )
                     if command is not None and command[0] == "wear":
                         halo_garment, preview, halo_mode = list(command[1]), None, True
                         show_outfit()
+                    elif command is not None and command[0] == "report":
+                        path = write_report(ui_checks, PROJECT_ROOT / "data" / "debug")
+                        log.info("Debug report written to %s", path)
+                        ui.show_toast(f"Saved: data/debug/{path.name}", now_s, 6.0)
                     elif command is not None and command[0] == "measure":
                         calibrator.start(now_s)
                         setup.running = False
@@ -1040,6 +1238,7 @@ def run_app(
     halo_wardrobe: HaloWardrobe | None = None,
     halo_rescan: Callable[[], HaloWardrobe] | None = None,
     input_watcher: WardrobeInputWatcher | None = None,
+    photo_status: Callable[[], str] | None = None,
 ) -> int:
     """Start capture + inference threads and run the selected display loop ('gl' or 'cv2')."""
     frame_source, tracker, worker, calibrator, profile_path = _setup_pipeline(cfg, source_override)
@@ -1064,6 +1263,7 @@ def run_app(
                 halo_wardrobe,
                 halo_rescan,
                 input_watcher,
+                photo_status,
             )
     finally:
         _, pose_fps, p50_ms, p95_ms = worker.latest()
@@ -1240,6 +1440,7 @@ def main(argv: list[str] | None = None) -> int:
         halo_wardrobe=halo_wardrobe,
         halo_rescan=halo_rescan,
         input_watcher=input_watcher,
+        photo_status=(lambda: photo_worker.status) if photo_worker is not None else None,
     )
 
 
