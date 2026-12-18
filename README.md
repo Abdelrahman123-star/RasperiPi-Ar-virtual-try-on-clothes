@@ -2,21 +2,15 @@
 
 Real-time AR try-on: camera -> body tracking -> 3D garments from your Supabase wardrobe, on a Windows laptop first, then on a Raspberry Pi 5 connected to a TV.
 
-## How to use this environment with Antigravity
-1. Unzip, open the folder in Antigravity, run `git init` and make a first commit.
-2. Antigravity loads `AGENTS.md` / `GEMINI.md` and `.agents/rules/*.md` automatically (the strict rules). Workflows are in `.agents/workflows/` (also copied to `.agent/workflows/` for older versions); use them with `/start-phase`, `/benchmark`, `/review-before-done`, `/add-garment-type`, `/port-to-pi`.
-3. Put your phone-app repo next to this folder (read-only reference), for example `../wardrobe-app`.
-4. Open `PROMPTS.md` and paste Prompt 0 into the agent.
-
 ## Map
 - `AGENTS.md` / `GEMINI.md` — mission + non-negotiable rules (always active)
 - `.agents/rules/` — detailed rules (style, performance budget, geometry, security, testing, garments)
 - `.agents/workflows/` — repeatable procedures
 - `docs/` — brief, architecture, roadmap, setup guides, algorithms, risks, references, progress log; `docs/14_PHONE_TO_MIRROR.md` = how phone-app clothes reach the mirror
-- `src/tryon/` — package (camera, config, filters, platform are implemented; the rest are stubs for later phases)
-- `scripts/` — environment check, OpenGL probe, model download, pose benchmark
+- `src/tryon/` — the mirror (`app.py` is the main loop, `ui/` the hand-controlled screens incl. the debug screen)
+- `scripts/` — `check_pi.py` (self-test), `install_pi.sh`, OpenGL probe, model download, benchmarks, capture replay
 - `config/` — YAML profiles (`default`, `laptop`, `pi`; create `local.yaml` for personal overrides)
-- `tests/` — pytest (11 tests, no camera needed)
+- `tests/` — pytest (no camera needed)
 
 ## Quick start (Windows, PowerShell)
 ```powershell
@@ -34,7 +28,16 @@ See `docs/PROGRESS.md`. Phases 0-6 are approved; what still needs testing is in 
 ```powershell
 python -m tryon.app --profile kinect
 ```
-Stand 2-2.5 m away: it tells you where to stand and measures you by itself. Hold a hand on an on-screen button to change clothes.
+Stand 2-2.5 m away: it tells you where to stand and measures you by itself. Hold a hand on an on-screen button for one second to press it. Settings > "Debug: where is the problem?" shows one check per stage and saves a report.
+
+## Raspberry Pi 5
+```bash
+git clone <this repo> && cd <this repo>
+bash scripts/install_pi.sh          # packages, Python 3.12, model, then the self-test
+.venv/bin/python scripts/check_pi.py
+.venv/bin/python -m tryon.app --profile pi
+```
+Details, limits (no Kinect depth on Linux) and what is not measured yet: `docs/05_SETUP_RASPBERRY_PI.md`.
 
 ## Add your own clothes (two photos)
 1. Make a folder in `data/wardrobe_inputs/` with the clothes type in its name: `tshirt_005`, `sweatshirt_002`, `pants_002`.

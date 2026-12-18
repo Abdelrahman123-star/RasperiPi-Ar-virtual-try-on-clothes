@@ -52,6 +52,7 @@ from tryon.garments.input_watcher import WardrobeInputWatcher
 from tryon.guide import Advice, DressGate, GuidedSetup, PositionGuide, turn_deg
 from tryon.guide_overlay import draw_hints
 from tryon.inference import InferenceWorker
+from tryon.platform import cpu_health
 from tryon.pose import PoseTracker, create_pose_tracker
 from tryon.reconstruct.pipeline import WARDROBE_DIR, WARDROBE_INPUTS_DIR
 from tryon.render import ModernGLRenderer, create_renderer
@@ -262,6 +263,8 @@ def _settings_info(
         depth = "Off"
     else:
         depth = f"On ({100 * np.count_nonzero(depth_mm[::4, ::4]) / depth_mm[::4, ::4].size:.0f}% of pixels)"
+    temp, problems = cpu_health()
+    pi_rows = (("Pi temperature", f"{temp:.0f} C" + (f" ({problems})" if problems else "")),) if temp else ()
     return (
         ("Camera", _camera_label(frame_source.source)),
         ("Input", size),
@@ -272,6 +275,7 @@ def _settings_info(
         ("Field of view", f"{float(cfg['camera']['fov_horizontal_deg']):.0f} deg"),
         ("Mirrored", "Yes" if frame_source.mirror else "No"),
         ("Person", f"{state.depth_m:.1f} m away" if state is not None else "nobody"),
+        *pi_rows,
     )
 
 
@@ -406,6 +410,8 @@ def _collect_debug(
         mask_clipping=renderer.mask_clipping,
         front_mask=front_mask,
         render_fps=render_fps,
+        cpu_temp_c=cpu_health()[0],
+        cpu_problems=cpu_health()[1],
         photo_status=photo_status,
         logs=logs,
     )

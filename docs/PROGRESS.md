@@ -400,3 +400,12 @@ Built 14 front/back test folders from scratch in a scratch directory (no code ch
 - 10 stage checks with plain-words "likely problem", per-stage numbers and files to open, recent warnings with the file that said them, and a saved text report (D-084).
 - Verified: ruff clean, pytest green; real app run on a blank video with scripted clicks (Settings -> Debug -> pick stage -> Save report), wide and tall, report file read back.
 - Not verified: with a real person and the Kinect (the checks for tracking, depth and hidden hips are unit-tested only).
+
+## 2026-12-18: Raspberry Pi preparation (branch `phase-7i-pi-ready`, D-085)
+- **Removed (about 5,400 lines, `src` is now 17.3k lines):** the 2D `--mode cv2`, `--demo`, `--halo-garment`, the old text hand buttons and photo countdown, the on-screen banner/notice classes, the `.glb` importer, the old phone-item sync (`wardrobe/sync.py`, `models.py`, `registry.py`), the Blender rig tools and test, and 4 evaluation scripts. The procedural generator stays for `benchmark_render.py` and the tests.
+- **Added:** pinned `requirements-pi.txt`, `scripts/install_pi.sh`, `scripts/check_pi.py` (self-test with numbers), CPU temperature and throttling in Settings and Debug (Pi only), a cleaner `config/pi.yaml`, an updated `docs/05`.
+- **Verified on the Windows laptop:** ruff check and format clean; pytest 421 passed, 1 skipped; the real app run on a blank video with scripted clicks (Settings > Debug > Save report) at 56 FPS render; `check_pi.py` all OK; all 5 shaders compile as GLSL 1.40 on an OpenGL 3.1 context.
+- **Found by the real run, not by the tests:** a start-up crash in my first cleanup (`preview` used before it was defined). Fixed; this is why the real app is run after every cleanup.
+- **NOT verified (needs the Pi):** install script, `moderngl` build, Mesa/V3D shaders, camera, FPS, temperature readings, autostart. No Pi speed numbers exist.
+- **Known limit:** no Kinect depth on Linux, so on the Pi the arms-in-front and depth measuring fall back to the colour-only methods.
+

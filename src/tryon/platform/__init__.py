@@ -7,6 +7,7 @@ import os
 import platform
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,38 @@ def is_raspberry_pi() -> bool:
         return "raspberry pi" in model.read_text(errors="ignore").lower()
     except OSError:
         return False
+
+
+_HEALTH_CACHE: tuple[float, tuple[float | None, str]] = (-1e9, (None, ""))
+
+
+def cpu_health() -> tuple[float | None, str]:
+    """(CPU temperature in C, or None) and a text about throttling ("" = fine). Pi only, else (None, "").
+
+    Two tiny file reads, cached for 2 s, so it is safe to ask from the interface.
+    """
+    global _HEALTH_CACHE
+    now = time.monotonic()
+    if now - _HEALTH_CACHE[0] < 2.0:
+        return _HEALTH_CACHE[1]
+    temp: float | None = None
+    problems: list[str] = []
+    if is_raspberry_pi():
+        with contextlib.suppress(OSError, ValueError):
+            temp = int(Path("/sys/class/thermal/thermal_zone0/temp").read_text()) / 1000.0
+        with contextlib.suppress(OSError, ValueError):
+            bits = int(Path("/sys/devices/platform/soc/soc:firmware/get_throttled").read_text().strip(), 0)
+            # bit 0 under-voltage, 1 frequency capped, 2 throttled, 3 soft temperature limit
+            for bit, name in (
+                (0, "weak power supply"),
+                (1, "speed capped"),
+                (2, "throttled"),
+                (3, "too hot"),
+            ):
+                if bits & (1 << bit):
+                    problems.append(name)
+    _HEALTH_CACHE = (now, (temp, ", ".join(problems)))
+    return _HEALTH_CACHE[1]
 
 
 def machine_name() -> str:
@@ -124,6 +157,7 @@ def open_kinect_capture(index: int = 0, depth: bool = False) -> Any:
 __all__ = [
     "KinectV1Capture",
     "capture_backends",
+    "cpu_health",
     "default_capture_backend",
     "is_raspberry_pi",
     "is_windows",

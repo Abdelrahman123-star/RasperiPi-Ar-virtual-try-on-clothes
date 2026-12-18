@@ -103,3 +103,16 @@ def test_debug_screen_fits_wide_and_tall():
         for wd in build(Model("debug", checks=checks, debug_sel="logs"), *size):
             x, y, w, h = wd.rect
             assert x >= 0 and y >= 0 and x + w <= size[0] and y + h <= size[1], (size, wd)
+
+
+def test_cpu_health_is_quiet_off_the_pi():
+    from tryon.platform import cpu_health, is_raspberry_pi
+
+    if not is_raspberry_pi():
+        assert cpu_health() == (None, "")
+
+
+def test_a_throttled_pi_is_a_warning_on_the_screen_stage():
+    checks = diagnose(good(cpu_temp_c=84.0, cpu_problems="throttled"))
+    assert next(c for c in checks if c.key == "screen").level == WARN
+    assert "throttled" in next(c for c in checks if c.key == "screen").summary

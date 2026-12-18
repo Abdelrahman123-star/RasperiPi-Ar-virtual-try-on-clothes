@@ -89,6 +89,8 @@ class DebugInput:
     mask_clipping: bool = False
     front_mask: bool = False
     render_fps: float = 60.0
+    cpu_temp_c: float | None = None  # Raspberry Pi only
+    cpu_problems: str = ""  # Raspberry Pi only: weak power, throttled, too hot
     # phone
     photo_status: str = "not started"
     logs: tuple[str, ...] = ()
@@ -284,12 +286,18 @@ def _screen(i: DebugInput) -> Check:
         ("Silhouette clipping (K)", "on" if i.mask_clipping else "off"),
         ("Depth arms in front", "yes" if i.front_mask else "no"),
     ]
+    if i.cpu_temp_c is not None:
+        lines.append(
+            ("Raspberry Pi", f"{i.cpu_temp_c:.0f} C" + (f", {i.cpu_problems}" if i.cpu_problems else ""))
+        )
     level, summary = OK, f"{i.render_fps:.0f} FPS"
     if i.view_mode != "garments":
         level, summary = (
             BAD,
             f"View mode is '{i.view_mode}': clothes are not drawn (press M until 'garments')",
         )
+    elif i.cpu_problems:
+        level, summary = WARN, f"The Pi is {i.cpu_problems} ({i.cpu_temp_c or 0:.0f} C): FPS will drop"
     elif i.render_fps < 30:
         level, summary = WARN, f"Screen only {i.render_fps:.0f} FPS"
     elif not i.occluders:

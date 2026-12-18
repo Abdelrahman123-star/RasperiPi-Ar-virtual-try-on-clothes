@@ -378,3 +378,10 @@ Known limit: a high-contrast print on the wearer's own top can leak through fain
 - Settings -> Debug lists 10 stages in the order the data flows (camera, tracking, position, measuring, wardrobe, outfit, drawing, screen, phone sync, warnings). The first red stage is where the problem starts; later ones are results of it.
 - Each stage names the files to open. `Save report` writes data/debug/report_<time>.txt (git-ignored, no photos, key-like text masked).
 - Checks are pure functions of a `DebugInput` (`ui/debug.py`), filled twice a second and only while Settings/Debug is open, so the live loop pays nothing otherwise.
+
+## D-085 Remove the demo-clothes path before the Pi, 2026-12-18
+- The mirror now has one way to get clothes (phone photos -> garment builder) and one interface (the hand-controlled screens). The 2D mode, `--demo`, the `.glb` importer, the old item sync and the old text buttons were unused and are gone, so there is less to explain and to carry to the Pi.
+- Kept on purpose: the debug screen, `generator.py` (the benchmark and tests need meshes without user photos), `textures.py` (the garment texture type and test presets).
+- Removing code does not make the Pi faster; the reason is a smaller, honest project. Recoverable from git history.
+- `requirements-pi.txt` is pinned to the Windows-tested versions; each has an aarch64 wheel except `moderngl`, which is built on the Pi.
+

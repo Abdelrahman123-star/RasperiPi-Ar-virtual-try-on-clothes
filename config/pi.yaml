@@ -1,10 +1,15 @@
-# Overrides for Raspberry Pi 5. Start here, then tune with scripts/benchmark_*.py (docs/10)
+# Overrides for Raspberry Pi 5. Run: python -m tryon.app --profile pi
+# These numbers are starting values, NOT measured on a Pi yet: run scripts/check_pi.py first, then tune.
 camera:
+  source: 0                # USB webcam or the Kinect as a plain camera. For a phone camera use "http://PHONE_IP:8080/video"
   width: 640
   height: 480
   fps: 30
+  depth: false             # no Kinect depth reader on Linux (platform/kinect_win.py is Windows-only)
 pose:
-  inference_width: 256
+  inference_width: 256     # lower = faster tracking, less exact. Try 192 if tracking is under 20 FPS
+segmentation:
+  enabled: false           # the extra body-parts model is too slow for the Pi
 render:
   width: 1920
   height: 1080
