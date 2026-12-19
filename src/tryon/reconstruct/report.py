@@ -38,10 +38,6 @@ _NOTES = (
     ("same image", "front and back are the same photo: take a real back photo"),
     ("may be cut off", "something reaches the photo edge: check the garment is whole and clear other items"),
     ("legs touch", "legs touch in the photo: leave sheet visible between them up to the crotch"),
-    (
-        "tiny crack",
-        "a tiny crack in the garment shape was ignored: a plainer photo background gives a cleaner shape",
-    ),
     ("patterned background", "the photo background is patterned: use one plain sheet for a cleaner shape"),
     ("low-resolution", "low-resolution photo: the fabric will look soft"),
 )
