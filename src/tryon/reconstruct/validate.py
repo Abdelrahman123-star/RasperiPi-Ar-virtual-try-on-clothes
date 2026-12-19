@@ -58,6 +58,19 @@ class ValidationReport:
         return {"ok": self.ok, "errors": self.errors, "warnings": self.warnings, "metrics": self.metrics}
 
 
+# One to four open edges is a pin-prick crack (a single bad triangle from a rough photo outline), not a
+# visible hole: found on a real phone photo on 2026-12-20 whose garment was otherwise fully valid.
+MAX_TINY_HOLE_EDGES = 4
+
+
+def _report_holes(r: ValidationReport, holes: int) -> None:
+    r.metrics["hole_edges"] = float(holes)
+    if holes > MAX_TINY_HOLE_EDGES:
+        r.errors.append(f"mesh has holes ({holes} open edges inside the panel)")
+    elif holes:
+        r.warnings.append(f"tiny crack in the mesh ({holes} open edges), garment kept")
+
+
 def _check_seams(r: ValidationReport, panel: np.ndarray, outer: np.ndarray, indices: np.ndarray) -> None:
     """Seams closed (front/back vertices with the same 2D point coincide in 3D) and no holes."""
     n_outer = len(outer)
@@ -79,9 +92,7 @@ def _check_seams(r: ValidationReport, panel: np.ndarray, outer: np.ndarray, indi
     holes = int(
         np.count_nonzero((lab[open_e[:, 0]] == LABEL_INTERIOR) & (lab[open_e[:, 1]] == LABEL_INTERIOR))
     )
-    r.metrics["hole_edges"] = float(holes)
-    if holes:
-        r.errors.append(f"mesh has holes ({holes} open edges inside the panel)")
+    _report_holes(r, holes)
     r.metrics["seam_pairs"] = float(len(gaps))
     r.metrics["seam_gap_max_m"] = max(gaps) if gaps else 0.0
     if not gaps:

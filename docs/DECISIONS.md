@@ -396,3 +396,8 @@ Known limit: a high-contrast print on the wearer's own top can leak through fain
 - Why: On the user's Xbox 360 Kinect Model 1473 (`045e:02ad` / `02ae`), Microsoft routed the motor through the audio chip; `libfreenect_sync` always requests Motor + Camera, printing `Could not open audio: -1` and hanging without proprietary audio firmware. Selecting `FREENECT_DEVICE_CAMERA` opens both RGB and registered depth immediately (`init: 0`, `num_devices: 1`, `open: 0` verified on the Pi 5) with no firmware download and no extra threads.
 - Alternatives: Building `libfreenect` from source with `-DBUILD_AUDIO=ON` and fetching `audios.bin` firmware (unnecessary complexity since the mirror does not use the motor or microphone).
 
+## D-087 A pin-prick crack in the garment mesh no longer hides the garment, 2026-12-20
+- A real phone photo (patterned background, garment touching the edge) gave a mesh with ONE open edge and otherwise perfect numbers. The old rule (any hole = hidden) made the item disappear from the mirror.
+- 1 to 4 open edges is now a warning; 5 or more stays an error. 4 is a guess, not measured on many garments: lower it if cracks are ever visible on the mirror.
+- The cleaner fix is a better photo (plain sheet, whole garment inside the picture); the report says so.
+

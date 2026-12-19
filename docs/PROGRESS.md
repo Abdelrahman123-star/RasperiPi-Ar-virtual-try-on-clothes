@@ -441,4 +441,6 @@ Built 14 front/back test folders from scratch in a scratch directory (no code ch
 - First real Pi run works (Kinect colour + depth). Phone sync works: the log shows the item list fetched every 30 s (HTTP 200) and both items downloaded. `tshirt_phone_3dc72364908f` is READY; `tshirt_phone_a60fa58a98d4` built but failed the shape check, so it is hidden on purpose (REPORT.txt).
 - Gap found: REPORT.txt only said "failed its checks". It now includes the real validation errors from metadata.json (`_failed_checks_text`), test added.
 - Open: the cause for the second item (photos, or a long-sleeve shirt tagged `tshirt` on the phone) needs its metadata.json errors / photos.
+- **Cause found (Pi metadata.json):** the only error was `mesh has holes (1 open edges inside the panel)`; every other metric was fine (99.98% outward, 154 seams closed, gap 0). Photo warnings: patterned background, cluttered edges, garment reaches the photo edge, low-confidence neckline.
+- **Fix:** up to 4 open edges is now a warning (`MAX_TINY_HOLE_EDGES`, D-087), more is still an error. Test added. Not verified on that item: its photos are only on the Pi.
 
