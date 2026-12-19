@@ -69,3 +69,13 @@ def test_stripe_near_the_edge_is_kept_but_sheet_fringe_is_dropped():
     out = clean_texture_mask(img, mask)
     assert (out[100:500, 158:168] > 0).mean() > 0.99
     assert (out[120:380, 346:350] > 0).mean() < 0.05
+
+
+def test_failed_checks_text_names_the_real_errors():
+    from tryon.reconstruct.pipeline import _failed_checks_text
+
+    assert _failed_checks_text({}) == "the generated 3D shape failed its checks"
+    meta = {"validation": {"errors": ["sleeve too long", "seam gap 3 cm"]}}
+    text = _failed_checks_text(meta)
+    assert "sleeve too long; seam gap 3 cm" in text
+    assert "failed its checks" in text  # the advice lookup still matches

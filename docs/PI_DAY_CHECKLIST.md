@@ -3,24 +3,20 @@
 Do the steps in order. Stop at the first problem and send me what the step printed (and the newest file in `data/debug/`).
 
 ## Before you start
-- [ ] Raspberry Pi OS **64-bit with desktop**, updated (`sudo apt update && sudo apt full-upgrade -y`). `uname -m` prints `aarch64`.
-- [ ] SSH on (set it in Raspberry Pi Imager: hostname, Wi-Fi, SSH), so you can type from the laptop.
-- [ ] Active cooler fitted, the official 27 W power supply, the TV on HDMI.
-- [ ] Kinect plugged into a USB port **and its own 12 V adapter plugged into the wall**.
+- [x] Raspberry Pi OS **64-bit with desktop**, updated (`sudo apt update && sudo apt full-upgrade -y`). `uname -m` prints `aarch64`.
+- [x] SSH on (`halouser@halo.local` / `192.168.1.21`), so you can type from the laptop.
+- [x] Active cooler fitted, the official 27 W power supply, the TV on HDMI.
+- [x] Kinect plugged into a USB port **and its own 12 V adapter plugged into the wall**.
 
 ## Steps
-1. [ ] Get the code: `git clone <your repo URL>` and `cd` into it (or copy the folder by USB).
-2. [ ] `bash scripts/install_pi.sh` (some minutes: it builds `moderngl`). It ends with a self-test and creates `.env`.
-3. [ ] `nano .env` and fill in the 4 lines (the same login as the phone app). Never copy `.env` through git.
-4. [ ] `.venv/bin/python scripts/check_pi.py`. Every line should be OK. Look at the numbers:
-   - OpenGL line: version and GPU name (record them in `docs/PROGRESS.md`).
-   - Camera: about 30 FPS and a "Kinect depth" line with readings on more than 10% of pixels.
-   - Body tracking: 20 FPS or more. If lower, set `pose.inference_width: 192` in `config/local.yaml`.
-   - Pi health: temperature under 75 C and no "weak power supply".
-5. [ ] `bash deploy/run_mirror.sh`. You should see the welcome screen on the TV and the Kinect picture. Stand 2-2.5 m away.
+1. [x] Get the code: `git clone <your repo URL>` and `cd` into it (`~/Desktop/RasperiPi-Ar-virtual-try-on-clothes`).
+2. [x] `bash scripts/install_pi.sh` (builds `moderngl`, installs Python 3.12 deps and pose model).
+3. [x] `.env` filled in on the Pi (same 4 Supabase lines as the phone app; never copied through git).
+4. [x] `.venv/bin/python scripts/check_pi.py` passed (`OpenGL 3.1 Mesa / V3D 7.1.10.2`, camera quad `21.5 ms/frame`, body tracking `26 ms = 38 FPS`, CPU `43 C`, power/heat OK; saved `pi_check_20261219_034356.txt` — review `WARN` lines).
+5. [x] `PYTHONPATH=src DISPLAY=:0 bash deploy/run_mirror.sh` — live mirror confirmed working on the TV.
 6. [ ] In the mirror: Settings > "Debug: where is the problem?" Every stage should be green. Save a report.
-7. [ ] Try the clothes: they download from the phone app and build on the Pi (the first build time is not measured yet: note it).
-8. [ ] Only when 5 to 7 work: `bash scripts/install_autostart.sh`, then `sudo reboot` and check the mirror starts by itself. To turn it off: `bash scripts/install_autostart.sh --remove`.
+7. [ ] Try the clothes: verify download from the phone app and note the first build time on the Pi.
+8. [ ] Install editable package (`~/.local/bin/uv pip install --python .venv/bin/python --no-deps -e .`), run `bash scripts/install_autostart.sh`, then `sudo reboot` and check the mirror starts by itself (plus 30-min soak test). To turn it off: `bash scripts/install_autostart.sh --remove`.
 
 ## If something fails
 | Problem | Try |

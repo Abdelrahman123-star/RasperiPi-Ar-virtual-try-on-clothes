@@ -22,7 +22,7 @@ pytest -q
 Full guides: `docs/04_SETUP_WINDOWS.md`, `docs/05_SETUP_RASPBERRY_PI.md`.
 
 ## Status
-See `docs/PROGRESS.md`. Phases 0-6 are approved; what still needs testing is in `docs/CHECK_WHEN_BACK.md`.
+See `docs/PROGRESS.md`. Phases 0-6 are approved; **Phase 7 is running live on the Raspberry Pi 5 + TV + Xbox 360 Kinect v1** (`OpenGL 3.1 Mesa / V3D 7.1.10.2`, `38 FPS` pose, `43 C`). Remaining for Phase 7 DoD: cold-boot autostart verification and a 30-minute soak test (see `docs/PI_DAY_CHECKLIST.md`).
 
 ## Run the mirror with a Kinect v1
 ```powershell

@@ -1017,6 +1017,13 @@ def reconstruct_garment(
     return Result(item_id, out_dir, status, t)
 
 
+def _failed_checks_text(meta: dict) -> str:
+    """The real reasons from metadata.json, so REPORT.txt and the debug screen can say what is wrong."""
+    errors = [str(e) for e in meta.get("validation", {}).get("errors", [])]
+    text = "the generated 3D shape failed its checks"
+    return f"{text}: {'; '.join(errors)[:300]}" if errors else text
+
+
 def category_from_name(name: str) -> str | None:
     """Category from a folder name ('jeans_001' -> 'jeans'); None = detect from the outline.
 
@@ -1078,7 +1085,7 @@ def reconstruct_all(
         entries.append(BatchEntry(folder.name, res, msg))
         meta = json.loads((res.out_dir / "metadata.json").read_text(encoding="utf-8"))
         valid = res.status == "valid"
-        problem = "" if valid else "the generated 3D shape failed its checks"
+        problem = "" if valid else _failed_checks_text(meta)
         report[folder.name] = ItemReport(valid, problem, meta.get("warnings", []))
     write_report(Path(out_root) if out_root is not None else WARDROBE_DIR, root, report)
     return entries

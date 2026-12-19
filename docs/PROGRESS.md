@@ -1,5 +1,18 @@
 # PROGRESS (agent updates this at the end of every task)
 
+## 2026-12-20 - Raspberry Pi 5 live mirror running on TV (`main`)
+- Full `scripts/check_pi.py` completed on Raspberry Pi 5 (`aarch64`, Python 3.12, Xbox 360 Kinect v1 Model 1473 via camera-only `libfreenect.so`, D-087):
+  - OpenGL `3.1 Mesa 26.2.8-1~bpo13+0~rpt1` (GLSL 310), GPU `V3D 7.1.10.2`, all shaders compiled, camera picture alone `21.5 ms/frame` (~46.5 FPS).
+  - Body tracking (`pose_landmarker_lite.task`): **`26 ms/frame = 38 FPS`** (budget >= 15 FPS).
+  - Pi health: **CPU `43 C`**, power and heat OK.
+  - Result: `Works, but read the WARN lines` (saved on Pi at `data/debug/pi_check_20261219_034356.txt`).
+- `.env` configured on the Pi (not in git) and live mirror launched on the TV via `PYTHONPATH=src DISPLAY=:0 bash deploy/run_mirror.sh` — confirmed working by the user.
+- Open / not yet verified on Pi 5:
+  - `scripts/install_pi.sh` does not install `-e .` and `deploy/run_mirror.sh` does not set `PYTHONPATH=src` (needed before unattended autostart).
+  - Full `pi_check_20261219_034356.txt` camera/depth % and `WARN` lines not yet copied into this log.
+  - Cold-boot kiosk autostart (`scripts/install_autostart.sh`) and 30-minute soak test not yet verified.
+  - First phone-app garment build time on Pi 5 not yet measured.
+
 ## 2026-12-19 - Raspberry Pi 5 bring-up: OpenGL OK, Kinect Model 1473 camera-only fix (`main`)
 - First real Pi 5 run of `scripts/check_pi.py`:
   - OpenGL `3.1 Mesa 26.2.8-1~bpo13+0~rpt1` (GLSL code 310), GPU `V3D 7.1.10.2`, all shaders compiled, drawing camera picture alone `21.5 ms/frame`.
@@ -61,9 +74,7 @@ same two saved snapshots:
 - Not verified yet: wearing it in front of the camera, delete/retake against the real database, the Pi.
 
 ## Current status
-- 2026-12-10 (latest): branch `hands-free-depth` holds Kinect depth, hands-free use, quality + gravity and Pi preparation. Not merged, not pushed. Waiting for the user's live checks (`docs/CHECK_WHEN_BACK.md`). Phases 7-9 need a Pi, a server decision and test users.
-- 2026-12-10: `main` includes phase 7b + Kinect capture (D-049). PC quality step with Kinect in progress; waiting for the user's garment photos and live test.
-- Phase: 7b garment reconstruction, branch `phase-7b-garment-reconstruction` (7a Stages 2-7 paused on `phase-7a-ar-realism`). Stage A approved. Stage B (T-shirt pipeline) implemented and tested on synthetic photos + in the AR app, waiting for real photos and approval.
+- 2026-12-20 (latest, `main`): **Phase 7 in progress on Raspberry Pi 5.** The mirror runs live on the Pi 5 + TV + Xbox 360 Kinect v1 Model 1473 (`OpenGL 3.1 Mesa`, GPU `V3D 7.1.10.2`, pose `38 FPS` / `26 ms`, CPU `43 C`). Remaining for Phase 7 DoD: fix `PYTHONPATH`/`-e .` for `run_mirror.sh`, verify cold-boot autostart, run 30-minute soak test, and log full `pi_check` + live session metrics.
 - Last approved phase: 6 (Wardrobe integration and outfits)
 
 ## Benchmarks (measured; append rows, never edit old ones)
@@ -107,12 +118,13 @@ same two saved snapshots:
 | 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam `0` (`tryon.app --standalone`, segmentation off, GIL 0.5 ms) | 1280x720 (infer 256) | pose lite | 20.2 | 15.3 | 15.8 | 143.9 | n/a | switch interval alone speeds up existing pose inference |
 | 2026-12-08 | Windows AMD64 (HP ZBook G6) | webcam `0` (`tryon.app --standalone --segmentation thread`, GIL 0.5 ms) | 1280x720 (infer 256) | pose lite + selfie_multiclass | 20.3 | 15.2 | 17.0 | 140.2 | n/a | class 94/99 ms; label 4.9/8.4 ms; recommended configuration |
 | 2026-12-08 | Windows AMD64 (HP ZBook G6) | recording `stage0_webcam_motion_20261206.mp4` (`compare_segmentation.py`) | 1280x720 (infer 256) | pose lite + selfie_multiclass | n/a | 81.0 (class) | 83.2 (class) | n/a | n/a | 448 frames; crop vs full frame: false person px turned 19.9% vs 39.2%, IoU 0.62 vs 0.53; front UNKNOWN 7.8% |
+| 2026-12-19 | Raspberry Pi 5 (`aarch64`, V3D 7.1.10.2) | Xbox 360 Kinect v1 (`scripts/check_pi.py`) | 640x480 | pose_landmarker_lite.task | 38.0 | 26.0 | n/a | 46.5 (cam quad, 21.5 ms) | 43 C | OpenGL 3.1 Mesa 26.2.8, all shaders compiled; power & heat OK; live mirror confirmed on TV via `run_mirror.sh` |
 
 ## Environment facts (fill in during Phase 0)
 - Laptop Python / pip freeze summary: Windows-11-10.0.26300-SP0, Python 3.12.5 (64bit, AMD64); `numpy==2.5.5`, `opencv-python==5.1.0.95`, `mediapipe==1.3.0`, `moderngl==5.13.0`, `glfw==2.11.0`, `pyyaml==6.0.4`, `pillow==13.0.0`, `python-dotenv==1.2.4`, `supabase==2.34.1`, `requests==2.34.2`; dev: `pytest==9.2.0`, `ruff==0.17.6`.
 - Laptop OpenGL (from `scripts/check_gl.py`): `GL_VERSION: 4.6.0 - Build 31.0.101.2140`, `GL_RENDERER: Intel(R) UHD Graphics 630`, `GL_VENDOR: Intel`, `moderngl version_code: 460`, `max texture: 16384`.
 - Pi OS version, Python version, GL version/renderer (from check_gl.py): Raspberry Pi 5 (`aarch64`), Python 3.12, `OpenGL 3.1 Mesa 26.2.8-1~bpo13+0~rpt1` (GLSL 310), GPU `V3D 7.1.10.2` (verified via `scripts/check_pi.py`, 2026-12-19).
-- MediaPipe installable on Pi? yes/no (+ version): Deferred to Phase 7 (see `docs/DECISIONS.md` D-003).
+- MediaPipe installable on Pi? yes (`pose_landmarker_lite.task` verified on Pi 5 `aarch64` Python 3.12 at `26 ms/frame = 38 FPS`, 2026-12-19).
 
 ## Open issues
 - On a full 90° side turn, live yaw reaches ~±75–80° smoothly without flips (single-camera Z compression); documented as a known monocular RGB limitation in `docs/12_RISKS_AND_FALLBACKS.md`.
@@ -424,4 +436,9 @@ Built 14 front/back test folders from scratch in a scratch directory (no code ch
 - **Removed:** docs/media pictures, `.agent/`, `GEMINI.md`, `PROMPTS.md`, `.antigravityignore`, the Blender guide, the empty `assets/` folders, `scripts/check_env.py`. Moved 12 old plan/report documents to `docs/archive/`.
 - **Pi day helpers:** `docs/PI_DAY_CHECKLIST.md`; the installer creates `.env` from `.env.example` (mode 600, never printed); `scripts/install_autostart.sh` (+ `--remove`) fills both `~/.config/autostart` and labwc's autostart file; `deploy/run_mirror.sh` now allows one copy only, waits 8 s when started with `boot`, and logs to `data/debug/mirror.log`. The old `deploy/tryon-mirror.desktop` template was replaced by the generated entry.
 - **Verified:** shell syntax of all three scripts; the autostart script on/off/on-twice in a throwaway home folder (no duplicate line). **NOT verified: any of it on a Pi** (`flock`, desktop reading the entry, cold boot).
+
+## 2026-12-20: Pi test, second phone garment not shown
+- First real Pi run works (Kinect colour + depth). Phone sync works: the log shows the item list fetched every 30 s (HTTP 200) and both items downloaded. `tshirt_phone_3dc72364908f` is READY; `tshirt_phone_a60fa58a98d4` built but failed the shape check, so it is hidden on purpose (REPORT.txt).
+- Gap found: REPORT.txt only said "failed its checks". It now includes the real validation errors from metadata.json (`_failed_checks_text`), test added.
+- Open: the cause for the second item (photos, or a long-sleeve shirt tagged `tshirt` on the phone) needs its metadata.json errors / photos.
 

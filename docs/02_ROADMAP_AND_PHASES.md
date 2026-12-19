@@ -46,6 +46,7 @@ DoD: a garment photographed in the phone app appears on the mirror within 2 minu
 ## Phase 7 — Raspberry Pi port, optimization and kiosk (2 weeks)
 - Follow docs/05 and docs/10; use `/port-to-pi` workflow.
 DoD: budgets in docs/00 met or deviations documented honestly; 30 min soak test without crash/throttle; autostart works.
+Status 2026-12-20: **In progress (running live on Pi 5 + TV + Xbox 360 Kinect v1).** Verified `OpenGL 3.1 Mesa / V3D 7.1.10.2` (all shaders compiled, `21.5 ms/frame` cam quad), `38 FPS` (`26 ms`) pose tracking, `43 C` CPU, and live mirror display. Remaining for DoD: verify cold-boot autostart, run 30-min soak test, and log full `pi_check` / live session numbers in `docs/PROGRESS.md`.
 
 ## Phase 8 — OPTIONAL photo mode (1-2 weeks)
 - Snapshot -> offline/cloud GPU neural try-on -> shows photoreal image in seconds. Never in live loop. Only if Phases 0-7 are approved and time remains.
