@@ -100,41 +100,104 @@ def test_kinect_frames_are_unmirrored_like_a_webcam(monkeypatch: pytest.MonkeyPa
 
 
 class _FakeFreenect:
-    """Stands in for libfreenect_sync.so: hands out a known picture through the same C-style calls."""
+    """Stands in for libfreenect.so: verifies camera-only subdevice selection and frame callbacks."""
 
     def __init__(self, fail: bool = False) -> None:
         self.fail = fail
+        self.subdevices: int | None = None
         self.stopped = False
         self.rgb = np.zeros((480, 640, 3), np.uint8)
         self.rgb[:, :, 0] = 200  # red channel (the sensor delivers RGB)
         self.depth = (np.arange(480 * 640, dtype=np.uint32) % 3000).astype(np.uint16).reshape(480, 640)
-        self.freenect_sync_get_video = self._call(self.rgb)
-        self.freenect_sync_get_depth = self._call(self.depth)
+        self._video_buf_addr = 0
+        self._depth_buf_addr = 0
+        self._video_cb = None
+        self._depth_cb = None
 
-    def _call(self, array: np.ndarray):
-        def get(data, stamp, index, fmt):
-            if self.fail:
-                return -1
+    def freenect_init(self, ctx_ptr, _usb_ctx) -> int:
+        ctx_ptr._obj.value = 0x1000
+        return 0
 
-            data._obj.value = array.ctypes.data
-            return 0
+    def freenect_select_subdevices(self, _ctx, flags: int) -> None:
+        self.subdevices = flags
 
-        return get
+    def freenect_num_devices(self, _ctx) -> int:
+        return 0 if self.fail else 1
 
-    def freenect_sync_stop(self) -> None:
+    def freenect_open_device(self, _ctx, dev_ptr, _index: int) -> int:
+        if self.fail:
+            return -1
+        dev_ptr._obj.value = 0x2000
+        return 0
+
+    def freenect_find_video_mode(self, res: int, fmt: int):
+        return (res, fmt)
+
+    def freenect_find_depth_mode(self, res: int, fmt: int):
+        return (res, fmt)
+
+    def freenect_set_video_mode(self, _dev, _mode) -> int:
+        return 0
+
+    def freenect_set_depth_mode(self, _dev, _mode) -> int:
+        return 0
+
+    def freenect_set_video_buffer(self, _dev, addr: int) -> int:
+        self._video_buf_addr = addr
+        return 0
+
+    def freenect_set_depth_buffer(self, _dev, addr: int) -> int:
+        self._depth_buf_addr = addr
+        return 0
+
+    def freenect_set_video_callback(self, _dev, cb) -> None:
+        self._video_cb = cb
+
+    def freenect_set_depth_callback(self, _dev, cb) -> None:
+        self._depth_cb = cb
+
+    def freenect_start_video(self, _dev) -> int:
+        return 0
+
+    def freenect_start_depth(self, _dev) -> int:
+        return 0
+
+    def freenect_process_events_timeout(self, _ctx, _tv) -> int:
+        import ctypes
+
+        if self._video_buf_addr and self._video_cb is not None:
+            ctypes.memmove(self._video_buf_addr, self.rgb.ctypes.data, self.rgb.nbytes)
+            self._video_cb(0x2000, self._video_buf_addr, 1)
+        if self._depth_buf_addr and self._depth_cb is not None:
+            ctypes.memmove(self._depth_buf_addr, self.depth.ctypes.data, self.depth.nbytes)
+            self._depth_cb(0x2000, self._depth_buf_addr, 1)
+        return 0
+
+    def freenect_stop_video(self, _dev) -> int:
+        return 0
+
+    def freenect_stop_depth(self, _dev) -> int:
+        return 0
+
+    def freenect_close_device(self, _dev) -> int:
+        return 0
+
+    def freenect_shutdown(self, _ctx) -> int:
         self.stopped = True
+        return 0
 
 
 def test_linux_kinect_gives_bgr_colour_and_half_size_depth() -> None:
-    from tryon.platform.kinect_linux import KinectV1LinuxCapture
+    from tryon.platform.kinect_linux import DEVICE_CAMERA, KinectV1LinuxCapture
 
     lib = _FakeFreenect()
     cap = KinectV1LinuxCapture(0, depth=True, lib=lib)
+    assert lib.subdevices == DEVICE_CAMERA
     ok, frame = cap.read()
-    assert ok and frame.shape == (480, 640, 3)
+    assert ok and frame is not None and frame.shape == (480, 640, 3)
     assert frame[0, 0, 2] == 200 and frame[0, 0, 0] == 0  # RGB became BGR
     depth = cap.read_depth()
-    assert depth.shape == (240, 320) and depth.dtype == np.uint16
+    assert depth is not None and depth.shape == (240, 320) and depth.dtype == np.uint16
     assert depth[3, 5] == lib.depth[6, 10]  # every second pixel, same view
     cap.release()
     assert lib.stopped and not cap.isOpened()
@@ -146,5 +209,6 @@ def test_linux_kinect_without_depth_gives_no_depth_and_a_dead_sensor_is_explaine
     cap = KinectV1LinuxCapture(0, depth=False, lib=_FakeFreenect())
     cap.read()
     assert cap.read_depth() is None
+    cap.release()
     with pytest.raises(RuntimeError, match="12 V"):
         KinectV1LinuxCapture(0, lib=_FakeFreenect(fail=True))

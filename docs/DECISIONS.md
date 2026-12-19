@@ -391,3 +391,8 @@ Known limit: a high-contrast print on the wearer's own top can leak through fain
 - Depth format `REGISTERED` (millimetres, lined up with colour), halved to 240x320 to match the Windows reader. libfreenect pictures are not mirrored, so unlike the Windows reader nothing is flipped.
 - Risk: written from the header, never run on a real Kinect. Fallback: a USB webcam (`camera.source: 0`, `depth: false`).
 
+## D-087 Camera-only libfreenect.so on Linux for Kinect Model 1473 (2026-12-19)
+- Decision: Replace `libfreenect_sync.so` in `src/tryon/platform/kinect_linux.py` with direct `libfreenect.so` calls using `freenect_select_subdevices(ctx, FREENECT_DEVICE_CAMERA)` and synchronous event pumping inside `read()`.
+- Why: On the user's Xbox 360 Kinect Model 1473 (`045e:02ad` / `02ae`), Microsoft routed the motor through the audio chip; `libfreenect_sync` always requests Motor + Camera, printing `Could not open audio: -1` and hanging without proprietary audio firmware. Selecting `FREENECT_DEVICE_CAMERA` opens both RGB and registered depth immediately (`init: 0`, `num_devices: 1`, `open: 0` verified on the Pi 5) with no firmware download and no extra threads.
+- Alternatives: Building `libfreenect` from source with `-DBUILD_AUDIO=ON` and fetching `audios.bin` firmware (unnecessary complexity since the mirror does not use the motor or microphone).
+

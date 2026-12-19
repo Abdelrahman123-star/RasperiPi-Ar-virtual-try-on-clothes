@@ -1,5 +1,14 @@
 # PROGRESS (agent updates this at the end of every task)
 
+## 2026-12-19 - Raspberry Pi 5 bring-up: OpenGL OK, Kinect Model 1473 camera-only fix (`main`)
+- First real Pi 5 run of `scripts/check_pi.py`:
+  - OpenGL `3.1 Mesa 26.2.8-1~bpo13+0~rpt1` (GLSL code 310), GPU `V3D 7.1.10.2`, all shaders compiled, drawing camera picture alone `21.5 ms/frame`.
+  - `libfreenect_sync` printed `Could not open audio: -1` and hung on the user's Kinect Model 1473 (`045e:02ad` / `02ae`).
+  - Probed `libfreenect.so` with `freenect_select_subdevices(ctx, FREENECT_DEVICE_CAMERA)` on the Pi 5: `init: 0`, `num_devices: 1`, `open: 0` immediately.
+- Fix: switched `src/tryon/platform/kinect_linux.py` from `libfreenect_sync.so` to camera-only `libfreenect.so` (RGB + registered depth, skipping motor/audio); updated `tests/test_kinect_source.py` (see D-087).
+- Gate: `ruff check .` clean, `ruff format --check .` clean (160 files), `python -m pytest -q` -> `423 passed, 1 skipped`.
+- Open: awaiting `git pull` + full `scripts/check_pi.py` run on the Pi 5 to measure live camera/depth/pose FPS and temperature.
+
 
 
 ## 2026-12-17 - T-shirt looked transparent (branch phase-7g-garment-fit)
@@ -102,7 +111,7 @@ same two saved snapshots:
 ## Environment facts (fill in during Phase 0)
 - Laptop Python / pip freeze summary: Windows-11-10.0.26300-SP0, Python 3.12.5 (64bit, AMD64); `numpy==2.5.5`, `opencv-python==5.1.0.95`, `mediapipe==1.3.0`, `moderngl==5.13.0`, `glfw==2.11.0`, `pyyaml==6.0.4`, `pillow==13.0.0`, `python-dotenv==1.2.4`, `supabase==2.34.1`, `requests==2.34.2`; dev: `pytest==9.2.0`, `ruff==0.17.6`.
 - Laptop OpenGL (from `scripts/check_gl.py`): `GL_VERSION: 4.6.0 - Build 31.0.101.2140`, `GL_RENDERER: Intel(R) UHD Graphics 630`, `GL_VENDOR: Intel`, `moderngl version_code: 460`, `max texture: 16384`.
-- Pi OS version, Python version, GL version/renderer (from check_gl.py): Deferred to Phase 7 (see `docs/DECISIONS.md` D-003).
+- Pi OS version, Python version, GL version/renderer (from check_gl.py): Raspberry Pi 5 (`aarch64`), Python 3.12, `OpenGL 3.1 Mesa 26.2.8-1~bpo13+0~rpt1` (GLSL 310), GPU `V3D 7.1.10.2` (verified via `scripts/check_pi.py`, 2026-12-19).
 - MediaPipe installable on Pi? yes/no (+ version): Deferred to Phase 7 (see `docs/DECISIONS.md` D-003).
 
 ## Open issues
