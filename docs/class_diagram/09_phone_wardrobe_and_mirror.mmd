@@ -1,0 +1,81 @@
+classDiagram
+direction TB
+class mirrorUpload:::mir { <<module>>
+ +photoPath(userId, itemId, side) string
+ +uploadMirrorJob(job)
+ +removeStoredPhotos(userId, itemId) }
+class supabase:::db { <<shared client>>
+ +auth
+ +from(table)
+ +storage }
+class useWardrobe:::ward { <<hook>>
+ +items: WardrobeItem[]
+ +isLoading: boolean
+ +refreshWardrobe()
+ +saveGarment()
+ +saveAllGarments()
+ +saveManualPhoto()
+ +editItem()
+ +removeItem() }
+class mirrorQueue:::mir { <<module>>
+ +getPendingJobs()
+ +enqueueJob(job)
+ +dropJob(itemId)
+ +syncPendingJobs() number }
+class wardrobeApi:::ward { <<module>>
+ +fetchWardrobeItems() WardrobeItem[]
+ +insertWardrobeItem() WardrobeItem
+ +uploadLocalWardrobeItem(localId) WardrobeItem
+ +updateWardrobeItem() WardrobeItem
+ +deleteWardrobeItem(itemId) }
+class WardrobeItem:::ward { <<type>>
+ +id: uuid
+ +user_id: uuid
+ +name: string
+ +category: string
+ +crop_base64: string
+ +garment_type: string
+ +size: string
+ +front_photo_path: string
+ +back_photo_path: string }
+class useMirrorPhotos:::mir { <<hook>>
+ +sendAdded(saved, front, back)
+ +syncEditedType(item)
+ +forgetItem(item) }
+class WardrobeAttributes:::ward { <<type>>
+ +fabric: AttributeGroup
+ +pattern: AttributeGroup
+ +subtype: AttributeGroup }
+class mirrorLogic:::mir { <<module>>
+ +mirrorTypeFor(category) GarmentType
+ +planMirrorSend(saved, hasBack) MirrorPlan }
+class wardrobeCache:::ward { <<module>>
+ +getLocalItems() WardrobeItem[]
+ +upsertLocalItem(item)
+ +deleteLocalItem(itemId) }
+class useClosetSections:::ward { <<hook>> }
+class AiOriginalMetadata:::ward { <<type>>
+ +category: string
+ +subtype: string }
+class MirrorJob:::mir { <<interface>>
+ +itemId: string
+ +userId: string
+ +garmentType: GarmentType
+ +size: string
+ +files: front and back }
+wardrobeApi ..> supabase
+useMirrorPhotos ..> mirrorQueue : uses
+mirrorQueue "1" o-- "0..*" MirrorJob
+mirrorQueue ..> mirrorUpload : uses
+mirrorQueue ..> wardrobeApi : saves offline items first
+wardrobeApi ..> wardrobeCache : offline copy
+useClosetSections ..> useWardrobe : uses
+wardrobeApi ..> WardrobeItem : returns
+WardrobeItem "1" *-- "1" WardrobeAttributes
+WardrobeAttributes "1" *-- "0..1" AiOriginalMetadata
+mirrorUpload ..> supabase
+useMirrorPhotos ..> mirrorLogic : uses
+useWardrobe ..> wardrobeApi : uses
+classDef ward fill:#e0e7ff,stroke:#4f46e5,color:#0f172a
+classDef mir fill:#cffafe,stroke:#0891b2,color:#0f172a
+classDef db fill:#dcfce7,stroke:#16a34a,color:#0f172a

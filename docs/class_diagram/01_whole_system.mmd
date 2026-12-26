@@ -1,0 +1,155 @@
+classDiagram
+direction TB
+class useGarmentAnalysis:::phone { <<hook>>
+ +result: GarmentAnalysisResponse
+ +pickFromCamera()
+ +runAnalysis() }
+class useWardrobe:::phone { <<hook>>
+ +items: WardrobeItem[]
+ +saveGarment()
+ +editItem()
+ +removeItem() }
+class useMirrorPhotos:::phone { <<hook>>
+ +sendAdded()
+ +syncEditedType()
+ +forgetItem() }
+class useAvatarPreprocessing:::phone { <<hook>>
+ +state: AvatarPreprocessingState
+ +run() }
+class WardrobeItem:::phone { <<type>>
+ +id: uuid
+ +user_id: uuid
+ +name: string
+ +category: string
+ +colors: ColorResult[] }
+class MirrorJob:::phone { <<interface>>
+ +itemId: string
+ +garmentType: GarmentType
+ +size: string
+ +files: front and back }
+class avatar_router:::api { <<FastAPI router>>
+ +preprocess_avatar() }
+class AvatarProfile:::api {
+ +body: BodyProfile
+ +face: FaceProfile }
+class SupabaseRest:::api {
+ +insert(table, row)
+ +delete_by_id(table, row_id) }
+class users:::db { <<Supabase auth>>
+ +id: uuid }
+class profiles:::db { <<table>>
+ +display_name: text
+ +gender: text
+ +role: text }
+class wardrobe_items:::db { <<table>>
+ +user_id: uuid
+ +category: text
+ +garment_type: text
+ +front_photo_path: text
+ +back_photo_path: text }
+class avatars:::db { <<table>>
+ +user_id: uuid
+ +body_params: jsonb }
+class garment_photos:::db { <<storage bucket>>
+ +front.jpg
+ +back.jpg }
+class PhotoSyncWorker:::sync {
+ +start()
+ +stop() }
+class PhotoSync:::sync {
+ +sync_once() int }
+class SupabasePhotos:::sync {
+ +list_items() RemoteItem[]
+ +download(path) bytes }
+class WardrobeInputWatcher:::sync {
+ +needs_build() bool
+ +build_now() }
+class reconstruct_pipeline:::sync { <<module>>
+ +reconstruct_garment()
+ +reconstruct_all() }
+class OutfitLoader:::garment {
+ +request(dirs, groomed, profile)
+ +poll() }
+class HaloWardrobe:::garment {
+ +tops: Path[]
+ +bottoms: Path[]
+ +dresses: Path[] }
+class GarmentMesh:::garment {
+ +positions: ndarray
+ +bone_weights: ndarray
+ +layer: int }
+class MirrorApp["app (mirror main program)"]:::ui { <<module>>
+ +main()
+ +run_app() }
+class FrameSource:::track {
+ +read()
+ +latest_depth() }
+class InferenceWorker:::track { <<thread>>
+ +submit(frame_id, frame_bgr, t_s)
+ +latest() }
+class PoseTracker:::track { <<Protocol>>
+ +process(frame_rgb, timestamp_ms) PoseResult }
+class MediaPipePoseTracker:::track
+class BodyModel:::track {
+ +update(pose, ...) BodyState }
+class BodyState:::track {
+ +joints: ndarray
+ +yaw: float
+ +depth_m: float }
+class StudioUI:::ui {
+ +update(t) }
+class Renderer:::draw { <<Protocol>>
+ +render_frame(frame_id, frame_bgr, state) }
+class ModernGLRenderer:::draw {
+ +set_garments(garments, profile)
+ +set_overlay(bgra) }
+class GarmentRenderPass:::draw {
+ +set_outfit(garments, profile)
+ +render() }
+class GarmentRig:::garment {
+ +compute_skin_matrices(joints_cam) }
+useGarmentAnalysis ..> useWardrobe : garments to save
+useWardrobe "1" o-- "0..*" WardrobeItem
+useMirrorPhotos ..> MirrorJob : queues
+useMirrorPhotos ..> WardrobeItem
+useWardrobe ..> wardrobe_items : reads and writes
+MirrorJob ..> garment_photos : uploads photos
+MirrorJob ..> wardrobe_items : updates
+useAvatarPreprocessing ..> avatar_router : HTTPS
+avatar_router ..> AvatarProfile : returns
+avatar_router ..> SupabaseRest
+SupabaseRest ..> avatars : inserts
+users "1" -- "1" profiles
+users "1" -- "0..*" wardrobe_items
+users "1" -- "0..*" avatars
+wardrobe_items "1" -- "0..2" garment_photos : paths
+wardrobe_items <.. SupabasePhotos : read only
+garment_photos <.. SupabasePhotos : downloads
+SupabasePhotos "1" --o "1" PhotoSync
+PhotoSync "1" --o "1" PhotoSyncWorker
+PhotoSyncWorker <.. MirrorApp : starts
+WardrobeInputWatcher <.. MirrorApp : starts
+reconstruct_pipeline <.. WardrobeInputWatcher : runs in a process
+MirrorApp ..> HaloWardrobe : scans
+MirrorApp ..> OutfitLoader
+OutfitLoader ..> GarmentMesh : loads
+MirrorApp ..> FrameSource
+MirrorApp ..> InferenceWorker
+MirrorApp ..> StudioUI
+MirrorApp ..> Renderer
+InferenceWorker o-- PoseTracker
+InferenceWorker o-- BodyModel
+PoseTracker <|.. MediaPipePoseTracker
+BodyModel ..> BodyState : creates
+Renderer <|.. ModernGLRenderer
+ModernGLRenderer *-- GarmentRenderPass
+GarmentRenderPass *-- GarmentRig
+GarmentRenderPass ..> GarmentMesh : draws
+classDef phone fill:#dbeafe,stroke:#2563eb,color:#0f172a
+classDef api fill:#ffe4e6,stroke:#e11d48,color:#0f172a
+classDef db fill:#dcfce7,stroke:#16a34a,color:#0f172a
+classDef sync fill:#ccfbf1,stroke:#0d9488,color:#0f172a
+classDef track fill:#ede9fe,stroke:#7c3aed,color:#0f172a
+classDef garment fill:#ffedd5,stroke:#ea580c,color:#0f172a
+classDef draw fill:#fef9c3,stroke:#ca8a04,color:#0f172a
+classDef ui fill:#fce7f3,stroke:#db2777,color:#0f172a

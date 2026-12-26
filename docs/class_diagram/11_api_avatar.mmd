@@ -1,0 +1,128 @@
+classDiagram
+direction TB
+class Settings:::api {
+ +roboflow_model_id: str
+ +max_upload_bytes: int
+ +supabase_url: str
+ +cors_origins: str[]
+ +supabase_configured: bool }
+class FaceDetector:::ava { <<Protocol>>
+ +detect(rgb) FaceDetection }
+class ValidationIssue:::ava {
+ +code: str
+ +severity: Severity
+ +message: str }
+class FaceSymmetry:::ava {
+ +eye_width_difference_percent: float }
+class PoseDetector:::ava { <<Protocol>>
+ +detect(rgb) PoseDetection }
+class ImageQuality:::ava {
+ +brightness: float
+ +sharpness: float }
+class TorsoProportions:::ava {
+ +waist_to_shoulder: float
+ +waist_to_hip: float
+ +shoulder_to_hip: float }
+class PipelineResult:::ava
+class avatar_pipeline["avatar pipeline"]:::ava { <<module>>
+ +run_avatar_preprocessing() PipelineResult }
+class BodyViewMeasurements:::ava {
+ +mean_visibility: float
+ +foreground_ratio: float }
+class PipelineTimings:::ava {
+ +pose_ms: float
+ +face_ms: float
+ +total_ms: float }
+class FaceMeasurements:::ava {
+ +face_width_px: float
+ +face_height_px: float }
+class ViewValidation:::ava {
+ +person_detected: bool
+ +full_body_visible: bool
+ +face_detected: bool }
+class MediaPipeFaceDetector:::ava
+class SupabaseRest:::api {
+ +insert(table, row) dict
+ +delete_by_id(table, row_id) }
+class AvatarProfile:::ava {
+ +profile_version: str
+ +pipeline_version: str }
+class TorsoWidths:::ava {
+ +shoulder_width_px: int
+ +waist_width_px: int
+ +hip_width_px: int }
+class SavedAvatar:::api { <<dataclass>>
+ +avatar_id: str
+ +scan_id: str
+ +created_at: str }
+class PoseDetection:::ava { <<dataclass>>
+ +landmarks: ndarray
+ +mask: ndarray }
+class BodyLandmarkRatios:::ava {
+ +shoulder_to_height: float
+ +hip_to_height: float
+ +torso_to_height: float }
+class ApiError:::api { <<exception>>
+ +status_code: int
+ +code: str
+ +message: str }
+class BodyProfile:::ava
+class avatar_store:::api { <<module>>
+ +save_successful_scan(db, user_id, result) SavedAvatar
+ +save_failed_scan(db, user_id, result) str }
+class MediaPipePoseDetector:::ava
+class Landmark:::ava {
+ +x: float
+ +y: float
+ +z: float }
+class FaceProfile:::ava
+class ValidationReport:::ava {
+ +passed: bool }
+class FaceRatios:::ava {
+ +face_width_to_height: float
+ +eye_distance_to_face_width: float }
+class FaceDetection:::ava { <<dataclass>>
+ +landmarks: ndarray }
+class AvatarPreprocessResponse:::ava {
+ +avatar_id: str
+ +scan_id: str
+ +saved: bool
+ +status: str
+ +profile: AvatarProfile
+ +validation: ValidationReport
+ +timings: PipelineTimings }
+class avatar_router:::api { <<FastAPI router>>
+ +preprocess_avatar() AvatarPreprocessResponse }
+BodyProfile "1" *-- "1" TorsoProportions
+avatar_router ..> avatar_pipeline : runs
+BodyViewMeasurements "1" *-- "0..*" Landmark
+avatar_router ..> avatar_store : uses
+FaceProfile "1" *-- "1" FaceSymmetry
+avatar_store ..> SupabaseRest : uses
+BodyViewMeasurements "1" *-- "1" TorsoWidths
+avatar_pipeline ..> PipelineResult : returns
+avatar_store ..> SavedAvatar : returns
+avatar_pipeline ..> PoseDetector : uses
+ViewValidation "1" *-- "1" ImageQuality
+PipelineResult "1" *-- "0..1" AvatarProfile
+avatar_router ..> AvatarPreprocessResponse : returns
+BodyProfile "1" *-- "1" BodyLandmarkRatios
+PipelineResult "1" *-- "1" PipelineTimings
+BodyProfile "1" *-- "0..*" BodyViewMeasurements
+FaceDetector <|.. MediaPipeFaceDetector
+PoseDetector <|.. MediaPipePoseDetector
+FaceProfile "1" *-- "0..*" Landmark
+ValidationReport "1" *-- "0..*" ValidationIssue
+AvatarProfile "1" *-- "1" BodyProfile
+FaceProfile "1" *-- "1" FaceMeasurements
+PoseDetector ..> PoseDetection : returns
+ValidationReport "1" *-- "0..*" ViewValidation
+avatar_pipeline ..> FaceDetector : uses
+FaceDetector ..> FaceDetection : returns
+avatar_router ..> ApiError : raises
+PipelineResult "1" *-- "1" ValidationReport
+avatar_router ..> Settings : uses
+AvatarProfile "1" *-- "1" FaceProfile
+FaceProfile "1" *-- "1" FaceRatios
+classDef ava fill:#fce7f3,stroke:#db2777,color:#0f172a
+classDef api fill:#ffe4e6,stroke:#e11d48,color:#0f172a

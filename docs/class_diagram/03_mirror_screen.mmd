@@ -1,0 +1,73 @@
+classDiagram
+direction TB
+class Model:::ui { <<dataclass>>
+ +screen: str
+ +tabs: str[]
+ +page: int
+ +toast: str }
+class DebugInput:::debug { <<dataclass>>
+ +camera_fps: float
+ +pose_fps: float
+ +render_fps: float
+ +cpu_temp_c: float
+ +photo_status: str }
+class MirrorApp["app (mirror main program)"]:::ui { <<module>>
+ +main()
+ +run_app() }
+class StudioUI:::ui {
+ +screen: str
+ +preview: Path[]
+ +set_catalog(folders)
+ +announce(names)
+ +show_toast(text, now_s, seconds)
+ +update(t) }
+class Item:::ui { <<dataclass>>
+ +key: str
+ +name: str
+ +images: str[]
+ +worn: bool }
+class Painter:::ui {
+ +preload(paths)
+ +paint(widgets, w, h) ndarray }
+class Tick:::ui { <<dataclass>>
+ +now_s: float
+ +state: BodyState
+ +dressed: bool
+ +measuring: bool
+ +worn: Path[]
+ +mouse: tuple }
+class Check:::debug { <<dataclass>>
+ +title: str
+ +code: str
+ +level: str
+ +summary: str }
+class LogRing:::debug {
+ +emit(record)
+ +lines() str[] }
+class Widget:::ui { <<dataclass>>
+ +kind: str
+ +rect: tuple
+ +text: str
+ +action: str }
+class HandCursor:::ui {
+ +update(state) position }
+class Dwell:::ui {
+ +update(target, now_s) str
+ +lock(target, now_s) }
+class LoggingHandler["logging.Handler (Python)"]:::ext
+DebugInput ..> Check : diagnose()
+StudioUI ..> Model : builds
+Model "1" *-- "0..*" Item
+StudioUI "1" *-- "1" HandCursor
+MirrorApp ..> DebugInput : fills
+MirrorApp ..> LogRing
+MirrorApp ..> StudioUI
+StudioUI ..> Tick : receives each frame
+StudioUI "1" *-- "0..*" Widget
+LoggingHandler <|-- LogRing
+Model "1" o-- "0..*" Check
+StudioUI "1" *-- "1" Painter
+StudioUI "1" *-- "1" Dwell
+classDef ui fill:#fce7f3,stroke:#db2777,color:#0f172a
+classDef debug fill:#f1f5f9,stroke:#64748b,color:#0f172a
+classDef ext fill:#ffffff,stroke:#94a3b8,color:#0f172a

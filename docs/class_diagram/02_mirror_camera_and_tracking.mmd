@@ -1,0 +1,133 @@
+classDiagram
+direction TB
+class MirrorApp["app (mirror main program)"]:::ui { <<module>>
+ +run_app() }
+class FrameSource:::track { <<thread>>
+ +is_file: bool
+ +start()
+ +read() frame id and image
+ +latest_depth() ndarray
+ +stop() }
+class KinectV1Capture["KinectV1Capture (Windows)"]:::track {
+ +isOpened() bool
+ +read()
+ +read_depth() ndarray
+ +release() }
+class KinectV1LinuxCapture["KinectV1LinuxCapture (Raspberry Pi)"]:::track {
+ +isOpened() bool
+ +read()
+ +read_depth() ndarray
+ +release() }
+class InferenceWorker:::track { <<thread>>
+ +start()
+ +stop()
+ +submit(frame_id, frame_bgr, t_s)
+ +request_reset()
+ +set_profile(profile)
+ +latest(now_s) BodyState }
+class PoseTracker:::track { <<Protocol>>
+ +process(frame_rgb, timestamp_ms) PoseResult
+ +close() }
+class MediaPipePoseTracker:::track {
+ +process(frame_rgb, timestamp_ms) PoseResult
+ +close() }
+class PoseResult:::track { <<dataclass>>
+ +timestamp_ms: int
+ +image_landmarks: ndarray
+ +world_landmarks: ndarray
+ +visibility: ndarray
+ +segmentation_mask: ndarray }
+class BodyModel:::track {
+ +reset()
+ +update(pose, frame_width_px, frame_height_px, t_s) BodyState }
+class OneEuroFilter:::track {
+ +reset() }
+class BodyState:::track { <<dataclass>>
+ +t: float
+ +joints: ndarray
+ +visibility: ndarray
+ +yaw: float
+ +facing_front: bool
+ +depth_m: float
+ +sensor_depth_m: float
+ +mask: ndarray
+ +tracking_confidence: float }
+class BodyShape:::track { <<dataclass>>
+ +chest_scale: float
+ +waist_scale: float
+ +hip_scale: float
+ +shoulder_scale: float
+ +confidence: float }
+class BodyMeasurements:::track { <<dataclass>>
+ +shoulder_width_m: float
+ +chest_width_m: float
+ +waist_width_m: float
+ +hip_width_m: float
+ +arm_length_m: float
+ +leg_length_m: float }
+class BodyProfile:::track { <<dataclass>>
+ +shoulder_width_m: float
+ +hip_width_m: float
+ +torso_length_m: float
+ +chest_half_width_m: float
+ +chest_half_depth_m: float
+ +save(path)
+ +load(path) BodyProfile }
+class BodyCalibrator:::track {
+ +active: bool
+ +progress(now_s) float
+ +start(now_s)
+ +cancel()
+ +update(state, depth_mm, focal_px) BodyProfile }
+class SegmentationPipeline:::seg {
+ +start()
+ +process(frame_rgb, pose, timestamp_ms) BodyPartMap
+ +snapshot() SegmentationSnapshot
+ +close() }
+class SegmentationWorker:::seg { <<thread>>
+ +submit(frame_rgb, timestamp_ms)
+ +latest() SegmentationResult }
+class PersonSegmenter:::seg { <<Protocol>>
+ +process(frame_rgb, timestamp_ms) SegmentationResult
+ +close() }
+class MediaPipeMulticlassSegmenter:::seg
+class BodyPartLabeler:::seg {
+ +label(person_mask, landmarks_px, ...) BodyPartMap }
+class SegmentationConfig:::seg { <<dataclass>>
+ +enabled: bool
+ +schedule: str
+ +from_dict(section) SegmentationConfig }
+class BodyPartMap:::seg { <<dataclass>>
+ +labels: ndarray
+ +confidence: ndarray
+ +valid: bool }
+class SegmentationResult:::seg { <<dataclass>>
+ +class_mask: ndarray
+ +class_confidence: ndarray }
+FrameSource ..> KinectV1Capture : opens on Windows
+FrameSource ..> KinectV1LinuxCapture : opens on Linux
+MirrorApp ..> FrameSource : reads frames
+MirrorApp ..> InferenceWorker : submits frames
+InferenceWorker "1" o-- "1" PoseTracker
+InferenceWorker "1" o-- "1" BodyModel
+InferenceWorker "1" o-- "0..1" SegmentationPipeline
+PoseTracker <|.. MediaPipePoseTracker
+MediaPipePoseTracker ..> PoseResult : creates
+BodyModel ..> PoseResult : uses
+BodyModel "1" *-- "4" OneEuroFilter
+BodyModel "1" o-- "0..1" BodyProfile
+BodyModel ..> BodyState : creates
+BodyState "1" *-- "1" BodyShape
+BodyState "1" *-- "1" BodyMeasurements
+BodyCalibrator ..> BodyState : uses
+BodyCalibrator ..> BodyProfile : creates
+SegmentationPipeline "1" *-- "0..1" SegmentationWorker
+SegmentationPipeline "1" *-- "1" BodyPartLabeler
+SegmentationPipeline "1" o-- "1" SegmentationConfig
+SegmentationWorker "1" o-- "1" PersonSegmenter
+PersonSegmenter <|.. MediaPipeMulticlassSegmenter
+PersonSegmenter ..> SegmentationResult : creates
+BodyPartLabeler ..> BodyPartMap : creates
+classDef track fill:#ede9fe,stroke:#7c3aed,color:#0f172a
+classDef seg fill:#e0f2fe,stroke:#0284c7,color:#0f172a
+classDef ui fill:#fce7f3,stroke:#db2777,color:#0f172a

@@ -1,0 +1,74 @@
+classDiagram
+direction TB
+class Mirror["Smart mirror (Raspberry Pi)"]:::sync { <<system>> }
+class ApiService["API service"]:::api { <<system>> }
+class profiles:::db { <<table>>
+ +id: uuid PK, FK
+ +display_name: text
+ +gender: text
+ +role: text
+ +settings: jsonb
+ +created_at: timestamptz
+ +updated_at: timestamptz }
+class garment_photos["garment-photos"]:::db { <<storage bucket>>
+ +user_id/item_id/front.jpg
+ +user_id/item_id/back.jpg }
+class PhoneApp["Phone app"]:::phone { <<system>> }
+class avatars:::db { <<table>>
+ +id: uuid PK
+ +user_id: uuid FK
+ +status: text
+ +base_model_id: text
+ +generated_params: jsonb
+ +appearance_params: jsonb
+ +body_params: jsonb
+ +error: text }
+class AdminSite["Admin website"]:::auth { <<system>> }
+class body_scans:::db { <<table>>
+ +id: uuid PK
+ +user_id: uuid FK
+ +avatar_id: uuid FK
+ +validation_status: text
+ +validation_report: jsonb
+ +processing_status: text
+ +processing_ms: integer
+ +pipeline_version: text }
+class wardrobe_items:::db { <<table>>
+ +id: uuid PK
+ +user_id: uuid FK
+ +name: text
+ +category: text
+ +confidence: double
+ +crop_base64: text
+ +colors: jsonb
+ +attributes: jsonb
+ +garment_type: text
+ +size: text
+ +front_photo_path: text
+ +back_photo_path: text
+ +created_at: timestamptz
+ +updated_at: timestamptz }
+class users["auth.users"]:::db { <<Supabase auth>>
+ +id: uuid PK }
+users "1" -- "1" profiles
+ApiService ..> wardrobe_items : inserts
+Mirror ..> garment_photos : downloads
+Mirror ..> wardrobe_items : reads only
+ApiService ..> avatars : inserts
+AdminSite ..> wardrobe_items : views and manages
+PhoneApp ..> ApiService : body photos
+ApiService ..> body_scans : inserts
+users "1" -- "0..*" wardrobe_items
+PhoneApp ..> users : signs in
+users "1" -- "0..*" avatars
+avatars "0..1" -- "0..*" body_scans
+wardrobe_items "1" -- "0..2" garment_photos : photo paths
+PhoneApp ..> wardrobe_items : reads and writes
+AdminSite ..> profiles : manages
+users "1" -- "0..*" body_scans
+PhoneApp ..> garment_photos : uploads
+classDef phone fill:#dbeafe,stroke:#2563eb,color:#0f172a
+classDef auth fill:#f1f5f9,stroke:#64748b,color:#0f172a
+classDef api fill:#ffe4e6,stroke:#e11d48,color:#0f172a
+classDef db fill:#dcfce7,stroke:#16a34a,color:#0f172a
+classDef sync fill:#ccfbf1,stroke:#0d9488,color:#0f172a

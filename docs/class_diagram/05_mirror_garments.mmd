@@ -1,0 +1,68 @@
+classDiagram
+direction TB
+class HaloGarmentError:::garment { <<exception>> }
+class TextureSpec:::garment { <<dataclass>>
+ +name: str
+ +pattern: str
+ +size: int }
+class OutfitLoader:::garment {
+ +busy: bool
+ +request(dirs, groomed, profile)
+ +poll() }
+class OutfitRefitter:::garment { <<thread>>
+ +busy: bool
+ +start(key, dirs, base, profile, groomed) bool
+ +poll() }
+class HaloOutfit:::garment { <<dataclass>>
+ +name: str
+ +items: Path[] }
+class halo_loader:::garment { <<module>>
+ +load_halo_garment(item_dir, profile)
+ +layer_outfit(meshes) GarmentMesh[]
+ +read_item_status(item_dir) dict }
+class GarmentSpec:::garment { <<dataclass>>
+ +name: str
+ +garment_type: str
+ +ease_m: float
+ +neckline: str }
+class GarmentMetadata:::garment { <<dataclass>>
+ +category: str
+ +has_left_sleeve: bool
+ +has_right_sleeve: bool
+ +has_lower_body: bool }
+class BodyProfile:::track
+class GarmentTexture:::garment { <<dataclass>>
+ +rgb: ndarray
+ +normal_rgb: ndarray
+ +orm_rgb: ndarray
+ +memory_bytes: int }
+class GarmentMesh:::garment { <<dataclass>>
+ +name: str
+ +garment_type: str
+ +layer: int
+ +positions: ndarray
+ +normals: ndarray
+ +uvs: ndarray
+ +bone_ids: ndarray
+ +bone_weights: ndarray
+ +indices: ndarray
+ +vertex_count: int
+ +pack_interleaved() ndarray }
+class HaloWardrobe:::garment { <<dataclass>>
+ +tops: Path[]
+ +bottoms: Path[]
+ +dresses: Path[]
+ +item_names() str[]
+ +outfits(bottom_idx) HaloOutfit[] }
+halo_loader ..> GarmentMesh : creates
+OutfitRefitter ..> halo_loader : uses
+HaloWardrobe "1" o-- "0..*" HaloOutfit
+OutfitLoader "1" *-- "1" OutfitRefitter
+TextureSpec ..> GarmentTexture : builds simple cloth
+GarmentMesh "1" *-- "1" GarmentMetadata
+halo_loader ..> BodyProfile : fits the garment to
+GarmentSpec ..> GarmentMesh : builds simple clothes
+halo_loader ..> GarmentTexture : creates
+halo_loader ..> HaloGarmentError : raises
+classDef track fill:#ede9fe,stroke:#7c3aed,color:#0f172a
+classDef garment fill:#ffedd5,stroke:#ea580c,color:#0f172a

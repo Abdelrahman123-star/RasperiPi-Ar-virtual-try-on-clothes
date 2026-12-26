@@ -1,0 +1,63 @@
+classDiagram
+direction TB
+class User:::phone {
+ +name
+ +email
+ +signIn() }
+class PhoneApp:::phone {
+ +scanGarment()
+ +saveGarment()
+ +sendToMirror() }
+class WardrobeItem:::db {
+ +name
+ +category
+ +frontPhoto
+ +backPhoto }
+class Database["Database (Supabase)"]:::db {
+ +saveItem()
+ +getItems()
+ +storePhotos() }
+class SmartMirror["SmartMirror (Raspberry Pi)"]:::mirror {
+ +start()
+ +run() }
+class PhotoSync:::mirror {
+ +downloadNewPhotos() }
+class GarmentBuilder:::mirror {
+ +buildGarment(photos) }
+class Garment3D:::mirror {
+ +shape
+ +texture
+ +fitToBody() }
+class Renderer:::mirror {
+ +drawCamera()
+ +drawGarment() }
+class Camera["Camera (Kinect)"]:::mirror {
+ +readImage()
+ +readDepth() }
+class BodyTracker:::mirror {
+ +findBody(image) }
+class Body:::mirror {
+ +joints
+ +measurements }
+class Screen:::mirror {
+ +showMenu()
+ +chooseOutfit() }
+User --> PhoneApp : uses
+User "1" *-- "0..*" WardrobeItem : owns
+PhoneApp ..> Database : saves items
+Database "1" o-- "0..*" WardrobeItem : stores
+Database <.. PhotoSync : downloads from
+SmartMirror *-- PhotoSync
+SmartMirror *-- Renderer
+SmartMirror *-- Camera
+SmartMirror *-- BodyTracker
+SmartMirror *-- Screen
+PhotoSync ..> GarmentBuilder : new photos
+GarmentBuilder ..> Garment3D : creates
+Renderer ..> Garment3D : draws
+Renderer ..> Body : follows
+Camera ..> BodyTracker : images
+BodyTracker ..> Body : finds
+classDef phone fill:#dbeafe,stroke:#2563eb,color:#0f172a
+classDef db fill:#dcfce7,stroke:#16a34a,color:#0f172a
+classDef mirror fill:#ffedd5,stroke:#ea580c,color:#0f172a

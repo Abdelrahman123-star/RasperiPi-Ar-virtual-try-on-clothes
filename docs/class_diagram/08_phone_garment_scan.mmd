@@ -1,0 +1,60 @@
+classDiagram
+direction TB
+class DetectedGarment:::phone { <<type>>
+ +item_number: int
+ +category: string
+ +confidence: number
+ +crop_base64: string
+ +back_crop_base64: string }
+class GarmentAnalysisResponse:::phone { <<type>>
+ +image_width: int
+ +image_height: int
+ +total_garments: int }
+class backPhotoMatcher:::phone { <<module>>
+ +pairBackCrops() }
+class RetakeRequestedError:::phone { <<exception>> }
+class attributeClassifier:::phone { <<module>>
+ +classifyGarmentAttributes() GarmentAttributes }
+class AttributeGroup:::phone { <<type>>
+ +predicted: string
+ +confidence: number }
+class ColorResult:::phone { <<type>>
+ +color_name: string
+ +hex: string
+ +percentage: number }
+class photoChecks:::phone { <<module>>
+ +checkPhoto(base64) PhotoWarning
+ +isCutOff(predictions, width, height) boolean }
+class colorExtractor:::phone { <<module>>
+ +extractGarmentColorsFromPixels() ColorResult[] }
+class useGarmentAnalysis:::phone { <<hook>>
+ +imageUri: string
+ +result: GarmentAnalysisResponse
+ +frontWarning: PhotoWarning
+ +pickFromCamera()
+ +pickFromGallery()
+ +pickBackPhoto(source)
+ +runAnalysis()
+ +reset() }
+class garmentApi:::phone { <<module>>
+ +analyzeGarment() GarmentAnalysisResponse }
+class imageProcessor:::phone { <<module>>
+ +cropAndCleanGarment() }
+class GarmentAttributes:::phone { <<type>>
+ +fabric: AttributeGroup
+ +pattern: AttributeGroup
+ +subtype: AttributeGroup }
+DetectedGarment "1" *-- "1" GarmentAttributes
+garmentApi ..> photoChecks : uses
+garmentApi ..> GarmentAnalysisResponse : returns
+garmentApi ..> RetakeRequestedError : raises
+GarmentAnalysisResponse "1" *-- "0..*" DetectedGarment
+useGarmentAnalysis ..> photoChecks : uses
+useGarmentAnalysis ..> backPhotoMatcher : uses
+DetectedGarment "1" *-- "0..*" ColorResult
+useGarmentAnalysis ..> garmentApi : uses
+garmentApi ..> attributeClassifier : uses
+GarmentAttributes "1" *-- "3" AttributeGroup
+garmentApi ..> imageProcessor : uses
+garmentApi ..> colorExtractor : uses
+classDef phone fill:#dbeafe,stroke:#2563eb,color:#0f172a

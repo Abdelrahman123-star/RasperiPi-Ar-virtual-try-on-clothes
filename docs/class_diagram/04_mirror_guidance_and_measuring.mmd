@@ -1,0 +1,67 @@
+classDiagram
+direction TB
+class Step:::guide { <<enumeration>>
+ POSITION
+ FACE
+ ARMS
+ MEASURE
+ TRY_ON }
+class Advice:::guide { <<enumeration>>
+ NOBODY
+ TOO_CLOSE
+ HEAD_CUT
+ HIPS_HIDDEN
+ TOO_FAR
+ MOVE_LEFT
+ MOVE_RIGHT
+ HOLD_STILL
+ READY }
+class PositionGuide:::guide {
+ +ready: bool
+ +advice: Advice
+ +update(state, now_s, frame_size, depth_mm) Advice
+ +text(now_s) }
+class DressGate:::guide {
+ +alpha: float
+ +update(advice, dt_s, dressed) float }
+class LiveBodyMeasure:::measure {
+ +update(state, depth_mm, focal_px)
+ +complete(profile) BodyProfile
+ +refined(profile, side_depth_known) }
+class SensorDistance:::measure {
+ +update(front_m, half_depth_m, now_s) float }
+class MirrorApp["app (mirror main program)"]:::ui { <<module>>
+ +main()
+ +run_app() }
+class Capture:::measure { <<dataclass>>
+ +frame_bgr: ndarray
+ +depth_mm: ndarray
+ +state: BodyState
+ +profile: BodyProfile
+ +garments: str[] }
+class SideDepth:::measure {
+ +update(half_depth_m) float }
+class BodyProfile:::track
+class BodyCalibrator:::track
+class GuidedSetup:::guide {
+ +step: Step
+ +dressed: bool
+ +update(guide, state, calibrator, now_s) bool
+ +finished(profile, now_s) }
+MirrorApp ..> GuidedSetup
+MirrorApp ..> SensorDistance
+GuidedSetup ..> BodyCalibrator : starts
+GuidedSetup --> Step
+MirrorApp ..> Capture : saves
+LiveBodyMeasure ..> BodyProfile : improves
+DressGate ..> Advice : uses
+MirrorApp ..> PositionGuide
+MirrorApp ..> LiveBodyMeasure
+PositionGuide --> Advice
+GuidedSetup ..> PositionGuide : uses
+MirrorApp ..> DressGate
+MirrorApp ..> SideDepth
+classDef track fill:#ede9fe,stroke:#7c3aed,color:#0f172a
+classDef ui fill:#fce7f3,stroke:#db2777,color:#0f172a
+classDef guide fill:#dcfce7,stroke:#16a34a,color:#0f172a
+classDef measure fill:#ffedd5,stroke:#ea580c,color:#0f172a

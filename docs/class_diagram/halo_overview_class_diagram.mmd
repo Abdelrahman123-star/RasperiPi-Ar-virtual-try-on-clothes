@@ -1,0 +1,73 @@
+%%{init: {"class": {"nodeSpacing": 30, "rankSpacing": 60}}}%%
+classDiagram
+direction TB
+class Avatar:::ward {
+ +bodyShape
+ +face
+ +createAvatar()
+ +tryOn(outfit) }
+class WellnessAnalysis:::extra {
+ +healthData
+ +findTrends() }
+class ClothesRecommender:::ai {
+ +recommendOutfit() }
+class Wardrobe:::ward {
+ +addItem()
+ +editItem()
+ +removeItem() }
+class CalendarAPI:::ai {
+ +getEvents() }
+class ClothingItem:::ward {
+ +type
+ +color
+ +photo
+ +model3D }
+class HomePage:::account {
+ +openFeature() }
+class WeatherAPI:::ai {
+ +getWeather() }
+class VoiceFeedback:::mirror {
+ +createFeedback()
+ +speak() }
+class User:::account {
+ +name
+ +email
+ -password
+ +signUp()
+ +logIn() }
+class GarmentScanner:::ward {
+ +takePhoto()
+ +analyzeGarment() }
+class MakeupAdvisor:::extra {
+ +analyzeSkin()
+ +recommendMakeup() }
+class Outfit:::ward {
+ +occasion
+ +items }
+class SmartMirror:::mirror {
+ +trackBody()
+ +fitGarment()
+ +showTryOn() }
+ClothesRecommender ..> WeatherAPI : uses
+ClothesRecommender ..> MakeupAdvisor : leads to
+GarmentScanner ..> ClothingItem : creates
+ClothesRecommender ..> CalendarAPI : uses
+ClothesRecommender ..> Outfit : suggests
+User "1" *-- "0..1" Avatar : has
+Wardrobe "1" *-- "0..*" ClothingItem : contains
+SmartMirror ..> Outfit : shows on the body
+HomePage ..> WellnessAnalysis : opens
+VoiceFeedback <.. SmartMirror : gives
+HomePage ..> ClothesRecommender : opens
+User "1" *-- "1" Wardrobe : has
+SmartMirror ..> Wardrobe : loads
+Outfit "0..*" o-- "1..*" ClothingItem : made of
+HomePage ..> GarmentScanner : opens
+ClothesRecommender ..> Wardrobe : chooses from
+User --> HomePage : logs in to
+Avatar ..> Outfit : tries on
+classDef account fill:#dbeafe,stroke:#2563eb,color:#0f172a
+classDef ward fill:#dcfce7,stroke:#16a34a,color:#0f172a
+classDef ai fill:#ede9fe,stroke:#7c3aed,color:#0f172a
+classDef mirror fill:#ffedd5,stroke:#ea580c,color:#0f172a
+classDef extra fill:#fce7f3,stroke:#db2777,color:#0f172a

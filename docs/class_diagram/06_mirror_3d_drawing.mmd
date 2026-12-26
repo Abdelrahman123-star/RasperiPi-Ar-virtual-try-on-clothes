@@ -1,0 +1,78 @@
+classDiagram
+direction TB
+class Renderer:::draw { <<Protocol>>
+ +render_frame(frame_id, frame_bgr, state)
+ +poll_events()
+ +should_close() bool
+ +pop_actions() str[]
+ +set_title(title)
+ +close() }
+class GarmentMesh:::garment { <<dataclass>>
+ +name: str
+ +garment_type: str
+ +layer: int
+ +positions: ndarray
+ +normals: ndarray
+ +uvs: ndarray
+ +bone_ids: ndarray
+ +bone_weights: ndarray
+ +indices: ndarray
+ +vertex_count: int
+ +pack_interleaved() ndarray }
+class CapsuleRadii:::draw { <<dataclass>>
+ +torso_x: float
+ +upper_arm: float
+ +thigh: float }
+class GarmentRenderPass:::draw {
+ +set_outfit(garments, profile)
+ +set_front_mask(mask)
+ +render(proj_bytes, joints_cam, vis, ...)
+ +clear()
+ +close() }
+class BodyProfile:::track
+class BodyState:::track
+class _GpuGarment:::draw { <<dataclass>>
+ +vbo: Buffer
+ +ibo: Buffer
+ +vao: VertexArray
+ +tex: Texture
+ +release(keep_textures) }
+class RenderConfig:::draw { <<dataclass>>
+ +width: int
+ +height: int
+ +fullscreen: bool
+ +fov_horizontal_deg: float
+ +mask_clipping: bool }
+class ModernGLRenderer:::draw {
+ +set_garments(garments, profile)
+ +set_overlay(bgra)
+ +set_front_mask(mask)
+ +set_window_shape(shape)
+ +render_frame(frame_id, frame_bgr, state)
+ +pop_mouse()
+ +garment_stats() dict }
+class GarmentRig:::garment {
+ +compute_skin_matrices(joints_cam, visibility) ndarray }
+class ClothProxySim:::garment {
+ +reset()
+ +step(joints_cam, now_s) ndarray }
+class GarmentTexture:::garment { <<dataclass>>
+ +rgb: ndarray
+ +normal_rgb: ndarray
+ +orm_rgb: ndarray
+ +memory_bytes: int }
+GarmentRenderPass "1" *-- "1" ClothProxySim
+RenderConfig "1" *-- "1" CapsuleRadii
+_GpuGarment "1" o-- "1" GarmentMesh
+Renderer ..> BodyState : draws from
+GarmentRig ..> BodyProfile : uses
+ModernGLRenderer "1" *-- "1" GarmentRenderPass
+_GpuGarment ..> GarmentTexture : uploads
+GarmentRenderPass "1" *-- "0..*" _GpuGarment
+Renderer <|.. ModernGLRenderer
+ModernGLRenderer "1" o-- "1" RenderConfig
+GarmentRenderPass "1" *-- "1" GarmentRig
+_GpuGarment "1" *-- "1" GarmentRig
+classDef track fill:#ede9fe,stroke:#7c3aed,color:#0f172a
+classDef garment fill:#ffedd5,stroke:#ea580c,color:#0f172a
+classDef draw fill:#fef9c3,stroke:#ca8a04,color:#0f172a

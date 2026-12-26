@@ -1,5 +1,11 @@
 # PROGRESS (agent updates this at the end of every task)
 
+## 2026-12-22 - Class diagram of the whole project
+- `docs/class_diagram/`: 13 sheets (mirror, phone app, API, database) as one PDF, PNG pictures and editable Mermaid `.mmd` files.
+- Class, field and method names were checked by script against both repositories. No code changed.
+- `simple_class_diagram`: a one-page version for the report, with 13 main classes and simplified names.
+- `halo_overview_class_diagram`: the full HALO plan by phase (14 classes); it includes planned features that are not built yet.
+
 ## 2026-12-20 - Raspberry Pi 5 live mirror running on TV (`main`)
 - Full `scripts/check_pi.py` completed on Raspberry Pi 5 (`aarch64`, Python 3.12, Xbox 360 Kinect v1 Model 1473 via camera-only `libfreenect.so`, D-087):
   - OpenGL `3.1 Mesa 26.2.8-1~bpo13+0~rpt1` (GLSL 310), GPU `V3D 7.1.10.2`, all shaders compiled, camera picture alone `21.5 ms/frame` (~46.5 FPS).

@@ -1,0 +1,154 @@
+classDiagram
+direction TB
+class PhotoSyncWorker:::sync { <<thread>>
+ +status: str
+ +start()
+ +stop() }
+class PhotoSync:::sync {
+ +sync_once() int }
+class PhotoSource:::sync { <<Protocol>>
+ +list_items() RemoteItem[]
+ +download(path) bytes }
+class SupabasePhotos:::sync {
+ +list_items() RemoteItem[]
+ +download(path) bytes }
+class SupabaseWardrobe:::sync {
+ +signed_in() client and user id }
+class RemoteItem:::sync { <<dataclass>>
+ +id: str
+ +garment_type: str
+ +updated_at: str
+ +paths: dict
+ +folder_name: str }
+class WardrobeInputWatcher:::sync { <<thread>>
+ +building: bool
+ +needs_build() bool
+ +build_now()
+ +start()
+ +stop()
+ +poll_finished() bool }
+class pipeline:::recon { <<module>>
+ +reconstruct_garment()
+ +reconstruct_all()
+ +detect_category(mask) str }
+class ReconstructionError:::recon { <<exception>> }
+class ScaleInput:::recon { <<dataclass>>
+ +chest_width_cm: float
+ +length_cm: float
+ +size: str
+ +waist_width_cm: float
+ +inseam_cm: float }
+class Result:::recon { <<dataclass>>
+ +item_id: str
+ +out_dir: Path
+ +status: str
+ +cached: bool }
+class BatchEntry:::recon { <<dataclass>>
+ +name: str
+ +message: str }
+class ValidationReport:::recon { <<dataclass>>
+ +errors: str[]
+ +warnings: str[]
+ +metrics: dict
+ +ok: bool }
+class ItemReport:::recon { <<dataclass>>
+ +ok: bool
+ +message: str
+ +warnings: str[] }
+class Segmentation:::photo { <<dataclass>>
+ +mask: ndarray
+ +background_rgb: tuple }
+class PhotoCheck:::photo { <<dataclass>>
+ +errors: str[]
+ +warnings: str[]
+ +ok: bool }
+class Alignment:::photo { <<dataclass>>
+ +back_rgb: ndarray
+ +matrix: ndarray
+ +iou: float }
+class TeeLandmarks:::shape { <<dataclass>>
+ +hps_left: point
+ +hem_left: point
+ +torso_half_width_px: float }
+class SleeveLandmarks:::shape { <<dataclass>>
+ +shoulder: point
+ +armpit: point
+ +axis: point }
+class TrouserLandmarks:::shape { <<dataclass>>
+ +waist_left: point
+ +crotch: point }
+class DressLandmarks:::shape { <<dataclass>>
+ +waist_y: float
+ +hem_y: float }
+class TeeParams:::shape { <<dataclass>>
+ +hem_y_m: float
+ +armpit_y_m: float
+ +px_to_garment(pts_px) }
+class SleeveParams:::shape { <<dataclass>>
+ +length_m: float }
+class TrouserParams:::shape { <<dataclass>>
+ +waist_y_m: float
+ +crotch_x_m: float
+ +px_to_garment(pts_px) }
+class DressParams:::shape { <<dataclass>>
+ +waist_y_m: float
+ +hem_y_m: float
+ +px_to_garment(pts_px) }
+class PanelMesh:::mesh { <<dataclass>>
+ +points_px: ndarray
+ +tri_front: ndarray
+ +tri_back: ndarray }
+class GarmentGeometry:::mesh { <<dataclass>>
+ +panel: ndarray
+ +indices: ndarray }
+class Posed:::mesh { <<dataclass>>
+ +positions: ndarray
+ +normals: ndarray }
+class TextureAtlas:::mesh { <<dataclass>>
+ +rgb: ndarray
+ +uv(pts_px, side) ndarray }
+class GroomResult:::mesh { <<dataclass>>
+ +albedo: ndarray
+ +normal: ndarray
+ +orm: ndarray }
+class HaloGlb["HaloGlb (3D model file)"]:::mesh { <<dataclass>>
+ +positions: ndarray
+ +weights: ndarray
+ +joint_names: str[]
+ +texture_rgb: ndarray }
+PhotoSyncWorker "1" o-- "1" PhotoSync
+PhotoSync "1" o-- "1" PhotoSource
+PhotoSource <|.. SupabasePhotos
+SupabasePhotos "1" o-- "1" SupabaseWardrobe
+PhotoSource ..> RemoteItem : lists
+PhotoSync ..> WardrobeInputWatcher : new photos in the inputs folder
+WardrobeInputWatcher ..> pipeline : runs in a process
+pipeline ..> ScaleInput : uses
+pipeline ..> ReconstructionError : raises
+pipeline ..> Result : returns
+pipeline ..> BatchEntry : returns
+pipeline ..> ValidationReport : checks with
+pipeline ..> ItemReport : writes REPORT.txt
+BatchEntry "1" *-- "0..1" Result
+pipeline ..> Segmentation : 1 cut out
+Segmentation "1" *-- "1" PhotoCheck
+pipeline ..> Alignment : 2 align back
+pipeline ..> TeeLandmarks : 3 T-shirt
+pipeline ..> TrouserLandmarks : 3 trousers
+pipeline ..> DressLandmarks : 3 dress
+TeeLandmarks "1" *-- "2" SleeveLandmarks
+TeeLandmarks ..> TeeParams : measured into
+TrouserLandmarks ..> TrouserParams : measured into
+DressLandmarks ..> DressParams : measured into
+TeeParams "1" *-- "2" SleeveParams
+pipeline ..> PanelMesh : 4 mesh
+PanelMesh ..> GarmentGeometry : front, back, edges
+GarmentGeometry ..> Posed : 5 shaped on a body
+pipeline ..> TextureAtlas : 6 cloth picture
+TextureAtlas ..> GroomResult : cleaned
+pipeline ..> HaloGlb : 7 saves
+classDef sync fill:#ccfbf1,stroke:#0d9488,color:#0f172a
+classDef recon fill:#fef3c7,stroke:#d97706,color:#0f172a
+classDef photo fill:#e0f2fe,stroke:#0284c7,color:#0f172a
+classDef shape fill:#ede9fe,stroke:#7c3aed,color:#0f172a
+classDef mesh fill:#ffedd5,stroke:#ea580c,color:#0f172a

@@ -1,0 +1,55 @@
+classDiagram
+direction TB
+class Profile:::auth { <<type>>
+ +id: string
+ +display_name: string
+ +gender: string
+ +role: string }
+class avatarApi:::ava { <<module>>
+ +prepareAvatarPhoto(photo) string
+ +preprocessAvatarPhotos() AvatarPreprocessResponse
+ +deleteMyAvatarData(userId) }
+class supabase:::db { <<shared client>>
+ +auth
+ +from(table)
+ +storage }
+class profileApi:::auth { <<module>>
+ +fetchMyProfile(userId) Profile }
+class SessionProvider:::auth { <<component>>
+ +session: Session
+ +loading: boolean }
+class authApi:::auth { <<module>>
+ +signIn()
+ +signUp()
+ +signOut() }
+class AvatarApiError:::ava { <<exception>>
+ +code: string
+ +status: number }
+class avatarProfileStore:::ava { <<module>>
+ +saveAvatarMeasurements()
+ +loadAvatarMeasurements(userId)
+ +deleteAvatarMeasurements(userId) }
+class AvatarPreprocessResponse:::ava { <<type>>
+ +avatar_id: string
+ +saved: boolean
+ +profile: AvatarProfile }
+class AvatarMeasurements:::ava { <<type>>
+ +createdAt: string
+ +savedToAccount: boolean }
+class useAvatarPreprocessing:::ava { <<hook>>
+ +state: AvatarPreprocessingState
+ +run() }
+useAvatarPreprocessing ..> SessionProvider : login
+avatarApi ..> supabase
+SessionProvider ..> supabase
+authApi ..> supabase
+useAvatarPreprocessing ..> avatarApi : uses
+profileApi ..> supabase
+avatarProfileStore ..> AvatarMeasurements : keeps
+avatarApi ..> AvatarPreprocessResponse : returns
+avatarApi ..> AvatarApiError : raises
+useAvatarPreprocessing ..> avatarProfileStore : uses
+profileApi ..> Profile : returns
+classDef auth fill:#f1f5f9,stroke:#64748b,color:#0f172a
+classDef ava fill:#fce7f3,stroke:#db2777,color:#0f172a
+classDef db fill:#dcfce7,stroke:#16a34a,color:#0f172a

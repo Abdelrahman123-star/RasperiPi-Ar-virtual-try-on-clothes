@@ -1,0 +1,55 @@
+classDiagram
+direction TB
+class garment_router:::api { <<FastAPI router>>
+ +analyze_and_save_garment() GarmentAnalyzeAndSaveResponse }
+class GarmentAttributes:::phone
+class GarmentAnalyzeAndSaveResponse:::phone {
+ +persisted: bool }
+class SavedWardrobeRow:::phone {
+ +id: str
+ +user_id: str
+ +name: str
+ +category: str }
+class Settings:::api {
+ +roboflow_model_id: str
+ +max_upload_bytes: int
+ +supabase_url: str
+ +cors_origins: str[]
+ +supabase_configured: bool }
+class AttributeCandidate:::phone {
+ +label: str
+ +confidence: float }
+class GarmentAnalysisResponse:::phone {
+ +image_width: int
+ +image_height: int
+ +total_garments: int }
+class FashionCLIPClassifier:::phone {
+ +classify_garment(cropped_image, broad_category) }
+class garment_pipeline["garment pipeline"]:::phone { <<module>>
+ +run_garment_analysis() }
+class ColorResult:::phone {
+ +color_name: str
+ +hex: str
+ +percentage: float }
+class DetectedGarment:::phone {
+ +item_number: int
+ +category: str
+ +confidence: float
+ +crop_base64: str }
+class AttributeGroup:::phone {
+ +predicted: str
+ +confidence: float }
+GarmentAnalyzeAndSaveResponse "1" *-- "1" GarmentAnalysisResponse
+garment_router ..> GarmentAnalyzeAndSaveResponse : returns
+GarmentAnalysisResponse "1" *-- "0..*" DetectedGarment
+AttributeGroup "1" *-- "0..*" AttributeCandidate
+GarmentAttributes "1" *-- "3" AttributeGroup
+garment_pipeline ..> FashionCLIPClassifier : uses
+DetectedGarment "1" *-- "1" GarmentAttributes
+garment_pipeline ..> GarmentAnalysisResponse : returns
+garment_router ..> Settings : uses
+garment_router ..> garment_pipeline : runs
+GarmentAnalyzeAndSaveResponse "1" *-- "0..*" SavedWardrobeRow
+DetectedGarment "1" *-- "0..*" ColorResult
+classDef phone fill:#dbeafe,stroke:#2563eb,color:#0f172a
+classDef api fill:#ffe4e6,stroke:#e11d48,color:#0f172a
